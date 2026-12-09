@@ -4,7 +4,8 @@ services:
     runtime: node
     name: dobet-api
     region: virginia
-    plan: free          # $7/mes. El plan "free" se duerme a los 15 min: no sirve para un POS.
+    plan: free
+    rootDir: backend
     buildCommand: npm install
     startCommand: npm run start:render
     healthCheckPath: /api/health
@@ -31,5 +32,5 @@ services:
 databases:
   - name: dobet-db
     region: virginia
-    plan: free          # $6/mes. El plan "free" expira a los 30 días y se borra.
+    plan: free
     ipAllowList: []           # solo accesible desde la API (red privada)
