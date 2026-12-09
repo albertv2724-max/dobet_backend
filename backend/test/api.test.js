@@ -1,0 +1,280 @@
+// Prueba de integración de punta a punta.
+// Requiere una base PostgreSQL VACÍA/DESECHABLE en TEST_DATABASE_URL (se borra el esquema public).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url) {
+  console.log('Defina TEST_DATABASE_URL (base desechable) para ejecutar esta prueba.');
+  process.exit(0);
+}
+process.env.DATABASE_URL = url;
+process.env.JWT_SECRET = 'x'.repeat(48);
+
+const { pool, q } = await import('../src/db.js');
+const { buildApp } = await import('../src/server.js');
+const { hash } = await import('../src/util.js');
+
+let server; let base;
+const dir = dirname(fileURLToPath(import.meta.url));
+
+async function api(method, path, { token, body } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  return { ...json, status: res.status, body: json };
+}
+
+before(async () => {
+  await pool.query('drop schema public cascade; create schema public;');
+  await pool.query(readFileSync(join(dir, '..', 'schema.sql'), 'utf8'));
+  await pool.query("insert into admin_users (username, password_hash) values ('admin', $1)", [await hash('clave-admin-123')]);
+  await pool.query(`insert into lotteries (id, name, close_time, sort) values
+     ('abierta', 'Abierta', '23:59', 1), ('cerrada', 'Cerrada', '00:00', 2), ('otra', 'Otra', '23:59', 3)`);
+  server = buildApp().listen(0);
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  server?.close();
+  await pool.end();
+});
+
+const S = {}; // estado compartido entre pruebas (secuenciales)
+
+test('admin: login, grupo, ruta y banca con terminal', async () => {
+  const bad = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'incorrecta' } });
+  assert.equal(bad.status, 401);
+
+  const login = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } });
+  assert.equal(login.status, 200);
+  S.admin = login.token;
+
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Test', void_minutes: 25 } });
+  assert.equal(g.status, 201);
+  S.groupId = g.group.id;
+
+  const rt = await api('POST', '/api/admin/routes', { token: S.admin, body: { name: 'RUTA 1', groupId: S.groupId } });
+  assert.equal(rt.status, 201);
+  S.routeId = rt.route.id;
+
+  const b = await api('POST', '/api/admin/bancas', {
+    token: S.admin, body: { code: '001', name: 'Banca Uno', groupId: S.groupId, routeId: S.routeId, dailyLimit: 1000 },
+  });
+  assert.equal(b.status, 201);
+  assert.match(b.terminal.pairCode, /^DOBET-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal(b.terminal.initialPassword.length, 6);
+  S.cashier = b.terminal.cashier;
+  S.pass = b.terminal.initialPassword;
+  S.pair = b.terminal.pairCode;
+  S.termId = b.terminal.id;
+  S.bancaId = b.banca.id;
+
+  const none = await api('GET', '/api/admin/groups');
+  assert.equal(none.status, 401);
+});
+
+test('POS: enlace de dispositivo con Código de Validación', async () => {
+  const body = { cashier: S.cashier, password: S.pass, deviceId: 'device-AAAAAA' };
+  const sinCodigo = await api('POST', '/api/pos/login', { body });
+  assert.equal(sinCodigo.status, 403);
+
+  const malClave = await api('POST', '/api/pos/login', { body: { ...body, password: 'nope', pairCode: S.pair } });
+  assert.equal(malClave.status, 401);
+
+  const ok = await api('POST', '/api/pos/login', { body: { ...body, pairCode: S.pair } });
+  assert.equal(ok.status, 200);
+  S.pos = ok.token;
+
+  // el código es de un solo uso y el dispositivo queda fijo
+  const otro = await api('POST', '/api/pos/login', { body: { ...body, deviceId: 'device-BBBBBB', pairCode: S.pair } });
+  assert.equal(otro.status, 403);
+  const mismo = await api('POST', '/api/pos/login', { body });
+  assert.equal(mismo.status, 200);
+
+  const boot = await api('GET', '/api/pos/bootstrap', { token: S.pos });
+  assert.equal(boot.status, 200);
+  assert.equal(boot.banca.code, '001');
+  const byId = Object.fromEntries(boot.lotteries.map((l) => [l.id, l]));
+  assert.equal(byId.abierta.open, true);
+  assert.equal(byId.cerrada.open, false);
+});
+
+test('POS: venta de tickets y validaciones', async () => {
+  const cerrada = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'cerrada', number: '25', amount: 10 }] } });
+  assert.equal(cerrada.status, 400);
+
+  const numMalo = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '255', amount: 10 }] } });
+  assert.equal(numMalo.status, 400);
+
+  const repetido = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '2525', amount: 10 }] } });
+  assert.equal(repetido.status, 400);
+
+  const t1 = await api('POST', '/api/pos/tickets', {
+    token: S.pos,
+    body: {
+      clientRef: 'ref-1',
+      plays: [
+        { lotteryId: 'abierta', number: '25', amount: 10 },
+        { lotteryId: 'abierta', number: '2548', amount: 5 },
+        { lotteryId: 'abierta', number: '254890', amount: 2 },
+        { lotteryId: 'otra', number: '77', amount: 3 },
+      ],
+    },
+  });
+  assert.equal(t1.status, 201);
+  assert.equal(t1.ticket.total, 20);
+  assert.match(t1.ticket.serial, /^001\d{7}-\d{4}$/);
+  S.serial1 = t1.ticket.serial;
+
+  // reintento con la misma referencia no duplica
+  const dup = await api('POST', '/api/pos/tickets', { token: S.pos, body: { clientRef: 'ref-1', plays: [{ lotteryId: 'abierta', number: '11', amount: 1 }] } });
+  assert.equal(dup.status, 200);
+  assert.equal(dup.ticket.serial, S.serial1);
+
+  // límite diario de la banca (1000)
+  const limite = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '10', amount: 990 }] } });
+  assert.equal(limite.status, 400);
+  assert.match(limite.error, /límite/i);
+
+  const lista = await api('GET', '/api/pos/tickets', { token: S.pos });
+  assert.equal(lista.tickets.length, 1);
+});
+
+test('anulación y premios', async () => {
+  const t2 = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'otra', number: '99', amount: 50 }] } });
+  assert.equal(t2.status, 201);
+  const v = await api('POST', `/api/pos/tickets/${t2.ticket.serial}/void`, { token: S.pos });
+  assert.equal(v.status, 200);
+  const v2 = await api('POST', `/api/pos/tickets/${t2.ticket.serial}/void`, { token: S.pos });
+  assert.equal(v2.status, 400);
+
+  const today = (await api('GET', '/api/pos/bootstrap', { token: S.pos })).businessDate;
+  S.today = today;
+
+  // resultado completo de "abierta": 1ro 25, 2do 48, 3er 90
+  const r1 = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'abierta', b1: '25', b2: '48', b3: '90' } });
+  assert.equal(r1.status, 200);
+  assert.equal(r1.winners, 3);
+
+  let tk = (await api('GET', `/api/pos/tickets/${S.serial1}`, { token: S.pos })).ticket;
+  // quiniela 25 x10 al 1ro: 600 | palé 2548 x5 (1ro-2do): 5000 | tripleta 254890 x2 (3 aciertos): 20000
+  assert.equal(tk.prizeTotal, 600 + 5000 + 20000);
+  assert.equal(tk.allSettled, false); // falta la lotería "otra"
+
+  const antes = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos });
+  assert.equal(antes.status, 400);
+
+  // ya hay resultados publicados: el ticket no se puede anular
+  const noVoid = await api('POST', `/api/pos/tickets/${S.serial1}/void`, { token: S.pos });
+  assert.equal(noVoid.status, 400);
+
+  const r2 = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'otra', b1: '01', b2: '02', b3: '03' } });
+  assert.equal(r2.status, 200);
+  tk = (await api('GET', `/api/pos/tickets/${S.serial1}`, { token: S.pos })).ticket;
+  assert.equal(tk.allSettled, true);
+
+  const pago = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos });
+  assert.equal(pago.status, 200);
+  assert.equal(pago.paid, 25600);
+  const pago2 = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos });
+  assert.equal(pago2.status, 400);
+
+  // con tickets pagados no se puede alterar el resultado
+  const cambio = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'abierta', b1: '11', b2: '22', b3: '33' } });
+  assert.equal(cambio.status, 400);
+
+  const mon = await api('GET', '/api/admin/monitor', { token: S.admin });
+  assert.equal(mon.totals.sales, 20);
+  assert.equal(mon.totals.prizes, 25600);
+  assert.equal(mon.totals.paid, 25600);
+
+  const sum = await api('GET', '/api/pos/summary', { token: S.pos });
+  assert.equal(sum.tickets, 1);
+  assert.equal(sum.voids, 1);
+  assert.equal(sum.paidPrizes, 25600);
+});
+
+test('desvincular o desactivar una terminal corta la sesión', async () => {
+  const unb = await api('POST', `/api/admin/terminals/${S.termId}/unbind`, { token: S.admin });
+  assert.equal(unb.status, 200);
+  const sin = await api('GET', '/api/pos/bootstrap', { token: S.pos });
+  assert.equal(sin.status, 403);
+
+  const pc = await api('POST', `/api/admin/terminals/${S.termId}/pair-code`, { token: S.admin });
+  assert.equal(pc.status, 200);
+  const re = await api('POST', '/api/pos/login', { body: { cashier: S.cashier, password: S.pass, deviceId: 'device-CCCCCC', pairCode: pc.pairCode } });
+  assert.equal(re.status, 200);
+
+  await api('PUT', `/api/admin/terminals/${S.termId}`, { token: S.admin, body: { active: false } });
+  const off = await api('GET', '/api/pos/bootstrap', { token: re.token });
+  assert.equal(off.status, 403);
+  await api('PUT', `/api/admin/terminals/${S.termId}`, { token: S.admin, body: { active: true } });
+});
+
+test('bloqueo tras intentos fallidos', async () => {
+  let last;
+  for (let i = 0; i < 9; i++) {
+    last = await api('POST', '/api/pos/login', { body: { cashier: S.cashier, password: 'mala-clave', deviceId: 'device-CCCCCC' } });
+  }
+  assert.equal(last.status, 403);
+  const bueno = await api('POST', '/api/pos/login', { body: { cashier: S.cashier, password: S.pass, deviceId: 'device-CCCCCC' } });
+  assert.equal(bueno.status, 403); // sigue bloqueada aunque la clave sea correcta
+  await q('update terminals set failed_attempts = 0, locked_until = null');
+});
+
+test('cobrador: login, bancas de su ruta y movimientos', async () => {
+  const c = await api('POST', '/api/admin/collectors', {
+    token: S.admin, body: { name: 'Carlos', username: 'carlos', routeId: S.routeId },
+  });
+  assert.equal(c.status, 201);
+  const pin = c.initialPin;
+
+  const mal = await api('POST', '/api/collector/login', { body: { username: 'carlos', pin: '000000x' } });
+  assert.equal(mal.status, 401);
+  const ok = await api('POST', '/api/collector/login', { body: { username: 'carlos', pin } });
+  assert.equal(ok.status, 200);
+  const tk = ok.token;
+
+  const bancas = await api('GET', '/api/collector/bancas', { token: tk });
+  assert.equal(bancas.bancas.length, 1);
+
+  const cobro = await api('POST', '/api/collector/moves', { token: tk, body: { action: 'cobro', bancaId: S.bancaId, amount: 350 } });
+  assert.equal(cobro.status, 201);
+  assert.equal(cobro.body.status, 'approved');
+
+  const gasto = await api('POST', '/api/collector/moves', { token: tk, body: { action: 'gasto', bancaId: S.bancaId, amount: 60, note: 'Transporte' } });
+  assert.equal(gasto.status, 201);
+  assert.equal(gasto.body.status, 'pending'); // los gastos esperan aprobación
+
+  // banca fuera de su ruta
+  const otra = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '002', name: 'Banca Dos', groupId: S.groupId } });
+  const fuera = await api('POST', '/api/collector/moves', { token: tk, body: { action: 'cobro', bancaId: otra.banca.id, amount: 10 } });
+  assert.equal(fuera.status, 403);
+
+  const pend = await api('GET', '/api/admin/moves?status=pending', { token: S.admin });
+  assert.equal(pend.moves.length, 1);
+  const apr = await api('POST', `/api/admin/moves/${pend.moves[0].id}/approve`, { token: S.admin });
+  assert.equal(apr.status, 200);
+  const apr2 = await api('POST', `/api/admin/moves/${pend.moves[0].id}/approve`, { token: S.admin });
+  assert.equal(apr2.status, 400);
+
+  // un token de cobrador no sirve en el panel admin ni en el POS
+  assert.equal((await api('GET', '/api/admin/groups', { token: tk })).status, 401);
+  assert.equal((await api('GET', '/api/pos/bootstrap', { token: tk })).status, 401);
+});
+
+test('generación automática de bancas', async () => {
+  const r = await api('POST', '/api/admin/bancas/batch', {
+    token: S.admin, body: { quantity: 3, startCode: '010', prefix: 'DObet Banca', groupId: S.groupId },
+  });
+  assert.equal(r.status, 201);
+  assert.deepEqual(r.created.map((x) => x.code), ['010', '011', '012']);
+  assert.ok(r.created.every((x) => x.pairCode && x.initialPassword));
+});

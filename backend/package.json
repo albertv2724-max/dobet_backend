@@ -1,0 +1,27 @@
+{
+  "name": "dobet-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "API de DObet (POS Android, cobradores y panel administrativo)",
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node src/scripts/migrate.js",
+    "seed": "node src/scripts/seed.js",
+    "test": "node --test test/*.test.js",
+    "start:render": "node src/scripts/migrate.js && node src/scripts/seed.js && node src/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.13.0"
+  }
+}

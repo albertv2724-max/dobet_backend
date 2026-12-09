@@ -1,0 +1,310 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { q, tx, businessDate, audit, TZ } from '../db.js';
+import { sign, requireTerminal, guardedLogin } from '../auth.js';
+import {
+  h, bad, forbidden, notFound, str, isoDate, digits, num, playTypeOf, verify, randomDigits,
+} from '../util.js';
+
+const r = Router();
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Demasiados intentos desde este dispositivo. Espere unos minutos.' },
+});
+
+// ---------------------------------------------------------------- login
+r.post('/login', loginLimiter, h(async (req, res) => {
+  const cashier = str(req.body.cashier, 'usuario', { max: 60 }).toLowerCase();
+  const password = str(req.body.password, 'clave', { max: 100 });
+  const deviceId = str(req.body.deviceId, 'dispositivo', { min: 6, max: 100 });
+  const pairCode = req.body.pairCode ? String(req.body.pairCode).trim().toUpperCase() : null;
+
+  const row = (await q(
+    `select t.*, b.active as banca_active, g.active as group_active
+       from terminals t
+       join bancas b on b.id = t.banca_id
+       join groups g on g.id = b.group_id
+      where lower(t.cashier) = $1`,
+    [cashier],
+  )).rows[0];
+
+  await guardedLogin('terminals', row, () => verify(password, row.password_hash));
+
+  if (!row.active || !row.banca_active || !row.group_active) throw forbidden('Terminal desactivada');
+
+  if (!row.device_id) {
+    // Primer uso: se exige el Código de Validación generado por el administrador
+    if (!pairCode || !row.pair_code || pairCode !== row.pair_code) {
+      throw forbidden('Esta terminal aún no está enlazada. Ingrese el Código de Validación que le dio el administrador.');
+    }
+    await q(
+      'update terminals set device_id = $2, device_bound_at = now(), pair_code = null where id = $1',
+      [row.id, deviceId],
+    );
+    await audit(`terminal:${row.cashier}`, 'terminal.bind', { deviceId });
+  } else if (row.device_id !== deviceId) {
+    throw forbidden('Esta terminal está enlazada a otro dispositivo. Pida al administrador que la desvincule.');
+  }
+
+  await q('update terminals set last_login = now(), last_ping = now() where id = $1', [row.id]);
+  const hours = Number(process.env.TERMINAL_TOKEN_HOURS) || 16;
+  res.json({ token: sign({ typ: 'terminal', sub: row.id, did: deviceId }, `${hours}h`) });
+}));
+
+// ---------------------------------------------------------------- bootstrap
+r.get('/bootstrap', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const lots = (await q(
+    `select id, name, to_char(close_time,'HH24:MI') as close_time,
+            (active and (now() at time zone $1)::time < close_time) as open
+       from lotteries
+      order by sort, close_time`,
+    [TZ],
+  )).rows;
+  res.json({
+    serverTime: new Date().toISOString(),
+    businessDate: await businessDate(),
+    terminal: {
+      id: t.id, name: t.name, terminalNo: t.terminal_no, cashier: t.cashier,
+      printerType: t.printer_type,
+      perms: { void: t.perms?.void !== false, pay: t.perms?.pay !== false },
+    },
+    banca: {
+      code: t.banca_code, name: t.banca_name, header1: t.header1, header2: t.header2,
+      address: t.address, phone: t.phone, footer: t.footer, maxPlay: t.max_play,
+    },
+    lotteries: lots.map((l) => ({ id: l.id, name: l.name, closeTime: l.close_time, open: l.open })),
+  });
+}));
+
+r.post('/ping', requireTerminal, h(async (req, res) => {
+  await q('update terminals set last_ping = now() where id = $1', [req.terminal.id]);
+  res.json({ ok: true, serverTime: new Date().toISOString() });
+}));
+
+// ---------------------------------------------------------------- tickets
+const TICKET_SELECT = `
+  select t.serial, t.status, t.total, t.prize_total as "prizeTotal", t.business_date as "businessDate",
+         to_char(t.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "printedAt",
+         (select coalesce(bool_and(p.settled), false) from ticket_plays p where p.ticket_id = t.id) as "allSettled",
+         (select json_agg(json_build_object(
+                   'lotteryId', l.id, 'lottery', l.name, 'number', p.number,
+                   'type', p.play_type, 'amount', p.amount, 'prize', p.prize, 'settled', p.settled
+                 ) order by p.id)
+            from ticket_plays p join lotteries l on l.id = p.lottery_id
+           where p.ticket_id = t.id) as plays
+    from tickets t`;
+
+r.post('/tickets', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const body = req.body || {};
+  const clientRef = body.clientRef ? str(body.clientRef, 'clientRef', { max: 64 }) : null;
+  if (!Array.isArray(body.plays) || body.plays.length < 1 || body.plays.length > 60) {
+    throw bad('El ticket debe tener entre 1 y 60 jugadas');
+  }
+
+  const plays = body.plays.map((p) => {
+    const number = digits(p.number, 'número', [2, 4, 6]);
+    const parts = number.match(/../g);
+    if (new Set(parts).size !== parts.length) throw bad(`Jugada inválida: números repetidos (${number})`);
+    return {
+      lotteryId: str(p.lotteryId, 'lotería', { max: 40 }),
+      number,
+      type: playTypeOf(number),
+      amount: Math.round(num(p.amount, 'monto', { min: 1, max: 1_000_000 }) * 100) / 100,
+    };
+  });
+
+  const result = await tx(async (c) => {
+    if (clientRef) {
+      const dup = (await c.query(
+        `${TICKET_SELECT} where t.terminal_id = $1 and t.client_ref = $2`, [t.id, clientRef],
+      )).rows[0];
+      if (dup) return { ...dup, duplicate: true };
+    }
+
+    // Serializa las ventas de la banca para controlar el límite diario sin condiciones de carrera
+    await c.query('select 1 from bancas where id = $1 for update', [t.banca_id]);
+
+    const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
+    const lots = (await c.query(
+      `select id, name,
+              (active and (now() at time zone $2)::time < close_time) as open
+         from lotteries where id = any($1::text[])`,
+      [lotIds, TZ],
+    )).rows;
+    const byId = new Map(lots.map((l) => [l.id, l]));
+    for (const id of lotIds) {
+      const l = byId.get(id);
+      if (!l) throw bad('Lotería no válida');
+      if (!l.open) throw bad(`${l.name} está cerrada`);
+    }
+
+    const total = Math.round(plays.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+    if (t.max_play > 0 && plays.some((p) => p.amount > t.max_play)) {
+      throw bad(`El monto máximo por jugada es ${t.max_play}`);
+    }
+
+    const date = await businessDate(c);
+    if (t.daily_limit > 0) {
+      const used = (await c.query(
+        `select coalesce(sum(total),0) as s from tickets
+          where banca_id = $1 and business_date = $2 and status <> 'void'`,
+        [t.banca_id, date],
+      )).rows[0].s;
+      if (used + total > t.daily_limit) throw bad('Se excede el límite de venta diario de la banca');
+    }
+
+    const seq = (await c.query("select nextval('ticket_seq') as n")).rows[0].n;
+    const serial = `${t.banca_code}${String(seq).padStart(7, '0')}-${randomDigits(4)}`;
+
+    const ins = (await c.query(
+      `insert into tickets (serial, business_date, terminal_id, banca_id, total, client_ref)
+       values ($1,$2,$3,$4,$5,$6) returning id`,
+      [serial, date, t.id, t.banca_id, total, clientRef],
+    )).rows[0];
+
+    await c.query(
+      `insert into ticket_plays (ticket_id, lottery_id, number, play_type, amount)
+       select $1, x.l, x.n, x.t, x.a
+         from unnest($2::text[], $3::text[], $4::text[], $5::numeric[]) as x(l, n, t, a)`,
+      [ins.id, plays.map((p) => p.lotteryId), plays.map((p) => p.number), plays.map((p) => p.type), plays.map((p) => p.amount)],
+    );
+
+    return (await c.query(`${TICKET_SELECT} where t.id = $1`, [ins.id])).rows[0];
+  });
+
+  res.status(result.duplicate ? 200 : 201).json({ ticket: result });
+}));
+
+r.get('/tickets', requireTerminal, h(async (req, res) => {
+  const date = req.query.date ? isoDate(req.query.date) : await businessDate();
+  const rows = (await q(
+    `${TICKET_SELECT} where t.terminal_id = $1 and t.business_date = $2 order by t.id desc limit 300`,
+    [req.terminal.id, date],
+  )).rows;
+  res.json({ date, tickets: rows });
+}));
+
+async function findScopedTicket(c, terminal, serial, lock = false) {
+  const row = (await c.query(
+    `select t.id, t.status, t.prize_total, t.business_date, t.created_at, t.banca_id, t.total, b.group_id
+       from tickets t join bancas b on b.id = t.banca_id
+      where t.serial = $1 ${lock ? 'for update of t' : ''}`,
+    [serial],
+  )).rows[0];
+  if (!row) throw notFound('Ticket no encontrado');
+  const sameScope = terminal.pay_scope === 'banca'
+    ? row.banca_id === terminal.banca_id
+    : row.group_id === terminal.group_id;
+  if (!sameScope) throw notFound('Ticket no encontrado');
+  return row;
+}
+
+r.get('/tickets/:serial', requireTerminal, h(async (req, res) => {
+  const serial = str(req.params.serial, 'ticket', { max: 40 });
+  await findScopedTicket({ query: q }, req.terminal, serial);
+  const row = (await q(`${TICKET_SELECT} where t.serial = $1`, [serial])).rows[0];
+  res.json({ ticket: row });
+}));
+
+r.post('/tickets/:serial/void', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  if (t.perms?.void === false) throw forbidden('Esta terminal no puede anular tickets');
+  const serial = str(req.params.serial, 'ticket', { max: 40 });
+
+  await tx(async (c) => {
+    const tk = await findScopedTicket(c, t, serial, true);
+    if (tk.banca_id !== t.banca_id) throw forbidden('Solo puede anular tickets de su banca');
+    if (tk.status !== 'valid') throw bad(`El ticket está ${tk.status === 'paid' ? 'pagado' : 'anulado'}`);
+
+    const within = (await c.query(
+      `select (now() <= $1::timestamptz + make_interval(mins => $2)) as ok`,
+      [tk.created_at, t.void_minutes],
+    )).rows[0].ok;
+    if (!within) throw bad(`Solo se puede anular dentro de ${t.void_minutes} minutos`);
+
+    const published = (await c.query(
+      `select 1 from ticket_plays p
+         join daily_results d on d.lottery_id = p.lottery_id and d.business_date = $2
+        where p.ticket_id = $1 and d.b1 is not null and d.b2 is not null and d.b3 is not null limit 1`,
+      [tk.id, tk.business_date],
+    )).rows[0];
+    if (published) throw bad('No se puede anular: ya hay resultados publicados');
+
+    await c.query("update tickets set status = 'void', voided_at = now() where id = $1", [tk.id]);
+    await audit(`terminal:${t.cashier}`, 'ticket.void', { serial }, c);
+  });
+  res.json({ ok: true });
+}));
+
+r.post('/tickets/:serial/pay', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  if (t.perms?.pay === false) throw forbidden('Esta terminal no puede pagar tickets');
+  const serial = str(req.params.serial, 'ticket', { max: 40 });
+
+  const out = await tx(async (c) => {
+    const tk = await findScopedTicket(c, t, serial, true);
+    if (tk.status === 'void') throw bad('El ticket está anulado');
+    if (tk.status === 'paid') throw bad('El ticket ya fue pagado');
+
+    const pending = (await c.query(
+      'select 1 from ticket_plays where ticket_id = $1 and settled = false limit 1', [tk.id],
+    )).rows[0];
+    if (pending) throw bad('El ticket tiene loterías sin resultados todavía');
+    if (!(tk.prize_total > 0)) throw bad('El ticket no tiene premio');
+
+    if (t.pay_days > 0) {
+      const ok = (await c.query(
+        `select ($1::date + $2::int) >= (now() at time zone $3)::date as ok`,
+        [tk.business_date, t.pay_days, TZ],
+      )).rows[0].ok;
+      if (!ok) throw bad(`El ticket venció (${t.pay_days} días para cobrar)`);
+    }
+
+    await c.query(
+      "update tickets set status = 'paid', paid_at = now(), paid_terminal = $2 where id = $1",
+      [tk.id, t.id],
+    );
+    await audit(`terminal:${t.cashier}`, 'ticket.pay', { serial, amount: tk.prize_total }, c);
+    return tk.prize_total;
+  });
+  res.json({ ok: true, paid: out });
+}));
+
+// ---------------------------------------------------------------- resultados y resumen
+r.get('/results', requireTerminal, h(async (req, res) => {
+  const date = req.query.date ? isoDate(req.query.date) : await businessDate();
+  const rows = (await q(
+    `select l.id, l.name, to_char(l.close_time,'HH24:MI') as "closeTime", d.b1, d.b2, d.b3
+       from lotteries l
+       left join daily_results d on d.lottery_id = l.id and d.business_date = $1
+      order by l.sort, l.close_time`,
+    [date],
+  )).rows;
+  res.json({ date, results: rows });
+}));
+
+r.get('/summary', requireTerminal, h(async (req, res) => {
+  const date = await businessDate();
+  const s = (await q(
+    `select count(*) filter (where status <> 'void') as tickets,
+            coalesce(sum(total) filter (where status <> 'void'), 0) as sales,
+            count(*) filter (where status = 'void') as voids,
+            coalesce(sum(total) filter (where status = 'void'), 0) as "voidAmount"
+       from tickets where terminal_id = $1 and business_date = $2`,
+    [req.terminal.id, date],
+  )).rows[0];
+  const paid = (await q(
+    `select coalesce(sum(prize_total),0) as s, count(*) as n
+       from tickets where paid_terminal = $1 and (paid_at at time zone $3)::date = $2`,
+    [req.terminal.id, date, TZ],
+  )).rows[0];
+  res.json({ date, ...s, paidPrizes: paid.s, paidCount: paid.n });
+}));
+
+export default r;

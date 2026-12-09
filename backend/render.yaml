@@ -1,0 +1,35 @@
+# Blueprint de Render: crea la API y su base de datos PostgreSQL.
+services:
+  - type: web
+    runtime: node
+    name: dobet-api
+    region: virginia
+    plan: 0.5c-512mb          # $7/mes. El plan "free" se duerme a los 15 min: no sirve para un POS.
+    buildCommand: npm install
+    startCommand: npm run start:render
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dobet-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false           # Render le pedirá escribirla (mínimo 10 caracteres)
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: TERMINAL_TOKEN_HOURS
+        value: "16"
+      - key: NODE_VERSION
+        value: "22"
+
+databases:
+  - name: dobet-db
+    region: virginia
+    plan: 0.1c-256mb          # $6/mes. El plan "free" expira a los 30 días y se borra.
+    ipAllowList: []           # solo accesible desde la API (red privada)
