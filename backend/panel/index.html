@@ -333,7 +333,7 @@
                             <strong class="block text-[#0038A8]">Pagos</strong>
                             <span class="text-[10px] text-slate-500">Reglas de pago</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('premios-config')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" onclick="openSubmenuPage('premios')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Premios</strong>
                             <span class="text-[10px] text-slate-500">Pago por jugada</span>
                         </button>
@@ -1631,17 +1631,6 @@
             </div>
         </section>
 
-        <!-- PREMIOS (parámetros pendientes) -->
-        <section id="sec-premios-config" class="subpage-view hidden">
-            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
-                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Premios</div>
-                <div class="p-8 text-center">
-                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
-                    <p class="font-bold text-slate-800">Sección en preparación</p>
-                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de premios.</p>
-                </div>
-            </div>
-        </section>
 
         <!-- CONTROLES (parámetros pendientes) -->
         <section id="sec-controles" class="subpage-view hidden">
@@ -2591,7 +2580,6 @@
                 'limites': ['Lotería', 'Límites'],
                 'limite-form': ['Límites', 'Registro de Límites'],
                 'pagos': ['Lotería', 'Pagos'],
-                'premios-config': ['Lotería', 'Premios'],
                 'controles': ['Lotería', 'Controles'],
                 'monitor': ['Monitoreo', 'Monitor (Ventas Brutas)'],
                 'monitorear-sucursales': ['Monitoreo', 'Monitorear Sucursales'],
@@ -2675,10 +2663,11 @@
                 edList.innerHTML = db.lotteries.map(l => {
                     const res = dayMap[l.id] || { b1: '', b2: '', b3: '' };
                     return `
-                        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-                            <div>
+                        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                            <div class="min-w-0">
                                 <strong class="text-[#0038A8] block">${l.name}</strong>
                                 <span class="text-[10px] font-mono text-slate-500">Cierre: ${l.closeTime}</span>
+                                ${emergencyControl(l)}
                             </div>
                             <div class="flex items-center gap-1.5 font-mono">
                                 <input type="text" maxlength="2" value="${res.b1 || ''}" placeholder="--" onchange="saveBoardPrizeDigit('${l.id}', 'b1', this.value)" class="w-10 h-8 text-center border-2 border-[#0038A8] rounded font-extrabold bg-white">
@@ -2690,6 +2679,18 @@
                     `;
                 }).join('');
             }
+        }
+
+        // Cierre de emergencia: solo en la pizarra de HOY (cierra la venta por hoy; mañana abre sola)
+        function emergencyControl(l) {
+            const isToday = (selectedBoardDateIso || getSystemDateIso()) === getSystemDateIso();
+            if (!isToday || l.allowEmergency === false) return '';
+            if (l.emergencyToday) {
+                return `<span class="mt-1 block text-[10px] font-extrabold text-[#CE1126] uppercase whitespace-nowrap">Cerrada (emergencia)</span>
+                    <button type="button" onclick="lotteryEmergency('${l.id}', false)" class="mt-1 px-2 py-0.5 rounded bg-[#0038A8] text-white text-[10px] font-bold">Reabrir</button>`;
+            }
+            if (!l.open) return ''; // ya cerró hoy (o no juega): no hace falta
+            return `<button type="button" onclick="lotteryEmergency('${l.id}', true)" class="mt-1.5 block px-2 py-0.5 rounded bg-[#CE1126] text-white text-[10px] font-bold whitespace-nowrap">Cierre de Emergencia</button>`;
         }
 
         function saveBoardPrizeDigit(lotId, pos, rawVal) {
