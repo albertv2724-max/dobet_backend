@@ -1397,16 +1397,12 @@ r.get('/balance/branches', h(async (req, res) => {
          -- premios ganados que la banca todavía no ha pagado: siguen en sus manos y se suman al balance
          select banca_id, sum(prize_total) as pend from tickets
           where status = 'valid' and prize_total > 0 and business_date <= $2 group by 1) k on k.banca_id = n.banca_id
-     ), pz as (
-       select banca_id,
-              sum(case when (paid_at at time zone '${TZ}')::date = $2 then prize_total else 0 end) as pd,
-              sum(case when (paid_at at time zone '${TZ}')::date < $2 then prize_total else 0 end) as pp
-         from tickets where status = 'paid' and (paid_at at time zone '${TZ}')::date <= $2 group by 1
      ), mv as (
        select banca_id,
               sum(case when business_date = $2 and action = 'gasto' then amount else 0 end) as gd,
               sum(case when business_date < $2 and action = 'gasto' then amount else 0 end) as gp,
-              sum(case when business_date = $2 and action = 'cobro' then amount when business_date = $2 and action = 'entrega' then -amount else 0 end) as rd,
+              sum(case when business_date = $2 and action = 'cobro' then amount else 0 end) as cd,
+              sum(case when business_date = $2 and action = 'entrega' then amount else 0 end) as ed,
               sum(case when business_date < $2 and action = 'cobro' then amount when business_date < $2 and action = 'entrega' then -amount else 0 end) as rp,
               max(case when action = 'cobro' then business_date end) as last_cobro
          from collector_moves where status = 'approved' and banca_id is not null and business_date <= $2 group by 1
@@ -1416,16 +1412,17 @@ r.get('/balance/branches', h(async (req, res) => {
      select b.id, b.code, b.name, g.id as group_id, g.name as group_name,
             coalesce(g.config->'adminConfig'->>'showPendingTickets', 'Si') = 'Si' as show_pending,
             coalesce(s.sd, 0) as sales, coalesce(s.pend, 0) as pending_sales,
-            coalesce(mv.gd, 0) as expenses, coalesce(pz.pd, 0) as paid,
-            -- Recibido (visto desde la banca): lo que el cobrador le entrega menos lo que le cobra
-            -(coalesce(mv.rd, 0) + coalesce(t.dout, 0) - coalesce(t.din, 0)) as received,
+            coalesce(mv.gd, 0) as expenses,
+            -- Pagado: lo que la banca entrega al cobrador o a la caja (resta)
+            coalesce(mv.cd, 0) + coalesce(t.dout, 0) as paid,
+            -- Recibido: lo que el cobrador le lleva a la banca (suma)
+            coalesce(mv.ed, 0) + coalesce(t.din, 0) as received,
             coalesce(s.sp, 0) - coalesce(mv.gp, 0)
               - (coalesce(mv.rp, 0) + coalesce(t.pout, 0) - coalesce(t.pin, 0)) as prev,
             greatest(mv.last_cobro, tl.last_t) as last_cuadre
        from bancas b
        join groups g on g.id = b.group_id
        left join s on s.banca_id = b.id
-       left join pz on pz.banca_id = b.id
        left join mv on mv.banca_id = b.id
        left join t on t.id = b.id
        left join tl on tl.id = b.id
@@ -1443,9 +1440,9 @@ r.get('/balance/branches', h(async (req, res) => {
       showPending: x.show_pending,
       sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: 0, otherSales: 0,
       expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
-    // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos + Recibido.
-    // Pagado ya baja el balance: al pagar, el premio sale de Ticket Pend.
-    o.balance = r2(o.prev + o.sales + r2(x.pending_sales) - o.expenses + o.received);
+    // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos − Pagado + Recibido.
+    // Los premios pagados ya están dentro de Ventas netas (al pagarse salen de Ticket Pend.).
+    o.balance = r2(o.prev + o.sales + r2(x.pending_sales) - o.expenses - o.paid + o.received);
     out.push(o);
   }
   res.json({ date, rows: out });

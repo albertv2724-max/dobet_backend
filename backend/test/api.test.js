@@ -686,7 +686,8 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   let br = await api('GET', `/api/admin/balance/branches?date=${today}&groupId=${g.group.id}`, { token: S.admin });
   let b = br.rows.find((x) => x.code === '601');
   assert.equal(b.sales, 1000);
-  assert.equal(b.received, -600);
+  assert.equal(b.paid, 600);     // la banca le entregó 600 al custodio
+  assert.equal(b.received, 0);
   assert.equal(b.balance, 400);
 
   // custodio: recibido 600
@@ -758,8 +759,13 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   assert.equal(pay.status, 200);
   br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
   assert.equal(br.rows[0].pendingSales, 0);
-  assert.equal(br.rows[0].paid, premio);
   assert.equal(br.rows[0].balance, 10 - premio);
+
+  // el cobrador le lleva dinero a la banca que perdió: Recibido suma y el balance vuelve a 0
+  await api('POST', '/api/collector/moves', { token: cl.token, body: { action: 'entrega', bancaId: nb.banca.id, amount: premio - 10 } });
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].received, premio - 10);
+  assert.equal(br.rows[0].balance, 0);
 
   // la opción de Grupos Admin oculta la columna
   await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { config: { adminConfig: { showPendingTickets: 'No' } } } });
