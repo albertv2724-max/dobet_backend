@@ -618,3 +618,49 @@ test('pagos y comisiones: registros, asignar, ver grupos/bancas y premios con el
   assert.equal(u2.groups.length, 0);
   assert.equal(u2.bancas[0].code, '401');
 });
+
+test('reporte de resumen de ventas: venta, comisión, supervisor, premios y resultado', async () => {
+  await api('POST', '/api/admin/lotteries', { token: S.admin, body: { id: 'rep-lot', name: 'Rep Lot', closeTime: '23:59' } });
+  const com = await api('POST', '/api/admin/commissions', {
+    token: S.admin, body: { name: 'REP 10%', values: [{ type: 'quiniela', lotteryId: 'rep-lot', pct: 10 }, { type: 'pale', lotteryId: 'rep-lot', pct: 20 }] },
+  });
+  const sup = await api('POST', '/api/admin/commissions', {
+    token: S.admin, body: { name: 'REP SUP 2%', values: [{ type: 'quiniela', lotteryId: 'rep-lot', pct: 2 }] },
+  });
+  const pay = await api('POST', '/api/admin/payouts', {
+    token: S.admin, body: { name: 'REP PAGOS', supCommissionProfileId: sup.commission.id, values: [{ type: 'quiniela', lotteryId: 'rep-lot', v1: 60, v2: 8, v3: 4 }] },
+  });
+  const g = await api('POST', '/api/admin/groups', {
+    token: S.admin, body: { name: 'Grupo Reporte', commissionProfileId: com.commission.id, payoutProfileId: pay.payout.id },
+  });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '501', name: 'Banca Reporte', groupId: g.group.id } });
+  await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '502', name: 'Banca Sin Venta', groupId: g.group.id } });
+  const tok = (await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-501RR', pairCode: nb.terminal.pairCode },
+  })).token;
+  const sell = (number, amount) => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'rep-lot', number, amount }] } });
+  await sell('11', 100);        // gana 1ra: 100 x 60 = 6000
+  await sell('1122', 50);       // palé no gana
+  const anulado = await sell('33', 500);
+  await api('POST', `/api/admin/tickets/${anulado.ticket.serial}/void`, { token: S.admin }); // no cuenta
+  await api('PUT', '/api/admin/results', { token: S.admin, body: { date: S.today, lotteryId: 'rep-lot', b1: '11', b2: '44', b3: '55' } });
+
+  const rep = await api('GET', `/api/admin/reports/sales-summary?from=${S.today}&to=${S.today}&groupId=${g.group.id}`, { token: S.admin });
+  assert.equal(rep.status, 200);
+  const grp = rep.groups[0];
+  assert.equal(grp.name, 'Grupo Reporte');
+  assert.equal(grp.bancas.length, 2);              // la banca sin venta también sale
+  const b = grp.bancas.find((x) => x.code === '501');
+  assert.equal(b.sales, 150);
+  assert.equal(b.commission, 20);                  // 10% de 100 + 20% de 50
+  assert.equal(b.supCommission, 2);                // 2% de la quiniela (se guarda para el reporte del supervisor)
+  assert.equal(b.net, 130);                        // Venta − Comisión
+  assert.equal(b.prizes, 6000);
+  assert.equal(b.result, -5870);
+  assert.equal(grp.totals.sales, 150);
+
+  // otro consorcio no ve estas ventas; fechas invertidas = error
+  const repB = await api('GET', `/api/admin/reports/sales-summary?from=${S.today}&to=${S.today}`, { token: S.adminB });
+  assert.ok(!repB.groups.some((x) => x.name === 'Grupo Reporte'));
+  assert.equal((await api('GET', '/api/admin/reports/sales-summary?from=2026-12-10&to=2026-12-01', { token: S.admin })).status, 400);
+});

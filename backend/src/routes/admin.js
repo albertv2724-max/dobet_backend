@@ -1210,6 +1210,98 @@ r.put('/payouts/:id/assign', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------------------------------------------------------------- reportes
+/**
+ * Reporte de Resumen de Ventas: por banca, entre dos fechas (fecha de negocio).
+ *  Venta      = venta bruta de las terminales (sin tickets anulados)
+ *  Comisión   = % de la venta bruta según el registro de Comisiones de la banca
+ *               (si no tiene: el del grupo; si no: el del registro de Pagos)
+ *  Neto       = Venta − Comisión
+ *  (la comisión del supervisor va en el reporte del supervisor)
+ *  Resultado  = Neto − Premios
+ * Recargas todavía no existen: van en 0.
+ */
+r.get('/reports/sales-summary', h(async (req, res) => {
+  const from = isoDate(req.query.from, 'fecha desde');
+  const to = isoDate(req.query.to, 'fecha hasta');
+  if (from > to) throw bad('La fecha desde no puede ser mayor que la fecha hasta');
+  const days = (new Date(to) - new Date(from)) / 86400000;
+  if (days > 370) throw bad('El rango máximo es de un año');
+  const opt = (v) => (v && v !== 'ALL' ? Number(v) : null);
+  const groupId = opt(req.query.groupId);
+  const bancaId = opt(req.query.bancaId);
+  const routeId = opt(req.query.routeId);
+
+  const rows = (await q(
+    `with sales as (
+       select t.banca_id, p.lottery_id, p.play_type, sum(p.amount) as amt, sum(p.prize) as prize
+         from tickets t
+         join ticket_plays p on p.ticket_id = t.id
+         join bancas b on b.id = t.banca_id
+        where b.consortium_id = $1 and t.business_date between $2 and $3 and t.status <> 'void'
+        group by 1, 2, 3
+     )
+     select b.id, b.code, b.name, b.active, g.id as group_id, g.name as group_name,
+            coalesce(sum(x.amt), 0) as sales,
+            coalesce(sum(x.prize), 0) as prizes,
+            coalesce(sum(x.amt * coalesce(cv.pct, 0) / 100), 0) as commission,
+            coalesce(sum(x.amt * coalesce(sv.pct, 0) / 100), 0) as sup_commission
+       from bancas b
+       join groups g on g.id = b.group_id
+       left join payout_profiles pp on pp.id = coalesce(b.payout_profile_id, g.payout_profile_id)
+       left join sales x on x.banca_id = b.id
+       left join commission_values cv
+              on cv.profile_id = coalesce(b.commission_profile_id, g.commission_profile_id, pp.commission_profile_id)
+             and cv.lottery_id = x.lottery_id and cv.play_type = x.play_type
+       left join commission_values sv
+              on sv.profile_id = pp.sup_commission_profile_id
+             and sv.lottery_id = x.lottery_id and sv.play_type = x.play_type
+      where b.consortium_id = $1
+        and ($4::int is null or g.id = $4)
+        and ($5::int is null or b.id = $5)
+        and ($6::int is null or b.route_id = $6)
+      group by b.id, g.id
+     having b.active or coalesce(sum(x.amt), 0) > 0
+      order by g.name, b.code`,
+    [req.cid, from, to, groupId, bancaId, routeId],
+  )).rows;
+
+  const r2 = (n) => Math.round(Number(n) * 100) / 100;
+  const groups = new Map();
+  for (const x of rows) {
+    const sales = r2(x.sales);
+    const commission = r2(x.commission);
+    const supCommission = r2(x.sup_commission);
+    const prizes = r2(x.prizes);
+    const net = r2(sales - commission);
+    const result = r2(net - prizes);
+    const banca = {
+      id: x.id, code: x.code, name: x.name,
+      sales, commission, supCommission, net, prizes, result,
+      recharge: { sales: 0, commission: 0, net: 0 },
+      total: result,
+    };
+    if (!groups.has(x.group_id)) groups.set(x.group_id, { id: x.group_id, name: x.group_name, bancas: [] });
+    groups.get(x.group_id).bancas.push(banca);
+  }
+  const sum = (list) => {
+    const keys = ['sales', 'commission', 'supCommission', 'net', 'prizes', 'result', 'total'];
+    const o = Object.fromEntries(keys.map((k) => [k, r2(list.reduce((a, b) => a + b[k], 0))]));
+    o.recharge = { sales: 0, commission: 0, net: 0 };
+    return o;
+  };
+  const out = [...groups.values()].map((g) => ({ ...g, totals: sum(g.bancas) }));
+  const k = (await q('select name from consortiums where id = $1', [req.cid])).rows[0];
+  res.json({
+    consortium: k?.name || '',
+    from, to,
+    generatedAt: new Date().toISOString(),
+    groups: out,
+    totals: sum(out.flatMap((g) => g.bancas)),
+    bancaCount: rows.length,
+  });
+}));
+
 // ---------------------------------------------------------------- consorcios (solo superadministrador)
 const SLUG_RE = /^[a-z0-9]{2,20}$/;
 
