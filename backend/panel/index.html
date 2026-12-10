@@ -1612,26 +1612,109 @@
 
         <!-- 8. LOTERÍAS -->
         <section id="sec-loterias" class="subpage-view hidden space-y-4 text-xs">
-            <div class="bg-white rounded-2xl border border-slate-200 p-4">
-                <h3 class="font-extrabold uppercase text-[#0038A8] mb-2.5">Agregar Nueva Lotería a la Pizarra</h3>
-                <form onsubmit="handleCreateLottery(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
-                    <input type="text" id="new-lotto-name" placeholder="Nombre (Ej. ANGUI 9A.M.) *" required class="px-3 py-2 rounded-lg border font-bold">
-                    <input type="text" id="new-lotto-close" placeholder="Hora Cierre (Ej. 08:50AM) *" required class="px-3 py-2 rounded-lg border font-mono uppercase">
-                    <select id="new-lotto-open" class="px-3 py-2 rounded-lg border bg-slate-50 font-bold">
-                        <option value="true">Abierta</option>
-                        <option value="false">Cerrada</option>
-                    </select>
-                    <button type="submit" class="py-2 px-4 rounded-lg bg-[#0038A8] text-white font-extrabold uppercase">Agregar Lotería</button>
-                </form>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="font-extrabold uppercase text-[#0038A8]">Loterías de la Pizarra</h3>
+                    <span class="text-[11px] text-slate-500">Toque Editar para cambiar horarios, días y reglas de cada lotería.</span>
+                </div>
+                <button type="button" onclick="openLotteryForm()" class="py-2.5 px-5 rounded-lg bg-[#0038A8] hover:bg-[#002a80] text-white font-extrabold uppercase">
+                    <i class="fa-solid fa-plus mr-1"></i> Agregar Lotería
+                </button>
             </div>
             <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                 <table class="w-full text-left border-collapse">
                     <thead class="bg-[#0038A8] text-white font-extrabold uppercase">
-                        <tr><th class="p-2.5">Lotería</th><th class="p-2.5 text-center">Cierre</th><th class="p-2.5 text-center">Estado</th><th class="p-2.5 text-center">Acción</th></tr>
+                        <tr><th class="p-2.5">Lotería</th><th class="p-2.5 text-center">Cierre Hoy</th><th class="p-2.5 text-center">Estado</th><th class="p-2.5 text-center">Editar</th><th class="p-2.5 text-center">Cierre de Emergencia</th></tr>
                     </thead>
                     <tbody id="loterias-tbody" class="divide-y"></tbody>
                 </table>
             </div>
+        </section>
+
+        <!-- 8b. FORMULARIO DE LOTERÍA (agregar / editar) -->
+        <section id="sec-loteria-form" class="subpage-view hidden">
+            <form id="lf-form" onsubmit="saveLottery(event)" class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-xl mx-auto text-sm">
+                <h2 id="lf-title" class="text-2xl font-semibold text-[#CE1126] mb-5">Loterías</h2>
+                <input type="hidden" id="lf-id">
+                <div class="grid grid-cols-[130px_1fr] gap-x-3 gap-y-3 items-center">
+                    <label for="lf-name">Descripción</label>
+                    <input id="lf-name" required maxlength="60" class="h-10 px-3 border border-slate-300 font-semibold w-full min-w-0">
+                    <label for="lf-abbr">Siglas</label>
+                    <input id="lf-abbr" maxlength="6" class="h-10 px-3 border border-slate-300 font-semibold uppercase w-full min-w-0">
+                    <label for="lf-sort">Prioridad</label>
+                    <select id="lf-sort" class="h-10 px-2 border border-slate-300 bg-white font-semibold w-full"></select>
+                    <label for="lf-active">Estatus</label>
+                    <select id="lf-active" class="h-10 px-2 border border-slate-300 bg-white font-semibold w-full"><option value="true">Activo</option><option value="false">Inactivo</option></select>
+                    <label for="lf-product">Producto Único</label>
+                    <select id="lf-product" class="h-10 px-2 border border-slate-300 bg-white font-semibold w-full">
+                        <option value="">No posee..</option><option value="quiniela">Solo Quiniela</option><option value="pale">Solo Palé</option><option value="tripleta">Solo Tripleta</option>
+                    </select>
+                    <label for="lf-type">Tipo Lotería</label>
+                    <select id="lf-type" class="h-10 px-2 border border-slate-300 bg-white font-semibold w-full"><option value="local">Tipo Local</option><option value="internacional">Tipo Internacional</option></select>
+                    <label for="lf-emergency">Permite Cierre Emergencia</label>
+                    <select id="lf-emergency" class="h-10 px-2 border border-slate-300 bg-white font-semibold w-full"><option value="true">Sí</option><option value="false">No</option></select>
+                    <label for="lf-auto">Auto Premio</label>
+                    <select id="lf-auto" class="h-10 px-2 border border-slate-300 bg-white font-semibold w-full"><option value="true">Sí</option><option value="false">No</option></select>
+                    <label for="lf-open">Hora Apertura</label>
+                    <input id="lf-open" type="time" required class="h-10 px-3 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                    <label for="lf-max">Hora Máxima Cierre</label>
+                    <input id="lf-max" type="time" class="h-10 px-3 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                </div>
+
+                <div class="mt-6 grid grid-cols-[40px_minmax(0,1fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1.3fr)_40px_minmax(0,1fr)_minmax(0,1fr)] gap-x-2 gap-y-2 items-center">
+                    <span class="hidden sm:block"></span><span></span>
+                    <span class="font-bold text-[#CE1126] text-center pb-1 border-b border-slate-800">Hora de Cierre</span>
+                    <span class="font-bold text-[#CE1126] text-center pb-1 border-b border-slate-800">Hora de Sorteo <span class="font-normal">(Informativa)</span></span>
+
+                        <div class="contents">
+                            <label for="lf-on-0" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Domingo?</label>
+                            <input id="lf-on-0" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(0)">
+                            <input id="lf-close-0" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-0" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                        <div class="contents">
+                            <label for="lf-on-1" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Lunes?</label>
+                            <input id="lf-on-1" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(1)">
+                            <input id="lf-close-1" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-1" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                        <div class="contents">
+                            <label for="lf-on-2" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Martes?</label>
+                            <input id="lf-on-2" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(2)">
+                            <input id="lf-close-2" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-2" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                        <div class="contents">
+                            <label for="lf-on-3" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Miércoles?</label>
+                            <input id="lf-on-3" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(3)">
+                            <input id="lf-close-3" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-3" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                        <div class="contents">
+                            <label for="lf-on-4" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Jueves?</label>
+                            <input id="lf-on-4" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(4)">
+                            <input id="lf-close-4" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-4" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                        <div class="contents">
+                            <label for="lf-on-5" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Viernes?</label>
+                            <input id="lf-on-5" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(5)">
+                            <input id="lf-close-5" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-5" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                        <div class="contents">
+                            <label for="lf-on-6" class="pt-2 sm:py-1 col-span-3 sm:col-span-1 font-semibold sm:font-normal">¿Juega el Sábado?</label>
+                            <input id="lf-on-6" type="checkbox" class="w-6 h-6 accent-[#0038A8] justify-self-center" onchange="lfDayToggle(6)">
+                            <input id="lf-close-6" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                            <input id="lf-draw-6" type="time" class="h-10 px-1.5 sm:px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                        </div>
+                </div>
+
+                <div class="mt-7 grid grid-cols-2 gap-2 max-w-sm mx-auto">
+                    <button type="submit" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="openSubmenuPage('loterias')" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
+            </form>
         </section>
 
         <!-- 9. PREMIOS -->
@@ -2457,6 +2540,7 @@
                 'terminal-edit': ['Terminales', 'Modificar Banca / Terminal'],
                 'manejo-ticket': ['Lotería', 'Manejo de Ticket'],
                 'loterias': ['Lotería', 'Loterías'],
+                'loteria-form': ['Loterías', 'Agregar / Editar Lotería'],
                 'premios': ['Lotería', 'Digitación de Premios'],
                 'comisiones': ['Lotería', 'Comisiones'],
                 'limites': ['Lotería', 'Límites'],
@@ -3425,14 +3509,26 @@
             }
             const lotBody = document.getElementById('loterias-tbody');
             if (lotBody) {
-                lotBody.innerHTML = db.lotteries.map(l => `
+                lotBody.innerHTML = db.lotteries.map(l => {
+                    let estado, cls;
+                    if (l.active === false) { estado = 'Inactiva'; cls = 'text-slate-500'; }
+                    else if (l.emergencyToday) { estado = 'Cierre de emergencia'; cls = 'text-[#CE1126]'; }
+                    else if (l.playsToday === false) { estado = 'No juega hoy'; cls = 'text-slate-500'; }
+                    else if (l.open) { estado = 'Abierta'; cls = 'text-[#0038A8]'; }
+                    else { estado = 'Cerrada'; cls = 'text-[#CE1126]'; }
+                    let emer;
+                    if (l.allowEmergency === false) emer = '<span class="text-slate-400 font-bold">No permite</span>';
+                    else if (l.emergencyToday) emer = `<button type="button" onclick="lotteryEmergency('${l.id}', false)" class="px-2.5 py-1 rounded bg-[#0038A8] text-white font-bold">Reabrir</button>`;
+                    else emer = `<button type="button" onclick="lotteryEmergency('${l.id}', true)" class="px-2.5 py-1 rounded bg-[#CE1126] text-white font-bold">Cerrar hoy</button>`;
+                    return `
                     <tr>
-                        <td class="p-2.5 font-bold">${l.name}</td>
-                        <td class="p-2.5 text-center font-mono">${l.closeTime}</td>
-                        <td class="p-2.5 text-center font-bold ${l.open ? 'text-emerald-700' : 'text-red-600'}">${l.open ? 'Abierta' : 'Cerrada'}</td>
-                        <td class="p-2.5 text-center"><button type="button" onclick="toggleLotteryOpen('${l.id}')" class="px-2.5 py-1 rounded bg-[#0038A8] text-white font-bold">Cambiar</button></td>
-                    </tr>
-                `).join('');
+                        <td class="p-2.5 font-bold">${l.name}${l.abbr ? ` <span class="text-[10px] font-extrabold text-[#0038A8] bg-blue-50 px-1.5 py-0.5 rounded">${l.abbr}</span>` : ''}</td>
+                        <td class="p-2.5 text-center font-mono">${l.playsToday === false ? '—' : l.closeTime}</td>
+                        <td class="p-2.5 text-center font-bold ${cls}">${estado}</td>
+                        <td class="p-2.5 text-center"><button type="button" onclick="openLotteryForm('${l.id}')" class="px-2.5 py-1 rounded border border-[#0038A8] text-[#0038A8] font-bold hover:bg-blue-50">Editar</button></td>
+                        <td class="p-2.5 text-center">${emer}</td>
+                    </tr>`;
+                }).join('');
             }
         }
 

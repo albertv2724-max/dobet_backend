@@ -452,16 +452,75 @@
   };
 
   // ------------------------------------------------------------------ loterías y pizarra
-  window.handleCreateLottery = async function (e) {
-    e.preventDefault();
-    const closeTime = to24(val('new-lotto-close'));
-    if (!closeTime) return toast('Hora de cierre inválida. Ejemplo: 08:50PM', 'error');
-    const ok = await act(() => api('/lotteries', { method: 'POST', body: { name: val('new-lotto-name').trim(), closeTime, active: val('new-lotto-open') === 'true' } }), 'Lotería agregada.');
-    if (ok) { $('new-lotto-name').value = ''; $('new-lotto-close').value = ''; }
+  // Formulario de lotería (agregar / editar). Solo el superadministrador puede guardar.
+  window.lfDayToggle = function (i) {
+    const on = $(`lf-on-${i}`).checked;
+    $(`lf-close-${i}`).disabled = !on;
+    $(`lf-draw-${i}`).disabled = !on;
+    $(`lf-close-${i}`).style.opacity = on ? '1' : '.4';
+    $(`lf-draw-${i}`).style.opacity = on ? '1' : '.4';
   };
-  window.toggleLotteryOpen = async function (id) {
+
+  window.openLotteryForm = function (id) {
+    const l = id ? db.lotteries.find((x) => x.id === id) : null;
+    const n = Math.max(db.lotteries.length + 1, 20);
+    $('lf-sort').innerHTML = Array.from({ length: n }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+    $('lf-title').textContent = l ? `Loterías · ${l.name}` : 'Loterías · Nueva';
+    $('lf-id').value = l ? l.id : '';
+    $('lf-name').value = l ? l.name : '';
+    $('lf-abbr').value = l ? (l.abbr || '') : '';
+    $('lf-sort').value = String(l ? (l.sort || 1) : db.lotteries.length + 1);
+    $('lf-active').value = l && l.active === false ? 'false' : 'true';
+    $('lf-product').value = l ? (l.productUnique || '') : '';
+    $('lf-type').value = l ? (l.lotteryType || 'local') : 'local';
+    $('lf-emergency').value = l && l.allowEmergency === false ? 'false' : 'true';
+    $('lf-auto').value = l && l.autoPrize ? 'true' : 'false';
+    $('lf-open').value = l ? (l.openTime || '00:00') : '07:00';
+    $('lf-max').value = l ? (l.maxCloseTime || '') : '';
+    const sched = l && Array.isArray(l.schedule) && l.schedule.length === 7 ? l.schedule : null;
+    for (let i = 0; i < 7; i++) {
+      const d = sched ? sched[i] : null;
+      $(`lf-on-${i}`).checked = d ? !!d.on : true;
+      $(`lf-close-${i}`).value = d && d.close ? d.close : (l ? l.baseCloseTime : '');
+      $(`lf-draw-${i}`).value = d && d.draw ? d.draw : '';
+      window.lfDayToggle(i);
+    }
+    window.openSubmenuPage('loteria-form');
+    window.scrollTo(0, 0);
+  };
+
+  window.saveLottery = async function (e) {
+    e.preventDefault();
+    const schedule = [];
+    for (let i = 0; i < 7; i++) {
+      const on = $(`lf-on-${i}`).checked;
+      const close = $(`lf-close-${i}`).value;
+      if (on && !close) return toast('Ponga la hora de cierre de cada día que juega.', 'error');
+      schedule.push({ on, close: close || null, draw: $(`lf-draw-${i}`).value || null });
+    }
+    const body = {
+      name: val('lf-name').trim(), abbr: val('lf-abbr').trim(), sort: Number(val('lf-sort')),
+      active: val('lf-active') === 'true', productUnique: val('lf-product') || null, lotteryType: val('lf-type'),
+      allowEmergency: val('lf-emergency') === 'true', autoPrize: val('lf-auto') === 'true',
+      openTime: val('lf-open'), maxCloseTime: val('lf-max') || null, schedule,
+    };
+    const id = val('lf-id');
+    const ok = await act(
+      () => api(id ? `/lotteries/${encodeURIComponent(id)}` : '/lotteries', { method: id ? 'PUT' : 'POST', body }),
+      id ? 'Lotería actualizada.' : 'Lotería agregada.',
+    );
+    if (ok) window.openSubmenuPage('loterias');
+  };
+
+  window.lotteryEmergency = async function (id, closed) {
     const l = db.lotteries.find((x) => x.id === id);
-    if (l) await act(() => api(`/lotteries/${encodeURIComponent(id)}`, { method: 'PUT', body: { active: !l.open } }));
+    const name = l ? l.name : id;
+    const msg = closed
+      ? `¿Cerrar ${name} por emergencia? Se detiene la venta HOY en todas las bancas. Mañana abre sola.`
+      : `¿Reabrir ${name}? Las bancas podrán vender otra vez si todavía no llegó la hora de cierre.`;
+    if (!confirm(msg)) return;
+    await act(() => api(`/lotteries/${encodeURIComponent(id)}/emergency`, { method: 'POST', body: { closed } }),
+      closed ? 'Lotería cerrada por emergencia.' : 'Lotería reabierta.');
   };
 
   async function putResult(lotId, b1, b2, b3) {

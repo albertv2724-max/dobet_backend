@@ -60,10 +60,11 @@ r.post('/login', loginLimiter, h(async (req, res) => {
 r.get('/bootstrap', requireTerminal, h(async (req, res) => {
   const t = req.terminal;
   const lots = (await q(
-    `select id, name, to_char(close_time,'HH24:MI') as close_time,
-            (active and (now() at time zone $1)::time < close_time) as open
-       from lotteries
-      order by sort, close_time`,
+    `select l.id, l.name, l.abbr, l.product_unique, to_char(lottery_close_today(l, $1),'HH24:MI') as close_time,
+            lottery_open_now(l, $1) as open
+       from lotteries l
+      where l.active and lottery_plays_today(l, $1)
+      order by l.sort, lottery_close_today(l, $1)`,
     [TZ],
   )).rows;
   res.json({
@@ -78,7 +79,9 @@ r.get('/bootstrap', requireTerminal, h(async (req, res) => {
       code: t.banca_code, name: t.banca_name, header1: t.header1, header2: t.header2,
       address: t.address, phone: t.phone, footer: t.footer, maxPlay: t.max_play,
     },
-    lotteries: lots.map((l) => ({ id: l.id, name: l.name, closeTime: l.close_time, open: l.open })),
+    lotteries: lots.map((l) => ({
+      id: l.id, name: l.name, abbr: l.abbr, closeTime: l.close_time, open: l.open, onlyType: l.product_unique,
+    })),
   });
 }));
 
@@ -133,9 +136,8 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
 
     const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
     const lots = (await c.query(
-      `select id, name,
-              (active and (now() at time zone $2)::time < close_time) as open
-         from lotteries where id = any($1::text[])`,
+      `select l.id, l.name, l.product_unique, lottery_open_now(l, $2) as open
+         from lotteries l where l.id = any($1::text[])`,
       [lotIds, TZ],
     )).rows;
     const byId = new Map(lots.map((l) => [l.id, l]));
@@ -143,6 +145,14 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
       const l = byId.get(id);
       if (!l) throw bad('Lotería no válida');
       if (!l.open) throw bad(`${l.name} está cerrada`);
+    }
+    // Lotería de producto único: solo acepta ese tipo de jugada
+    const TYPE_NAME = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
+    for (const p of plays) {
+      const l = byId.get(p.lotteryId);
+      if (l.product_unique && p.type !== l.product_unique) {
+        throw bad(`${l.name} solo acepta ${TYPE_NAME[l.product_unique]}`);
+      }
     }
 
     const total = Math.round(plays.reduce((s, p) => s + p.amount, 0) * 100) / 100;

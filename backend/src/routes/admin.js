@@ -366,43 +366,135 @@ r.post('/terminals/:id/unbind', h(async (req, res) => {
 }));
 
 // ---------------------------------------------------------------- loterías y premios
+const LOTTERY_COLS = `l.id, l.name, l.abbr, l.sort, l.active, l.product_unique, l.lottery_type,
+       l.allow_emergency, l.auto_prize, l.schedule,
+       to_char(l.close_time,'HH24:MI') as close_time, to_char(l.open_time,'HH24:MI') as open_time,
+       to_char(l.max_close_time,'HH24:MI') as max_close_time,
+       to_char(lottery_close_today(l, '${TZ}'),'HH24:MI') as close_today,
+       lottery_plays_today(l, '${TZ}') as plays_today,
+       lottery_open_now(l, '${TZ}') as open_now,
+       l.emergency_closed_on = (now() at time zone '${TZ}')::date as emergency_today`;
+
 r.get('/lotteries', h(async (_req, res) => {
   res.json({ lotteries: (await q(
-    `select id, name, to_char(close_time,'HH24:MI') as close_time, active, sort from lotteries order by sort, close_time`,
+    `select ${LOTTERY_COLS} from lotteries l order by l.sort, l.close_time`,
   )).rows });
 }));
 
-function closeTime(v) {
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+function hhmm(v, name, required = true) {
+  if ((v === undefined || v === null || v === '') && !required) return null;
   const s = String(v ?? '');
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw bad('Hora de cierre inválida (use HH:MM en 24 horas)');
+  if (!HHMM.test(s)) throw bad(`${name}: hora inválida (use HH:MM)`);
   return s;
+}
+const closeTime = (v) => hhmm(v, 'Hora de cierre');
+
+/** Valida el formulario de lotería. partial = solo los campos enviados (para editar). */
+function lotteryPayload(b, partial = false) {
+  const d = {};
+  const has = (k) => !partial || b[k] !== undefined;
+  if (has('name')) d.name = str(b.name, 'descripción', { max: 60 });
+  if (b.abbr !== undefined) d.abbr = String(b.abbr ?? '').trim().toUpperCase().slice(0, 6);
+  if (b.sort !== undefined) d.sort = num(b.sort, 'prioridad', { min: 0, max: 999 });
+  if (b.active !== undefined) d.active = bool(b.active);
+  if (b.productUnique !== undefined) {
+    const v = b.productUnique || null;
+    if (v && !['quiniela', 'pale', 'tripleta'].includes(v)) throw bad('Producto único inválido');
+    d.product_unique = v;
+  }
+  if (b.lotteryType !== undefined) {
+    if (!['local', 'internacional'].includes(b.lotteryType)) throw bad('Tipo de lotería inválido');
+    d.lottery_type = b.lotteryType;
+  }
+  if (b.allowEmergency !== undefined) d.allow_emergency = bool(b.allowEmergency);
+  if (b.autoPrize !== undefined) d.auto_prize = bool(b.autoPrize, false);
+  if (b.openTime !== undefined) d.open_time = hhmm(b.openTime, 'Hora de apertura');
+  if (b.maxCloseTime !== undefined) d.max_close_time = hhmm(b.maxCloseTime, 'Hora máxima de cierre', false);
+  if (has('closeTime') && b.closeTime !== undefined) d.close_time = closeTime(b.closeTime);
+  if (b.schedule !== undefined) {
+    if (!Array.isArray(b.schedule) || b.schedule.length !== 7) throw bad('El horario debe tener los 7 días');
+    const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    d.schedule = b.schedule.map((x, i) => {
+      const on = bool(x?.on, false);
+      const close = hhmm(x?.close, `Cierre del ${DAYS[i]}`, !on);
+      const draw = hhmm(x?.draw, `Sorteo del ${DAYS[i]}`, false);
+      return { on, close: close || null, draw: draw || null };
+    });
+    if (!d.schedule.some((x) => x.on)) throw bad('La lotería debe jugar al menos un día');
+    // La hora de cierre general queda como la primera del horario (para ordenar)
+    if (!d.close_time) d.close_time = d.schedule.find((x) => x.on).close;
+  }
+  return d;
+}
+
+/** Revisa que los horarios tengan sentido (apertura < cierre ≤ hora máxima). */
+function checkHours(l) {
+  const open = l.open_time || '00:00';
+  const max = l.max_close_time;
+  const closes = (l.schedule && l.schedule.length ? l.schedule.filter((x) => x.on).map((x) => x.close) : [l.close_time]);
+  for (const c of closes) {
+    if (c <= open) throw bad(`La hora de cierre (${c}) debe ser después de la apertura (${open})`);
+    if (max && c > max) throw bad(`La hora de cierre (${c}) pasa la hora máxima de cierre (${max})`);
+  }
+}
+
+async function assertUniqueName(name, id = null) {
+  if (!name) return;
+  const dup = (await q('select 1 from lotteries where lower(name) = lower($1) and id is distinct from $2', [name, id])).rows[0];
+  if (dup) throw bad(`Ya existe una lotería llamada "${name}"`);
+}
+
+async function lotteryRow(id) {
+  return (await q(`select ${LOTTERY_COLS} from lotteries l where l.id = $1`, [id])).rows[0];
 }
 
 r.post('/lotteries', requireSuper, h(async (req, res) => {
-  const name = str(req.body.name, 'nombre', { max: 60 });
-  const id = (req.body.id ? str(req.body.id, 'id', { max: 40 }) : name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const d = lotteryPayload(req.body);
+  if (!d.close_time) throw bad('Indique la hora de cierre');
+  await assertUniqueName(d.name);
+  const id = (req.body.id ? str(req.body.id, 'id', { max: 40 }) : d.name).toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   if (!id) throw bad('Identificador inválido');
-  const row = (await q(
-    'insert into lotteries (id, name, close_time, active, sort) values ($1,$2,$3,$4,$5) returning *',
-    [id, name, closeTime(req.body.closeTime), bool(req.body.active), num(req.body.sort, 'orden', { min: 0, def: 0, required: false })],
-  )).rows[0];
-  res.status(201).json({ lottery: row });
+  checkHours({ open_time: d.open_time, max_close_time: d.max_close_time, schedule: d.schedule, close_time: d.close_time });
+  const data = { id, ...d, schedule: JSON.stringify(d.schedule || []) };
+  const s = insertSql('lotteries', data);
+  await q(s.text, s.values);
+  await audit(who(req), 'lottery.create', { id }, undefined, req.cid);
+  res.status(201).json({ lottery: await lotteryRow(id) });
 }));
 
 r.put('/lotteries/:id', requireSuper, h(async (req, res) => {
-  const data = {};
-  if (req.body.name !== undefined) data.name = str(req.body.name, 'nombre', { max: 60 });
-  if (req.body.closeTime !== undefined) data.close_time = closeTime(req.body.closeTime);
-  if (req.body.active !== undefined) data.active = bool(req.body.active);
-  if (req.body.sort !== undefined) data.sort = num(req.body.sort, 'orden', { min: 0 });
-  const keys = Object.keys(data);
-  if (!keys.length) throw bad('Nada que actualizar');
-  const row = (await q(
-    `update lotteries set ${keys.map((k, i) => `${k} = $${i + 1}`).join(',')} where id = $${keys.length + 1} returning *`,
-    [...keys.map((k) => data[k]), req.params.id],
+  const id = String(req.params.id);
+  const cur = (await q(
+    `select to_char(open_time,'HH24:MI') as open_time, to_char(max_close_time,'HH24:MI') as max_close_time,
+            to_char(close_time,'HH24:MI') as close_time, schedule from lotteries where id = $1`, [id],
   )).rows[0];
-  if (!row) throw notFound();
-  res.json({ lottery: row });
+  if (!cur) throw notFound();
+  const d = lotteryPayload(req.body, true);
+  if (!Object.keys(d).length) throw bad('Nada que actualizar');
+  await assertUniqueName(d.name, id);
+  checkHours({ ...cur, ...d });
+  if (d.schedule) d.schedule = JSON.stringify(d.schedule);
+  const s = updateSql('lotteries', id, d);
+  await q(s.text, s.values);
+  await audit(who(req), 'lottery.update', { id, fields: Object.keys(d) }, undefined, req.cid);
+  res.json({ lottery: await lotteryRow(id) });
+}));
+
+/** Cierre de emergencia: cierra la venta solo por hoy (o la reabre). Afecta a todos los consorcios. */
+r.post('/lotteries/:id/emergency', requireSuper, h(async (req, res) => {
+  const id = String(req.params.id);
+  const l = (await q('select allow_emergency from lotteries where id = $1', [id])).rows[0];
+  if (!l) throw notFound();
+  const close = bool(req.body.closed);
+  if (close && !l.allow_emergency) throw bad('Esta lotería no permite cierre de emergencia');
+  await q(
+    `update lotteries set emergency_closed_on = ${close ? `(now() at time zone '${TZ}')::date` : 'null'} where id = $1`,
+    [id],
+  );
+  await audit(who(req), close ? 'lottery.emergency_close' : 'lottery.emergency_reopen', { id }, undefined, req.cid);
+  res.json({ lottery: await lotteryRow(id) });
 }));
 
 r.get('/results', h(async (req, res) => {
@@ -677,7 +769,7 @@ r.get('/snapshot', h(async (req, res) => {
     q(`select t.*, (t.last_login at time zone $1)::date = (now() at time zone $1)::date as logged_today,
               to_char(t.last_login at time zone $1, 'HH12:MI:SS AM') as login_str
          from terminals t join bancas b on b.id = t.banca_id where b.consortium_id = $2 order by t.id desc`, [TZ, cid]),
-    q(`select id, name, to_char(close_time,'HH24:MI') as close_time, active from lotteries order by sort, close_time`),
+    q(`select ${LOTTERY_COLS} from lotteries l order by l.sort, l.close_time`),
     q('select business_date::text as d, lottery_id, b1, b2, b3 from daily_results where business_date >= $1 and consortium_id = $2', [dates.week_ago, cid]),
     q(`select t.serial, t.status, t.business_date::text as d, t.banca_id, t.terminal_id,
               to_char(t.created_at at time zone $3, 'HH12:MI AM') as at,
@@ -755,7 +847,12 @@ r.get('/snapshot', h(async (req, res) => {
         },
       };
     }),
-    lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, closeTime: hhmm12(l.close_time), open: l.active })),
+    lotteries: lots.rows.map((l) => ({
+      id: l.id, name: l.name, closeTime: hhmm12(l.close_today), open: l.open_now,
+      abbr: l.abbr, sort: l.sort, active: l.active, productUnique: l.product_unique, lotteryType: l.lottery_type,
+      allowEmergency: l.allow_emergency, autoPrize: l.auto_prize, openTime: l.open_time, maxCloseTime: l.max_close_time,
+      baseCloseTime: l.close_time, schedule: l.schedule, playsToday: l.plays_today, emergencyToday: l.emergency_today,
+    })),
     dailyResults: {},
     tickets: plays.rows.map((p) => {
       const t = termById.get(p.terminal_id);

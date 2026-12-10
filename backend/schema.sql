@@ -222,3 +222,41 @@ begin
     alter table daily_results add primary key (consortium_id, business_date, lottery_id);
   end if;
 end $$;
+
+-- =====================================================================
+-- LOTERÍAS: formulario completo (siglas, horarios por día, cierre de emergencia…)
+-- =====================================================================
+alter table lotteries add column if not exists abbr             text not null default '';
+alter table lotteries add column if not exists open_time        time not null default '00:00';
+alter table lotteries add column if not exists max_close_time   time;
+alter table lotteries add column if not exists product_unique   text check (product_unique in ('quiniela','pale','tripleta'));
+alter table lotteries add column if not exists lottery_type     text not null default 'local' check (lottery_type in ('local','internacional'));
+alter table lotteries add column if not exists allow_emergency  boolean not null default true;
+alter table lotteries add column if not exists auto_prize       boolean not null default false;
+-- 7 posiciones (0 = domingo … 6 = sábado): {"on": true, "close": "HH:MM", "draw": "HH:MM"}.
+-- Vacío = juega todos los días y cierra a close_time.
+alter table lotteries add column if not exists schedule         jsonb not null default '[]';
+-- Cierre de emergencia: solo para ese día; al día siguiente se abre sola.
+alter table lotteries add column if not exists emergency_closed_on date;
+
+-- Hora de cierre de HOY según el horario por día
+create or replace function lottery_close_today(l lotteries, tz text) returns time
+language sql stable as $$
+  select coalesce((l.schedule -> extract(dow from now() at time zone tz)::int ->> 'close')::time, l.close_time)
+$$;
+
+-- ¿Juega hoy?
+create or replace function lottery_plays_today(l lotteries, tz text) returns boolean
+language sql stable as $$
+  select coalesce((l.schedule -> extract(dow from now() at time zone tz)::int ->> 'on')::boolean, true)
+$$;
+
+-- ¿Se puede vender ahora mismo? (activa, juega hoy, sin cierre de emergencia, entre apertura y cierre)
+create or replace function lottery_open_now(l lotteries, tz text) returns boolean
+language sql stable as $$
+  select l.active
+     and lottery_plays_today(l, tz)
+     and l.emergency_closed_on is distinct from (now() at time zone tz)::date
+     and (now() at time zone tz)::time >= l.open_time
+     and (now() at time zone tz)::time < lottery_close_today(l, tz)
+$$;
