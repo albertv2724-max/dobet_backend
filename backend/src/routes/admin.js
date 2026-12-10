@@ -1410,7 +1410,8 @@ r.get('/balance/branches', h(async (req, res) => {
      tl as (select from_id as id, max(business_date) as last_t from transfers
              where consortium_id = $1 and from_kind = 'banca' and voided_at is null and business_date <= $2 group by 1)
      select b.id, b.code, b.name, g.id as group_id, g.name as group_name,
-            coalesce(g.config->'adminConfig'->>'showPendingTickets', 'Si') = 'Si' as show_pending,
+            -- opción de Grupos Admin (apagada por defecto): si está apagada los tickets pendientes no se suman
+            coalesce(g.config->'adminConfig'->>'showPendingTickets', 'No') = 'Si' as show_pending,
             coalesce(s.sd, 0) as sales, coalesce(s.pend, 0) as pending_sales,
             coalesce(mv.gd, 0) as expenses,
             -- Pagado: lo que la banca entrega al cobrador o a la caja (resta)
@@ -1442,7 +1443,7 @@ r.get('/balance/branches', h(async (req, res) => {
       expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
     // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos − Pagado + Recibido.
     // Los premios pagados ya están dentro de Ventas netas (al pagarse salen de Ticket Pend.).
-    o.balance = r2(o.prev + o.sales + r2(x.pending_sales) - o.expenses - o.paid + o.received);
+    o.balance = r2(o.prev + o.sales + o.pendingSales - o.expenses - o.paid + o.received);
     out.push(o);
   }
   res.json({ date, rows: out });

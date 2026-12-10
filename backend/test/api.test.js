@@ -665,6 +665,7 @@ test('reporte de resumen de ventas: venta, comisión, supervisor, premios y resu
   assert.equal((await api('GET', '/api/admin/reports/sales-summary?from=2026-12-10&to=2026-12-01', { token: S.admin })).status, 400);
 });
 
+const r10 = (n) => Math.round(n * 100) / 100;
 test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cuadres', async () => {
   const today = S.today;
   const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Balance' } });
@@ -745,6 +746,8 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   assert.equal((await api('GET', `/api/admin/balance/accounts?date=${today}`, { token: S.adminB })).rows.length, 0);
 
   // ticket ganador sin pagar: sale en "Vnt. Ticket Pend." y se queda sumado al balance hasta que se paga
+  // la opción viene apagada: se activa en Grupos Admin
+  await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { config: { adminConfig: { showPendingTickets: 'Si' } } } });
   const win = await api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'rep-lot', number: '11', amount: 10 }] } });
   assert.equal(win.status, 201);
   const res = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'rep-lot', b1: '11', b2: '22', b3: '34' } });
@@ -767,8 +770,15 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   assert.equal(br.rows[0].received, premio - 10);
   assert.equal(br.rows[0].balance, 0);
 
-  // la opción de Grupos Admin oculta la columna
+  // con la opción apagada, un premio sin pagar no sale en la columna ni se suma
   await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { config: { adminConfig: { showPendingTickets: 'No' } } } });
+  const win2 = await api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'pagos-lot', number: '11', amount: 10 }] } });
+  assert.equal(win2.status, 201);
+  await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'pagos-lot', b1: '11', b2: '22', b3: '36' } });
+  const premio2 = (await api('GET', `/api/pos/tickets/${win2.ticket.serial}`, { token: pos })).ticket.prizeTotal;
+  assert.ok(premio2 > 0);
   br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
   assert.equal(br.rows[0].showPending, false);
+  assert.equal(br.rows[0].pendingSales, 0);
+  assert.equal(br.rows[0].balance, r10(10 - premio2));
 });
