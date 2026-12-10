@@ -103,6 +103,93 @@ const TICKET_SELECT = `
            where p.ticket_id = t.id) as plays
     from tickets t`;
 
+// ---------------------------------------------------------------- límites por número
+const TYPE_LABEL = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
+/** Palé y tripleta valen igual en cualquier orden (12-34 = 34-12). */
+const normNumber = (n) => (n.length <= 2 ? n : n.match(/../g).sort().join(''));
+const showNumber = (n) => n.match(/../g).join('-');
+
+/**
+ * Límites de venta por número.
+ *  "Límite a utilizar" (cuál registro): el de la banca; si no tiene, el del grupo; si no, el del consorcio.
+ *  "Límite por Banca" (cómo se cuenta):
+ *     Aplicar     → cada banca tiene su tope aparte;
+ *     No aplicar  → el tope se comparte entre todas las bancas del grupo
+ *                   (o del consorcio, si el registro viene del consorcio);
+ *     Utilizar el del grupo → lo que diga el grupo.
+ * Lo ya vendido del mismo número + lo nuevo no puede pasar el límite de ese día.
+ */
+async function checkNumberLimits(c, t, date, plays, lotById) {
+  const prof = (await c.query(
+    `select b.limit_profile_id as bp, g.limit_profile_id as gp, k.limit_profile_id as kp,
+            b.config->>'limitBanca' as b_mode, g.config->>'limitBanca' as g_mode,
+            b.group_id, b.consortium_id, extract(dow from $2::date)::int as dow
+       from bancas b join groups g on g.id = b.group_id join consortiums k on k.id = b.consortium_id
+      where b.id = $1`,
+    [t.banca_id, date],
+  )).rows[0];
+  prof.id = prof.bp || prof.gp || prof.kp;
+  if (!prof.id) return;
+  const perBanca = prof.b_mode === 'Aplicar' || (prof.b_mode !== 'No aplicar' && prof.g_mode === 'Aplicar');
+  const scope = perBanca ? 'banca' : (prof.bp || prof.gp) ? 'group' : 'consortium';
+  const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
+  const limits = (await c.query(
+    `select lottery_id, play_type, amount from limit_values
+      where profile_id = $1 and dow = $2 and lottery_id = any($3::text[]) and amount > 0`,
+    [prof.id, prof.dow, lotIds],
+  )).rows;
+  if (!limits.length) return;
+  const limitOf = new Map(limits.map((l) => [`${l.lottery_id}|${l.play_type}`, Number(l.amount)]));
+
+  // Lo nuevo de este ticket, agrupado por lotería + tipo + número
+  const want = new Map();
+  for (const p of plays) {
+    if (!limitOf.has(`${p.lotteryId}|${p.type}`)) continue;
+    const k = `${p.lotteryId}|${p.type}|${normNumber(p.number)}`;
+    want.set(k, { ...p, add: (want.get(k)?.add || 0) + p.amount });
+  }
+  if (!want.size) return;
+
+  // Tope compartido: se bloquea el grupo o el consorcio para que dos bancas no pasen el límite a la vez
+  // (la banca ya está bloqueada; el orden banca → grupo/consorcio es siempre el mismo).
+  let where;
+  let scopeId;
+  if (scope === 'banca') { where = 'tk.banca_id = $1'; scopeId = t.banca_id; }
+  if (scope === 'group') {
+    await c.query('select 1 from groups where id = $1 for update', [prof.group_id]);
+    where = 'bb.group_id = $1'; scopeId = prof.group_id;
+  }
+  if (scope === 'consortium') {
+    await c.query('select 1 from consortiums where id = $1 for update', [prof.consortium_id]);
+    where = 'bb.consortium_id = $1'; scopeId = prof.consortium_id;
+  }
+
+  // Lo ya vendido hoy en la banca, el grupo o el consorcio
+  const sold = new Map();
+  const rows = (await c.query(
+    `select p.lottery_id, p.play_type, p.number, sum(p.amount) as s
+       from ticket_plays p join tickets tk on tk.id = p.ticket_id join bancas bb on bb.id = tk.banca_id
+      where ${where} and tk.business_date = $2 and tk.status <> 'void' and p.lottery_id = any($3::text[])
+      group by 1, 2, 3`,
+    [scopeId, date, lotIds],
+  )).rows;
+  for (const r of rows) {
+    const k = `${r.lottery_id}|${r.play_type}|${normNumber(r.number)}`;
+    sold.set(k, (sold.get(k) || 0) + Number(r.s));
+  }
+
+  for (const [k, p] of want) {
+    const limit = limitOf.get(`${p.lotteryId}|${p.type}`);
+    const used = sold.get(k) || 0;
+    if (used + p.add > limit + 1e-9) {
+      const left = Math.max(0, Math.round((limit - used) * 100) / 100);
+      const name = lotById.get(p.lotteryId)?.name || p.lotteryId;
+      const where2 = { banca: '', group: ' (límite del grupo)', consortium: ' (límite del consorcio)' }[scope];
+      throw bad(`Límite de ${TYPE_LABEL[p.type]} ${showNumber(p.number)} en ${name}${where2}: disponible RD$ ${left.toFixed(2)}`);
+    }
+  }
+}
+
 r.post('/tickets', requireTerminal, h(async (req, res) => {
   const t = req.terminal;
   const body = req.body || {};
@@ -161,6 +248,7 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     }
 
     const date = await businessDate(c);
+    await checkNumberLimits(c, t, date, plays, byId);
     if (t.daily_limit > 0) {
       const used = (await c.query(
         `select coalesce(sum(total),0) as s from tickets

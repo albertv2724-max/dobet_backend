@@ -486,8 +486,8 @@
                     </div>
                     <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                         <input type="number" step="0.01" id="form-grp-peso" value="1.00" title="Valor del Peso" class="px-2.5 py-1.5 rounded border font-mono">
-                        <select id="form-grp-limit-mode" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="GLOBAL">GLOBAL</option><option value="GRUPO">Por Grupo</option></select>
-                        <select id="form-grp-limit-banca" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="No aplicar">No aplicar</option><option value="Aplicar">Aplicar</option></select>
+                        <select id="form-grp-limit-mode" title="Registro de límites" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="">Límites: del consorcio</option></select>
+                        <select id="form-grp-limit-banca" title="Límite por Banca" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="No aplicar">Lím. por banca: No (compartido)</option><option value="Aplicar">Lím. por banca: Sí (cada banca)</option></select>
                         <select id="form-grp-comm" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="15% COMISION">15% COMISION</option><option value="10% COMISION">10% COMISION</option><option value="20% COMISION">20% COMISION</option></select>
                         <select id="form-grp-comm-ext" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="">Com. Externa...</option><option value="10% EXTERNA">10% EXTERNA</option></select>
                         <select id="form-grp-comm-sup" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="0% COMISION">Sup 0%</option><option value="5% SUPERVISOR">Sup 5%</option></select>
@@ -760,9 +760,7 @@
                             <div>
                                 <label class="block font-bold text-slate-700 mb-1">Limite a utilizar</label>
                                 <select id="form-banca-limit-mode" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
-                                    <option value="Utilizar el del grupo">Utilizar el del grupo</option>
-                                    <option value="GLOBAL">GLOBAL</option>
-                                    <option value="Por Banca">Por Banca</option>
+                                    <option value="">Utilizar el del grupo</option>
                                 </select>
                             </div>
 
@@ -1564,14 +1562,61 @@
 
         <!-- LÍMITES (parámetros pendientes) -->
         <section id="sec-limites" class="subpage-view hidden">
-            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
-                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Límites</div>
-                <div class="p-8 text-center">
-                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
-                    <p class="font-bold text-slate-800">Sección en preparación</p>
-                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de límites.</p>
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-4xl mx-auto">
+                <h2 class="text-2xl font-semibold text-[#CE1126]">Límites</h2>
+                <button type="button" onclick="openLimitForm()" class="mt-3 inline-flex items-center gap-2 text-[#0038A8] font-extrabold text-base hover:underline">
+                    <i class="fa-solid fa-plus text-[#CE1126]"></i> Crear Nuevo Registro
+                </button>
+                <p class="text-xs text-slate-500 mt-2">Cada registro es el tope de venta por número. En la banca, <b>"Límite a utilizar"</b> elige el registro (o el del grupo) y <b>"Límite por Banca"</b> decide cómo se cuenta: <b>Aplicar</b> = cada banca tiene su tope aparte; <b>No aplicar</b> = el tope se comparte entre todas las bancas del grupo.</p>
+                <div class="mt-4 overflow-x-auto border border-slate-200 rounded-xl">
+                    <table class="w-full text-left text-sm border-collapse">
+                        <thead class="bg-[#0038A8] text-white text-xs uppercase font-extrabold">
+                            <tr><th class="p-2.5">Descripción</th><th class="p-2.5">Comentario</th><th class="p-2.5 text-center">Asignado a</th><th class="p-2.5 text-center">Editar</th><th class="p-2.5 text-center">Eliminar</th></tr>
+                        </thead>
+                        <tbody id="limits-tbody" class="divide-y"><tr><td colspan="5" class="p-4 text-center text-slate-500">Cargando…</td></tr></tbody>
+                    </table>
                 </div>
             </div>
+        </section>
+
+        <!-- FORMULARIO DE LÍMITES -->
+        <section id="sec-limite-form" class="subpage-view hidden">
+            <form id="lm-form" onsubmit="saveLimit(event)" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 max-w-5xl mx-auto text-sm">
+                <h2 class="text-2xl font-semibold text-[#CE1126] mb-4">Límites</h2>
+                <input type="hidden" id="lm-id">
+                <div class="grid grid-cols-[110px_1fr] sm:grid-cols-[180px_1fr] gap-x-3 gap-y-3 items-start">
+                    <label for="lm-name" class="pt-2">Descripción</label>
+                    <input id="lm-name" required maxlength="80" class="h-10 px-3 border border-slate-300 font-semibold uppercase w-full min-w-0">
+                    <label for="lm-comment" class="pt-2">Comentario</label>
+                    <textarea id="lm-comment" maxlength="500" rows="2" class="px-3 py-2 border border-slate-300 w-full min-w-0"></textarea>
+                </div>
+
+                <h3 class="mt-5 mb-2 font-bold text-[#CE1126]">Límites de Venta</h3>
+                <div class="flex flex-wrap gap-1 border-b border-slate-300" id="lm-tabs">
+                    <button type="button" data-type="quiniela" onclick="limitTab('quiniela')" class="lm-tab px-4 py-2 border border-b-0 rounded-t">Quiniela</button>
+                    <button type="button" data-type="pale" onclick="limitTab('pale')" class="lm-tab px-4 py-2 border border-b-0 rounded-t">Palé</button>
+                    <button type="button" data-type="super_pale" onclick="limitTab('super_pale')" class="lm-tab px-4 py-2 border border-b-0 rounded-t">Súper Palé</button>
+                    <button type="button" data-type="tripleta" onclick="limitTab('tripleta')" class="lm-tab px-4 py-2 border border-b-0 rounded-t">Tripleta</button>
+                </div>
+                <p class="text-[11px] text-slate-500 my-2">Monto máximo que una banca puede vender de un mismo número ese día. Vacío o 0 = sin límite. Toque una fila para ver <b>Copiar</b> (copia ese valor a toda la columna) y <b>Completar</b> (llena toda la semana con el primer valor de la fila).</p>
+                <div class="overflow-x-auto border border-slate-200">
+                    <table class="w-full text-sm border-collapse min-w-[760px]">
+                        <thead class="bg-slate-100 text-left">
+                            <tr>
+                                <th class="p-2 w-32">Lotería</th>
+                                <th class="p-2">Domingo</th><th class="p-2">Lunes</th><th class="p-2">Martes</th><th class="p-2">Miércoles</th>
+                                <th class="p-2">Jueves</th><th class="p-2">Viernes</th><th class="p-2">Sábado</th><th class="p-2 w-24"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="lm-tbody" class="divide-y"></tbody>
+                    </table>
+                </div>
+
+                <div class="mt-6 grid grid-cols-2 gap-2 max-w-sm mx-auto">
+                    <button type="submit" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="openSubmenuPage('limites')" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
+            </form>
         </section>
 
         <!-- PAGOS (parámetros pendientes) -->
@@ -2544,6 +2589,7 @@
                 'premios': ['Lotería', 'Digitación de Premios'],
                 'comisiones': ['Lotería', 'Comisiones'],
                 'limites': ['Lotería', 'Límites'],
+                'limite-form': ['Límites', 'Registro de Límites'],
                 'pagos': ['Lotería', 'Pagos'],
                 'premios-config': ['Lotería', 'Premios'],
                 'controles': ['Lotería', 'Controles'],
@@ -2844,6 +2890,7 @@
             document.getElementById('form-grp-user').value = '';
             document.getElementById('form-grp-manager').value = '';
             document.getElementById('form-grp-phone').value = '';
+            document.getElementById('form-grp-limit-mode').value = '';
         }
 
         function editGrupoConsorcio(id) {
@@ -2855,6 +2902,8 @@
             document.getElementById('form-grp-user').value = g.user || '';
             document.getElementById('form-grp-manager').value = g.manager || '';
             document.getElementById('form-grp-phone').value = g.phone || '';
+            document.getElementById('form-grp-limit-mode').value = g.limitProfileId || '';
+            document.getElementById('form-grp-limit-banca').value = g.limitBanca === 'Aplicar' ? 'Aplicar' : 'No aplicar';
         }
 
         function renderGrupoBancaSection() {
@@ -3006,7 +3055,7 @@
                 document.getElementById('form-banca-anula-tk').value = cfg.anulaTk || 'Si';
                 document.getElementById('form-banca-reimprime-tk').value = cfg.reimprimeTk || 'Si';
                 document.getElementById('form-banca-imp-ganador').value = cfg.impGanador || 'Si';
-                document.getElementById('form-banca-limit-mode').value = cfg.limitMode || 'Utilizar el del grupo';
+                document.getElementById('form-banca-limit-mode').value = b.limitProfileId || '';
                 document.getElementById('form-banca-limit-banca').value = cfg.limitBanca || 'Utilizar el del grupo';
                 document.getElementById('form-banca-comm').value = cfg.commRule || '0% COMISION';
                 document.getElementById('form-banca-comm-ext').value = cfg.commExt || 'Utilizar el del grupo';

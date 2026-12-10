@@ -260,3 +260,31 @@ language sql stable as $$
      and (now() at time zone tz)::time >= l.open_time
      and (now() at time zone tz)::time < lottery_close_today(l, tz)
 $$;
+
+-- =====================================================================
+-- LÍMITES DE VENTA: registros (perfiles) que se asignan a consorcios y grupos.
+-- Valor = monto máximo que una banca puede vender de UN MISMO número
+-- (por lotería, día de la semana y tipo de jugada). Sin valor o 0 = sin límite.
+-- =====================================================================
+create table if not exists limit_profiles (
+  id         serial primary key,
+  name       text not null,
+  comment    text not null default '',
+  created_at timestamptz not null default now()
+);
+create unique index if not exists limit_profiles_name on limit_profiles (lower(name));
+
+create table if not exists limit_values (
+  profile_id int  not null references limit_profiles(id) on delete cascade,
+  play_type  text not null check (play_type in ('quiniela','pale','super_pale','tripleta')),
+  lottery_id text not null references lotteries(id) on delete cascade,
+  dow        int  not null check (dow between 0 and 6),   -- 0 = domingo
+  amount     numeric(12,2) not null check (amount >= 0),
+  primary key (profile_id, play_type, lottery_id, dow)
+);
+
+-- Asignación: el grupo usa su propio registro; si no tiene, el del consorcio.
+alter table consortiums add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
+alter table groups      add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
+-- Límite propio de una banca (tiene prioridad sobre el del grupo y el del consorcio)
+alter table bancas add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
