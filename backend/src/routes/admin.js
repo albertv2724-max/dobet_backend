@@ -1417,7 +1417,8 @@ r.get('/balance/branches', h(async (req, res) => {
             coalesce(g.config->'adminConfig'->>'showPendingTickets', 'Si') = 'Si' as show_pending,
             coalesce(s.sd, 0) as sales, coalesce(s.pend, 0) as pending_sales,
             coalesce(mv.gd, 0) as expenses, coalesce(pz.pd, 0) as paid,
-            coalesce(mv.rd, 0) + coalesce(t.dout, 0) - coalesce(t.din, 0) as received,
+            -- Recibido (visto desde la banca): lo que el cobrador le entrega menos lo que le cobra
+            -(coalesce(mv.rd, 0) + coalesce(t.dout, 0) - coalesce(t.din, 0)) as received,
             coalesce(s.sp, 0) - coalesce(mv.gp, 0)
               - (coalesce(mv.rp, 0) + coalesce(t.pout, 0) - coalesce(t.pin, 0)) as prev,
             greatest(mv.last_cobro, tl.last_t) as last_cuadre
@@ -1442,8 +1443,9 @@ r.get('/balance/branches', h(async (req, res) => {
       showPending: x.show_pending,
       sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: 0, otherSales: 0,
       expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
-    // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos − Recibido (Pagado es solo informativo).
-    o.balance = r2(o.prev + o.sales + r2(x.pending_sales) - o.expenses - o.received);
+    // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos + Recibido.
+    // Pagado ya baja el balance: al pagar, el premio sale de Ticket Pend.
+    o.balance = r2(o.prev + o.sales + r2(x.pending_sales) - o.expenses + o.received);
     out.push(o);
   }
   res.json({ date, rows: out });

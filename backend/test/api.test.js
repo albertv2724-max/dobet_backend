@@ -686,7 +686,7 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   let br = await api('GET', `/api/admin/balance/branches?date=${today}&groupId=${g.group.id}`, { token: S.admin });
   let b = br.rows.find((x) => x.code === '601');
   assert.equal(b.sales, 1000);
-  assert.equal(b.received, 600);
+  assert.equal(b.received, -600);
   assert.equal(b.balance, 400);
 
   // custodio: recibido 600
