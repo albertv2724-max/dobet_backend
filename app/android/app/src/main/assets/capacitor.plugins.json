@@ -1,0 +1,18 @@
+[
+	{
+		"pkg": "@capacitor/device",
+		"classpath": "com.capacitorjs.plugins.device.DevicePlugin"
+	},
+	{
+		"pkg": "@capacitor/preferences",
+		"classpath": "com.capacitorjs.plugins.preferences.PreferencesPlugin"
+	},
+	{
+		"pkg": "@kduma-autoid/capacitor-sunmi-printer",
+		"classpath": "dev.duma.capacitor.sunmiprinter.SunmiPrinterPlugin"
+	},
+	{
+		"pkg": "capacitor-thermal-printer",
+		"classpath": "com.malik12tree.bluetooth_print.CapacitorThermalPrinterPlugin"
+	}
+]
