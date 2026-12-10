@@ -1482,15 +1482,15 @@
         <!-- 7. MANEJO DE TICKET (búsqueda por número: no se listan los tickets) -->
         <section id="sec-manejo-ticket" class="subpage-view hidden">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-xl mx-auto">
-                <h2 class="text-2xl font-semibold text-[#E87511] mb-5">Manejo de Ticket</h2>
+                <h2 class="text-2xl font-semibold text-[#CE1126] mb-5">Manejo de Ticket</h2>
 
                 <form id="mt-form" onsubmit="mtSearch(event)" class="grid grid-cols-[110px_1fr] sm:grid-cols-[130px_1fr_auto] gap-x-3 gap-y-3 items-center">
                     <label for="mt-serial" class="text-slate-700 font-medium">Número de Ticket</label>
                     <input id="mt-serial" inputmode="numeric" autocomplete="off" maxlength="40" required
-                           class="h-11 w-full min-w-0 px-3 border border-slate-300 font-mono font-bold text-base focus:outline-none focus:border-[#3F88C8]">
+                           class="h-11 w-full min-w-0 px-3 border border-slate-300 font-mono font-bold text-base focus:outline-none focus:border-[#0038A8]">
                     <div class="col-span-2 sm:col-span-1 flex gap-2 sm:flex-col">
-                        <button type="button" onclick="mtValidate()" class="mt-btn h-11 px-5 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Validar</button>
-                        <button type="submit" class="mt-btn h-11 px-5 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Buscar</button>
+                        <button type="button" onclick="mtValidate()" class="mt-btn h-11 px-5 bg-[#0038A8] hover:bg-[#002a80] text-white font-medium">Validar</button>
+                        <button type="submit" class="mt-btn h-11 px-5 bg-[#0038A8] hover:bg-[#002a80] text-white font-medium">Buscar</button>
                     </div>
                 </form>
 
@@ -1507,10 +1507,10 @@
                 </dl>
 
                 <div class="mt-6 grid grid-cols-2 gap-2 max-w-sm mx-auto">
-                    <button type="button" id="mt-detail" onclick="mtDetail()" disabled class="mt-btn h-11 bg-[#3F88C8] text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed">Ver Detalle</button>
-                    <button type="button" id="mt-void" onclick="mtVoid()" disabled class="mt-btn h-11 bg-[#3F88C8] text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed">Anular</button>
-                    <button type="button" onclick="mtClear()" class="mt-btn h-11 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Limpiar</button>
-                    <button type="button" onclick="goHomeMenu()" class="mt-btn h-11 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Regresar</button>
+                    <button type="button" id="mt-detail" onclick="mtDetail()" disabled class="mt-btn h-11 bg-[#0038A8] text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed">Ver Detalle</button>
+                    <button type="button" id="mt-void" onclick="mtVoid()" disabled class="mt-btn h-11 bg-[#0038A8] text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed">Anular</button>
+                    <button type="button" onclick="mtClear()" class="mt-btn h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-medium">Limpiar</button>
+                    <button type="button" onclick="goHomeMenu()" class="mt-btn h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-medium">Regresar</button>
                 </div>
 
                 <div id="mt-plays" class="hidden mt-6 border-t pt-4">

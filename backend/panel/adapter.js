@@ -499,13 +499,16 @@
   };
   // ------------------------------------------------------------------ Manejo de Ticket: solo por búsqueda
   const MT_STATUS = { valid: 'Válido', void: 'Anulado', paid: 'Pagado' };
+  // Solo colores de la marca: azul (#0038A8) y rojo (#CE1126)
+  const BLUE = 'background:#0038A8;color:#fff', BLUE_SOFT = 'background:#e6ecf8;color:#0038A8';
+  const RED = 'background:#CE1126;color:#fff', RED_SOFT = 'background:#fbe7e9;color:#CE1126';
   const MT_VERDICT = {
-    ganador: ['GANADOR', 'background:#dcfce7;color:#166534'],
-    perdedor: ['NO TIENE PREMIO', 'background:#f1f5f9;color:#334155'],
-    pendiente: ['PENDIENTE DE RESULTADOS', 'background:#fef9c3;color:#854d0e'],
-    pagado: ['YA FUE PAGADO', 'background:#dbeafe;color:#1e3a8a'],
-    anulado: ['TICKET ANULADO', 'background:#fee2e2;color:#991b1b'],
-    vencido: ['PREMIO VENCIDO', 'background:#fee2e2;color:#991b1b'],
+    ganador: ['GANADOR', BLUE],
+    perdedor: ['NO TIENE PREMIO', BLUE_SOFT],
+    pendiente: ['PENDIENTE DE RESULTADOS', BLUE_SOFT],
+    pagado: ['YA FUE PAGADO', BLUE_SOFT],
+    anulado: ['TICKET ANULADO', RED],
+    vencido: ['PREMIO VENCIDO', RED_SOFT],
   };
   const PLAY_TYPE = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta' };
   const money = (n) => `RD$ ${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -563,7 +566,7 @@
         <td class="py-1.5">${esc(p.lottery)}</td>
         <td><b>${esc(PLAY_TYPE[p.type] || p.type)}</b> <span class="font-mono">${esc(p.number.match(/../g).join('-'))}</span></td>
         <td class="text-right font-mono">${money(p.amount)}</td>
-        <td class="text-right font-mono ${p.prize > 0 ? 'text-emerald-700 font-bold' : ''}">${p.settled ? money(p.prize) : '—'}</td>
+        <td class="text-right font-mono ${p.prize > 0 ? 'text-[#0038A8] font-bold' : ''}">${p.settled ? money(p.prize) : '—'}</td>
       </tr>`).join('');
     $('mt-plays').classList.toggle('hidden');
   };
