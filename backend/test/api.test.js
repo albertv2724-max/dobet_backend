@@ -523,13 +523,34 @@ test('límites: banca = tope propio; grupo = tope compartido entre sus bancas', 
   assert.equal(otra.status, 400);
   assert.match(otra.error, /límite del grupo/);
 
-  // Banca con registro propio: tiene sus 600 aparte
-  await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: lim.limit.id } });
+  // Banca con "Límite por Banca: Aplicar": tiene sus 600 aparte
+  await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: lim.limit.id, config: { limitBanca: 'Aplicar' } } });
   assert.equal((await b3.sell('77', 600)).status, 201);
   assert.equal((await b3.sell('77', 1)).status, 400);
   // y no le quita cupo al grupo (b2 sigue sin poder: el grupo ya vendió 600)
   assert.equal((await b2.sell('77', 1)).status, 400);
-  // "Utilizar el del grupo" otra vez
-  await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: null } });
+  // "Utilizar el del grupo" otra vez: vuelve a contar con el grupo
+  await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: null, config: { limitBanca: 'Utilizar el del grupo' } } });
   assert.equal((await b3.sell('77', 1)).status, 400);
+});
+
+test('límites: grupo con "Límite por Banca: Aplicar" = cada banca su tope', async () => {
+  const dow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santo_Domingo' })).getDay();
+  const lim = await api('POST', '/api/admin/limits', {
+    token: S.admin, body: { name: 'TOPE 100', values: [{ type: 'quiniela', lotteryId: 'otra', dow, amount: 100 }] },
+  });
+  const g = await api('POST', '/api/admin/groups', {
+    token: S.admin, body: { name: 'Grupo Por Banca', limitProfileId: lim.limit.id, config: { limitBanca: 'Aplicar' } },
+  });
+  const sells = [];
+  for (const code of ['301', '302']) {
+    const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code, name: `B${code}`, groupId: g.group.id } });
+    const tok = (await api('POST', '/api/pos/login', {
+      body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: `device-${code}YY`, pairCode: nb.terminal.pairCode },
+    })).token;
+    sells.push((n, a) => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'otra', number: n, amount: a }] } }));
+  }
+  assert.equal((await sells[0]('55', 100)).status, 201);
+  assert.equal((await sells[1]('55', 100)).status, 201); // la otra banca tiene sus 100 aparte
+  assert.equal((await sells[1]('55', 1)).status, 400);
 });

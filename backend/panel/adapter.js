@@ -537,7 +537,7 @@
     if (bsel) {
       const cur = bsel.value;
       bsel.innerHTML = '<option value="">Utilizar el del grupo</option>'
-        + (db.limitProfiles || []).map((x) => `<option value="${x.id}">${esc(x.name)} (solo esta banca)</option>`).join('');
+        + (db.limitProfiles || []).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
       bsel.value = [...bsel.options].some((o) => o.value === cur) ? cur : '';
     }
     const sel = $('form-grp-limit-mode');

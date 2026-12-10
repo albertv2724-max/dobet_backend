@@ -110,23 +110,28 @@ const normNumber = (n) => (n.length <= 2 ? n : n.match(/../g).sort().join(''));
 const showNumber = (n) => n.match(/../g).join('-');
 
 /**
- * Revisa el registro de límites que aplica a la banca. Manda el que esté más cerca:
- *  - asignado a la BANCA      → el tope es solo para esa banca;
- *  - asignado al GRUPO        → el tope se comparte entre todas las bancas del grupo;
- *  - asignado al CONSORCIO    → el tope se comparte entre todas las bancas del consorcio.
+ * Límites de venta por número.
+ *  "Límite a utilizar" (cuál registro): el de la banca; si no tiene, el del grupo; si no, el del consorcio.
+ *  "Límite por Banca" (cómo se cuenta):
+ *     Aplicar     → cada banca tiene su tope aparte;
+ *     No aplicar  → el tope se comparte entre todas las bancas del grupo
+ *                   (o del consorcio, si el registro viene del consorcio);
+ *     Utilizar el del grupo → lo que diga el grupo.
  * Lo ya vendido del mismo número + lo nuevo no puede pasar el límite de ese día.
  */
 async function checkNumberLimits(c, t, date, plays, lotById) {
   const prof = (await c.query(
     `select b.limit_profile_id as bp, g.limit_profile_id as gp, k.limit_profile_id as kp,
+            b.config->>'limitBanca' as b_mode, g.config->>'limitBanca' as g_mode,
             b.group_id, b.consortium_id, extract(dow from $2::date)::int as dow
        from bancas b join groups g on g.id = b.group_id join consortiums k on k.id = b.consortium_id
       where b.id = $1`,
     [t.banca_id, date],
   )).rows[0];
-  const scope = prof.bp ? 'banca' : prof.gp ? 'group' : prof.kp ? 'consortium' : null;
-  if (!scope) return;
   prof.id = prof.bp || prof.gp || prof.kp;
+  if (!prof.id) return;
+  const perBanca = prof.b_mode === 'Aplicar' || (prof.b_mode !== 'No aplicar' && prof.g_mode === 'Aplicar');
+  const scope = perBanca ? 'banca' : (prof.bp || prof.gp) ? 'group' : 'consortium';
   const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
   const limits = (await c.query(
     `select lottery_id, play_type, amount from limit_values
