@@ -692,6 +692,7 @@
     if (key === 'pagos') loadPayoutList();
     if (key === 'monitorear-balance') window.setBalanceSubTab(balTab);
     if (key === 'cobrador') window.respBack();
+    if (key === 'cuentas-contables') { window.accReset(); accLoad(); }
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1435,6 +1436,39 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ cuentas contables
+  const ACC_TYPE = { activo: 'Activo', pasivo: 'Pasivo', capital: 'Capital', ingreso: 'Ingreso', gasto: 'Gasto' };
+  let accList = []; let accEditId = null;
+  async function accFetch() { accList = (await api('/accounting-accounts')).accounts; return accList; }
+  async function accLoad() {
+    try { await accFetch(); } catch (err) { return toast(err.message, 'error'); }
+    $('acc-tbody').innerHTML = accList.map((x, i) => `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">
+        <td class="py-2.5 px-2.5 font-mono">${esc(x.code)}</td><td class="py-2.5 px-2.5">${esc(x.name)}</td>
+        <td class="py-2.5 px-2.5">${ACC_TYPE[x.type] || x.type}</td>
+        <td class="py-2.5 px-2.5 text-center"><input type="checkbox" disabled ${x.active ? 'checked' : ''} class="accent-[#0038A8]"></td>
+        <td class="py-2.5 px-2.5 text-center"><button type="button" onclick="accEdit(${x.id})" title="Editar" class="text-[#0038A8] text-lg"><i class="fa-solid fa-circle-check"></i></button></td>
+      </tr>`).join('');
+  }
+  window.accReset = function () {
+    accEditId = null; $('acc-code').value = ''; $('acc-name').value = ''; $('acc-type').value = 'activo'; $('acc-status').value = 'Si';
+    $('acc-save-btn').textContent = 'Crear'; $('acc-cancel-btn').classList.add('hidden');
+  };
+  window.accEdit = function (id) {
+    const x = accList.find((a) => a.id === id); if (!x) return;
+    accEditId = id; $('acc-code').value = x.code; $('acc-name').value = x.name; $('acc-type').value = x.type; $('acc-status').value = x.active ? 'Si' : 'No';
+    $('acc-save-btn').textContent = 'Guardar'; $('acc-cancel-btn').classList.remove('hidden');
+  };
+  window.accSave = async function () {
+    const body = { code: val('acc-code').trim(), name: val('acc-name').trim(), type: val('acc-type'), active: val('acc-status') };
+    if (!body.code || !body.name) return toast('Indique el código y el nombre.', 'error');
+    try {
+      if (accEditId) await api(`/accounting-accounts/${accEditId}`, { method: 'PUT', body });
+      else await api('/accounting-accounts', { method: 'POST', body });
+      toast(accEditId ? 'Cuenta actualizada.' : 'Cuenta creada.', 'success');
+      window.accReset(); accLoad();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ registro de responsables
   const RESP_KIND = { custodio: 'Custodio', caja: 'Caja', banco: 'Banco', vendedor: 'Vendedor', rifero: 'Rifero' };
   let respList = []; let respRef = null;
@@ -1463,6 +1497,9 @@
     try {
       if (ref) x = (await api(`/responsables/${ref}`)).responsable;
       await respGroups(x.custodianGroupId);
+      const accs = (await accFetch()).filter((a) => a.active || a.code === x.account);
+      $('resp-account').innerHTML = '<option value="">Seleccionar...</option>' + accs.map((a) => `<option value="${esc(a.code)}">${esc(a.code)} - ${esc(a.name)}</option>`).join('');
+      $('resp-account').value = x.account || '';
     } catch (err) { return toast(err.message, 'error'); }
     $('resp-route').innerHTML = '<option value="">Seleccionar...</option>' + (db.routes || []).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
     const yn = (v) => (v === null || v === undefined ? '' : v ? 'Si' : 'No');

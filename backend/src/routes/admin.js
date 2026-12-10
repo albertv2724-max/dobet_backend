@@ -1626,6 +1626,73 @@ r.post('/riferos', h(async (req, res) => {
   res.status(201).json({ rifero: row });
 }));
 
+// ---------------------------------------------------------------- cuentas contables
+const ACC_TYPES = ['activo', 'pasivo', 'capital', 'ingreso', 'gasto'];
+// Catálogo básico que se carga la primera vez que un consorcio abre sus cuentas
+const ACC_DEFAULTS = [
+  ['1101', 'Caja General', 'activo'], ['1102', 'Bancos', 'activo'], ['1103', 'Efectivo en Custodios / Cobradores', 'activo'],
+  ['1104', 'Efectivo en Bancas', 'activo'], ['2101', 'Premios por Pagar', 'pasivo'], ['3101', 'Capital', 'capital'],
+  ['4101', 'Ventas de Lotería', 'ingreso'], ['5101', 'Premios Pagados', 'gasto'], ['5102', 'Comisiones de Bancas', 'gasto'],
+  ['5103', 'Gastos Operativos', 'gasto'], ['5104', 'Salarios', 'gasto'],
+];
+const accRow = (x) => ({ id: x.id, code: x.code, name: x.name, type: x.type, active: x.active });
+
+r.get('/accounting-accounts', h(async (req, res) => {
+  let rows = (await q('select * from accounting_accounts where consortium_id = $1 order by code', [req.cid])).rows;
+  if (!rows.length) {
+    for (const [code, name, type] of ACC_DEFAULTS) {
+      await q('insert into accounting_accounts (consortium_id, code, name, type) values ($1,$2,$3,$4) on conflict do nothing', [req.cid, code, name, type]);
+    }
+    rows = (await q('select * from accounting_accounts where consortium_id = $1 order by code', [req.cid])).rows;
+  }
+  res.json({ accounts: rows.map(accRow) });
+}));
+
+function accData(b) {
+  const d = {};
+  if (b.code !== undefined) {
+    d.code = str(b.code, 'código', { max: 20 });
+    if (!/^[0-9][0-9.-]*$/.test(d.code)) throw bad('El código debe ser numérico (ej. 1101 o 1.1.01)');
+  }
+  if (b.name !== undefined) d.name = str(b.name, 'nombre', { max: 100 });
+  if (b.type !== undefined) {
+    if (!ACC_TYPES.includes(b.type)) throw bad('Tipo de cuenta inválido');
+    d.type = b.type;
+  }
+  if (b.active !== undefined) d.active = yesNo(b.active, true);
+  return d;
+}
+async function accUniqueCode(cid, code, exceptId = 0) {
+  if ((await q('select 1 from accounting_accounts where consortium_id = $1 and code = $2 and id <> $3', [cid, code, exceptId])).rows[0]) {
+    throw bad(`Ya existe una cuenta con el código ${code}`);
+  }
+}
+r.post('/accounting-accounts', h(async (req, res) => {
+  const d = accData(req.body);
+  if (!d.code || !d.name) throw bad('Indique el código y el nombre');
+  await accUniqueCode(req.cid, d.code);
+  const ins = insertSql('accounting_accounts', { type: 'activo', ...d, consortium_id: req.cid });
+  const row = (await q(ins.text, ins.values)).rows[0];
+  await audit(who(req), 'account.create', { id: row.id, code: row.code }, undefined, req.cid);
+  res.status(201).json({ account: accRow(row) });
+}));
+r.put('/accounting-accounts/:id', h(async (req, res) => {
+  const id = Number(req.params.id);
+  const cur = (await q('select * from accounting_accounts where id = $1 and consortium_id = $2', [id, req.cid])).rows[0];
+  if (!cur) throw notFound();
+  const d = accData(req.body);
+  if (d.code && d.code !== cur.code) {
+    await accUniqueCode(req.cid, d.code, id);
+    // mantener enlazados a los responsables que usaban el código anterior
+    await q('update collectors set account = $1 where consortium_id = $2 and account = $3', [d.code, req.cid, cur.code]);
+    await q('update cash_accounts set account = $1 where consortium_id = $2 and account = $3', [d.code, req.cid, cur.code]);
+  }
+  const s = updateSql('accounting_accounts', id, d);
+  const row = (await q(s.text, s.values)).rows[0];
+  await audit(who(req), 'account.update', { id, fields: Object.keys(d) }, undefined, req.cid);
+  res.json({ account: accRow(row) });
+}));
+
 // ---------------------------------------------------------------- registro de responsables
 // Un solo registro para custodios/cobradores, vendedores, riferos, cajas y bancos.
 const RESP_PEOPLE = ['custodio', 'vendedor', 'rifero'];
@@ -1688,7 +1755,12 @@ async function respData(b, cid, isPeople) {
   if (b.name !== undefined) d.name = str(b.name, 'descripción', { max: 100 });
   if (b.cedula !== undefined) d.cedula = b.cedula ? String(b.cedula).replace(/[^\d-]/g, '').slice(0, 20) || null : null;
   if (b.externalCode !== undefined) d.external_code = b.externalCode ? String(b.externalCode).slice(0, 40) : null;
-  if (b.account !== undefined) d.account = b.account ? String(b.account).slice(0, 60) : null;
+  if (b.account !== undefined) {
+    d.account = b.account ? String(b.account).slice(0, 20) : null;
+    if (d.account && !(await q('select 1 from accounting_accounts where consortium_id = $1 and code = $2', [cid, d.account])).rows[0]) {
+      throw bad('Cuenta contable no encontrada');
+    }
+  }
   if (b.active !== undefined) d.active = yesNo(b.active, true);
   if (isPeople) {
     if (b.routeId !== undefined) d.route_id = await ownOpt('routes', b.routeId, cid);

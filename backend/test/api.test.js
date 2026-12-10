@@ -844,3 +844,25 @@ test('registro de responsables: custodios, cajas, permitir exceder y validar rut
   assert.equal((await api('PUT', `/api/admin/responsables/${cus.ref}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
   assert.ok(!(await api('GET', '/api/admin/responsables', { token: S.adminB })).responsables.some((x) => x.ref === cus.ref));
 });
+
+test('cuentas contables: catálogo básico, crear, editar y asignar a un responsable', async () => {
+  const list = (await api('GET', '/api/admin/accounting-accounts', { token: S.admin })).accounts;
+  assert.ok(list.some((x) => x.code === '1101' && x.name === 'Caja General'));
+  const a = await api('POST', '/api/admin/accounting-accounts', { token: S.admin, body: { code: '1106', name: 'Caja Chica', type: 'activo' } });
+  assert.equal(a.status, 201);
+  assert.equal((await api('POST', '/api/admin/accounting-accounts', { token: S.admin, body: { code: '1106', name: 'Otra' } })).status, 400);
+  assert.equal((await api('POST', '/api/admin/accounting-accounts', { token: S.admin, body: { code: 'abc', name: 'Mala' } })).status, 400);
+
+  const caja = await api('POST', '/api/admin/responsables', { token: S.admin, body: { kind: 'caja', name: 'Caja Chica', account: '1106' } });
+  assert.equal(caja.status, 201);
+  assert.equal((await api('POST', '/api/admin/responsables', { token: S.admin, body: { kind: 'caja', name: 'X', account: '9999' } })).status, 400);
+
+  // cambiar el código mantiene enlazada la caja
+  await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.admin, body: { code: '1107' } });
+  assert.equal((await api('GET', `/api/admin/responsables/${caja.ref}`, { token: S.admin })).responsable.account, '1107');
+
+  // cada consorcio tiene su catálogo
+  const listB = (await api('GET', '/api/admin/accounting-accounts', { token: S.adminB })).accounts;
+  assert.ok(!listB.some((x) => x.code === '1107'));
+  assert.equal((await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
+});

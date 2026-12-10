@@ -363,6 +363,10 @@
                             <strong class="block text-slate-900">Cobrador</strong>
                             <span class="text-[10px] text-slate-500">Registro de Responsables</span>
                         </button>
+                        <button type="button" onclick="openSubmenuPage('cuentas-contables')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
+                            <strong class="block text-slate-900">Cuentas Contables</strong>
+                            <span class="text-[10px] text-slate-500">Catálogo de cuentas</span>
+                        </button>
                         <button type="button" onclick="openSubmenuPage('monitorear-balance')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitorear Balance</strong>
                             <span class="text-[10px] text-slate-500">Sucursales y Cuadre</span>
@@ -1986,6 +1990,27 @@
             </div>
         </section>
 
+        <section id="sec-cuentas-contables" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <h2 class="text-xl font-semibold text-[#CE1126]">Cuentas Contables</h2>
+                <p class="text-slate-500 mb-3">Catálogo de cuentas del consorcio. Se asignan a cajas, bancos y cobradores en el Registro de Responsables.</p>
+                <div class="grid grid-cols-1 sm:grid-cols-[120px_minmax(0,1fr)_160px_130px_auto] gap-2 items-end max-w-4xl">
+                    <div><label class="block font-bold mb-1">Código</label><input type="text" id="acc-code" maxlength="20" placeholder="1101" class="w-full px-3 py-2 border border-slate-300 font-mono"></div>
+                    <div><label class="block font-bold mb-1">Nombre</label><input type="text" id="acc-name" maxlength="100" placeholder="Caja General" class="w-full px-3 py-2 border border-slate-300 bg-white"></div>
+                    <div><label class="block font-bold mb-1">Tipo</label><select id="acc-type" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="activo">Activo</option><option value="pasivo">Pasivo</option><option value="capital">Capital</option><option value="ingreso">Ingreso</option><option value="gasto">Gasto</option></select></div>
+                    <div><label class="block font-bold mb-1">Estatus</label><select id="acc-status" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="Si">Activa</option><option value="No">Inactiva</option></select></div>
+                    <div class="flex gap-2"><button type="button" onclick="accSave()" id="acc-save-btn" class="px-5 py-2 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Crear</button><button type="button" onclick="accReset()" id="acc-cancel-btn" class="hidden px-4 py-2 border border-[#0038A8] text-[#0038A8] font-semibold">Cancelar</button></div>
+                </div>
+                <div class="overflow-x-auto mt-4">
+                    <table class="w-full text-sm border border-slate-200">
+                        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2.5 px-2.5 font-semibold w-28">Código</th><th class="py-2.5 px-2.5 font-semibold">Nombre</th><th class="py-2.5 px-2.5 font-semibold w-32">Tipo</th><th class="py-2.5 px-2.5 font-semibold text-center w-20">Estatus</th><th class="w-12"></th></tr></thead>
+                        <tbody id="acc-tbody"></tbody>
+                    </table>
+                </div>
+                <div class="text-center mt-4"><button type="button" onclick="goHomeMenu()" class="px-5 py-2.5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Regresar</button></div>
+            </div>
+        </section>
+
         <!-- 14. MONITOREAR BALANCE (SUCURSALES + CUSTODIOS + CUADRAR BANCA) -->
         <section id="sec-monitorear-balance" class="subpage-view hidden text-xs">
             <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
@@ -2765,6 +2790,7 @@
                 'monitorear-sucursales': ['Monitoreo', 'Monitorear Sucursales'],
                 'grupos-admin': ['Administrativo', 'Grupos Admin'],
                 'cobrador': ['Administrativo', 'Cobrador'],
+                'cuentas-contables': ['Administrativo', 'Cuentas Contables'],
                 'monitorear-balance': ['Administrativo', 'Monitorear Balance'],
                 'registrar-movimiento': ['Administrativo', 'Registrar Movimiento'],
                 'tipos-gastos': ['Administrativo', 'Tipos de Gastos'],

@@ -419,3 +419,16 @@ alter table cash_accounts add column if not exists validate_route     boolean no
 alter table cash_accounts add column if not exists custodian_group_id int references custodian_groups(id) on delete set null;
 alter table cash_accounts add column if not exists external_code      text;
 
+-- =====================================================================
+-- CUENTAS CONTABLES (catálogo de cuentas por consorcio)
+-- =====================================================================
+create table if not exists accounting_accounts (
+  id            serial primary key,
+  consortium_id int  not null references consortiums(id),
+  code          text not null,
+  name          text not null,
+  type          text not null default 'activo' check (type in ('activo','pasivo','capital','ingreso','gasto')),
+  active        boolean not null default true,
+  created_at    timestamptz not null default now(),
+  unique (consortium_id, code)
+);
