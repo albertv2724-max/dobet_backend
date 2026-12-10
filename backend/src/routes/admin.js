@@ -670,7 +670,7 @@ r.post('/tickets/:serial/void', h(async (req, res) => {
 r.get('/collectors', h(async (req, res) => {
   res.json({ collectors: (await q(
     `select c.id, c.name, c.phone, c.username, c.active, c.route_id, r.name as route_name
-       from collectors c left join routes r on r.id = c.route_id where c.consortium_id = $1 order by c.name`,
+       from collectors c left join routes r on r.id = c.route_id where c.consortium_id = $1 and c.kind = 'custodio' order by c.name`,
     [req.cid],
   )).rows });
 }));
@@ -819,7 +819,7 @@ r.get('/snapshot', h(async (req, res) => {
         where t.business_date in ($1, $2) and b.consortium_id = $4
         order by t.id desc, p.id limit 20000`, [dates.today, dates.yesterday, TZ, cid]),
     q(`select c.*, r.name as route_name from collectors c left join routes r on r.id = c.route_id
-        where c.consortium_id = $1 order by c.id desc`, [cid]),
+        where c.consortium_id = $1 and c.kind = 'custodio' order by c.id desc`, [cid]),
     q(`select m.*, to_char(m.created_at at time zone $2,'HH12:MI AM') as at
          from collector_moves m join collectors c on c.id = m.collector_id
         where m.business_date >= $1 and c.consortium_id = $3 order by m.id desc limit 3000`, [dates.month_ago, TZ, cid]),
@@ -1300,6 +1300,310 @@ r.get('/reports/sales-summary', h(async (req, res) => {
     totals: sum(out.flatMap((g) => g.bancas)),
     bancaCount: rows.length,
   });
+}));
+
+// ---------------------------------------------------------------- monitorear balance
+const KINDS = ['banca', 'custodio', 'caja', 'empleado'];
+const ENTITY = {
+  banca: { own: 'select 1 from bancas where id = $1 and consortium_id = $2', name: "select code || ' - ' || name as n from bancas where id = $1" },
+  custodio: { own: 'select 1 from collectors where id = $1 and consortium_id = $2', name: 'select name as n from collectors where id = $1' },
+  caja: { own: 'select 1 from cash_accounts where id = $1 and consortium_id = $2', name: 'select name as n from cash_accounts where id = $1' },
+  empleado: { own: 'select 1 from employees where id = $1 and consortium_id = $2', name: 'select name as n from employees where id = $1' },
+};
+async function ownEntity(kind, rawId, cid, c = { query: q }) {
+  if (!KINDS.includes(kind)) throw bad('Tipo inválido');
+  const id = Number(rawId);
+  if (!Number.isInteger(id) || id < 1 || !(await c.query(ENTITY[kind].own, [id, cid])).rows[0]) throw notFound();
+  return id;
+}
+const dayParam = async (v) => (v ? isoDate(v) : businessDate());
+const optInt = (v) => (v && v !== 'ALL' ? Number(v) : null);
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+
+/** Transferencias de un tipo (entradas d/p y salidas d/p) por id, hasta la fecha. */
+const TRANSFER_SUMS = (kind) => `
+  select id, sum(din) as din, sum(pin) as pin, sum(dout) as dout, sum(pout) as pout from (
+    select to_id as id, case when business_date = $2 then amount else 0 end as din,
+           case when business_date < $2 then amount else 0 end as pin, 0 as dout, 0 as pout
+      from transfers where consortium_id = $1 and to_kind = '${kind}' and voided_at is null and business_date <= $2
+    union all
+    select from_id, 0, 0, case when business_date = $2 then amount else 0 end,
+           case when business_date < $2 then amount else 0 end
+      from transfers where consortium_id = $1 and from_kind = '${kind}' and voided_at is null and business_date <= $2
+  ) x group by id`;
+
+/** Custodios, o Vendedores/Riferos (kind=riferos): Recibido, Pagados, Gastos, Balance Anterior y Balance. */
+r.get('/balance/custodians', h(async (req, res) => {
+  const date = await dayParam(req.query.date);
+  const kinds = req.query.kind === 'riferos' ? ['vendedor', 'rifero'] : ['custodio'];
+  const rows = (await q(
+    `with m as (
+       select collector_id,
+              sum(case when business_date = $2 and action = 'cobro'   then amount else 0 end) as rec,
+              sum(case when business_date = $2 and action = 'entrega' then amount else 0 end) as pag,
+              sum(case when business_date = $2 and action = 'gasto'   then amount else 0 end) as gas,
+              sum(case when business_date < $2 then (case action when 'cobro' then amount else -amount end) else 0 end) as prev
+         from collector_moves where status = 'approved' and business_date <= $2 group by 1
+     ), t as (${TRANSFER_SUMS('custodio')})
+     select c.id, c.name, c.token,
+            case c.kind when 'vendedor' then 'Vendedores' when 'rifero' then 'Riferos' else coalesce(g.name, 'Default') end as grp,
+            coalesce(m.rec, 0) + coalesce(t.din, 0) as received,
+            coalesce(m.pag, 0) + coalesce(t.dout, 0) as paid,
+            coalesce(m.gas, 0) as expenses,
+            coalesce(m.prev, 0) + coalesce(t.pin, 0) - coalesce(t.pout, 0) as prev
+       from collectors c
+       left join routes r on r.id = c.route_id
+       left join groups g on g.id = r.group_id
+       left join m on m.collector_id = c.id
+       left join t on t.id = c.id
+      where c.consortium_id = $1 and c.kind = any($3::text[])
+        and ($4::int is null or c.id = $4)
+        and ($5::text is null or (case c.kind when 'vendedor' then 'Vendedores' when 'rifero' then 'Riferos' else coalesce(g.name, 'Default') end) = $5)
+      order by grp, c.name`,
+    [req.cid, date, kinds, optInt(req.query.id), req.query.group && req.query.group !== 'ALL' ? String(req.query.group) : null],
+  )).rows.map((x) => {
+    const o = { id: x.id, name: x.name, token: x.token || '', group: x.grp,
+      received: r2(x.received), paid: r2(x.paid), expenses: r2(x.expenses), prev: r2(x.prev) };
+    o.balance = r2(o.prev + o.received - o.paid - o.expenses);
+    return o;
+  });
+  res.json({ date, rows });
+}));
+
+/** Sucursales: Ventas, Vnt. Ticket Pend., Gastos, Pagado, Recibido, Balance Anterior y Balance. */
+r.get('/balance/branches', h(async (req, res) => {
+  const date = await dayParam(req.query.date);
+  const daysWithout = Math.max(0, Number(req.query.days) || 0);
+  const rows = (await q(
+    `with s as (
+       select banca_id,
+              sum(case when business_date = $2 then total else 0 end) as sd,
+              sum(case when business_date < $2 then total else 0 end) as sp,
+              sum(case when business_date = $2 and status = 'valid' and exists (
+                    select 1 from ticket_plays p where p.ticket_id = tickets.id and not p.settled) then total else 0 end) as pend
+         from tickets where status <> 'void' and business_date <= $2 group by 1
+     ), pz as (
+       select banca_id,
+              sum(case when (paid_at at time zone '${TZ}')::date = $2 then prize_total else 0 end) as pd,
+              sum(case when (paid_at at time zone '${TZ}')::date < $2 then prize_total else 0 end) as pp
+         from tickets where status = 'paid' and (paid_at at time zone '${TZ}')::date <= $2 group by 1
+     ), mv as (
+       select banca_id,
+              sum(case when business_date = $2 and action = 'gasto' then amount else 0 end) as gd,
+              sum(case when business_date < $2 and action = 'gasto' then amount else 0 end) as gp,
+              sum(case when business_date = $2 and action = 'cobro' then amount when business_date = $2 and action = 'entrega' then -amount else 0 end) as rd,
+              sum(case when business_date < $2 and action = 'cobro' then amount when business_date < $2 and action = 'entrega' then -amount else 0 end) as rp,
+              max(case when action = 'cobro' then business_date end) as last_cobro
+         from collector_moves where status = 'approved' and banca_id is not null and business_date <= $2 group by 1
+     ), t as (${TRANSFER_SUMS('banca')}),
+     tl as (select from_id as id, max(business_date) as last_t from transfers
+             where consortium_id = $1 and from_kind = 'banca' and voided_at is null and business_date <= $2 group by 1)
+     select b.id, b.code, b.name, g.id as group_id, g.name as group_name,
+            coalesce(s.sd, 0) as sales, coalesce(s.pend, 0) as pending_sales,
+            coalesce(mv.gd, 0) as expenses, coalesce(pz.pd, 0) as paid,
+            coalesce(mv.rd, 0) + coalesce(t.dout, 0) - coalesce(t.din, 0) as received,
+            coalesce(s.sp, 0) - coalesce(pz.pp, 0) - coalesce(mv.gp, 0)
+              - (coalesce(mv.rp, 0) + coalesce(t.pout, 0) - coalesce(t.pin, 0)) as prev,
+            greatest(mv.last_cobro, tl.last_t) as last_cuadre
+       from bancas b
+       join groups g on g.id = b.group_id
+       left join s on s.banca_id = b.id
+       left join pz on pz.banca_id = b.id
+       left join mv on mv.banca_id = b.id
+       left join t on t.id = b.id
+       left join tl on tl.id = b.id
+      where b.consortium_id = $1
+        and ($3::int is null or g.id = $3)
+        and ($4::int is null or b.id = $4)
+      order by g.name, b.code`,
+    [req.cid, date, optInt(req.query.groupId), optInt(req.query.bancaId)],
+  )).rows;
+  const out = [];
+  for (const x of rows) {
+    const daysSince = x.last_cuadre ? Math.round((new Date(date) - new Date(x.last_cuadre)) / 86400000) : null;
+    if (daysWithout > 0 && daysSince !== null && daysSince < daysWithout) continue;
+    const o = { id: x.id, code: x.code, name: x.name, groupId: x.group_id, group: x.group_name,
+      sales: r2(x.sales), pendingSales: r2(x.pending_sales), rechargeSales: 0, otherSales: 0,
+      expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
+    o.balance = r2(o.prev + o.sales - o.paid - o.expenses - o.received);
+    out.push(o);
+  }
+  res.json({ date, rows: out });
+}));
+
+/** Cajas / Bancos. */
+r.get('/balance/accounts', h(async (req, res) => {
+  const date = await dayParam(req.query.date);
+  const rows = (await q(
+    `with t as (${TRANSFER_SUMS('caja')})
+     select a.id, a.name, a.token, a.kind,
+            coalesce(t.din, 0) as received, coalesce(t.dout, 0) as paid, coalesce(t.pin, 0) - coalesce(t.pout, 0) as prev
+       from cash_accounts a left join t on t.id = a.id
+      where a.consortium_id = $1 and a.active
+        and ($3::int is null or a.id = $3) and ($4::text is null or a.kind = $4)
+      order by a.kind, a.name`,
+    [req.cid, date, optInt(req.query.id), ['caja', 'banco'].includes(req.query.kind) ? req.query.kind : null],
+  )).rows.map((x) => {
+    const o = { id: x.id, name: x.name, token: x.token || '', group: x.kind === 'banco' ? 'Bancos' : 'Cajas',
+      received: r2(x.received), paid: r2(x.paid), expenses: 0, prev: r2(x.prev) };
+    o.balance = r2(o.prev + o.received - o.paid);
+    return o;
+  });
+  res.json({ date, rows });
+}));
+
+/**
+ * Empleados: Débito = pagos al empleado; Crédito = devoluciones del empleado;
+ * Balance = lo pagado acumulado; BalanceCXP = salario − lo pagado en el mes (lo que falta por pagar).
+ */
+r.get('/balance/employees', h(async (req, res) => {
+  const date = await dayParam(req.query.date);
+  const rows = (await q(
+    `with t as (${TRANSFER_SUMS('empleado')}),
+     mo as (select to_id as id, sum(amount) as m from transfers
+             where consortium_id = $1 and to_kind = 'empleado' and voided_at is null
+               and date_trunc('month', business_date) = date_trunc('month', $2::date) and business_date <= $2 group by 1)
+     select e.id, e.name, e.code, e.department, e.salary,
+            coalesce(t.din, 0) as debit, coalesce(t.dout, 0) as credit, coalesce(t.pin, 0) - coalesce(t.pout, 0) as prev,
+            coalesce(mo.m, 0) as month_paid
+       from employees e left join t on t.id = e.id left join mo on mo.id = e.id
+      where e.consortium_id = $1 and e.active
+        and ($3::int is null or e.id = $3) and ($4::text is null or e.department = $4)
+      order by e.department, e.name`,
+    [req.cid, date, optInt(req.query.id), req.query.department && req.query.department !== 'ALL' ? String(req.query.department) : null],
+  )).rows.map((x) => {
+    const o = { id: x.id, name: x.name, code: x.code || '', group: x.department, salary: r2(x.salary),
+      prev: r2(x.prev), debit: r2(x.debit), credit: r2(x.credit) };
+    o.balance = r2(o.prev + o.debit - o.credit);
+    o.payable = r2(Math.max(0, o.salary - Number(x.month_paid)));
+    return o;
+  });
+  res.json({ date, rows });
+}));
+
+async function entityName(kind, id) {
+  return (await q(ENTITY[kind].name, [id])).rows[0]?.n || `${kind} ${id}`;
+}
+
+/** Trans.: movimientos de una banca, custodio, caja o empleado en la fecha. */
+r.get('/balance/transactions', h(async (req, res) => {
+  const kind = String(req.query.kind);
+  const id = await ownEntity(kind, req.query.id, req.cid);
+  const date = await dayParam(req.query.date);
+  const list = [];
+  const tr = (await q(
+    `select id, from_kind, from_id, to_kind, to_id, amount, note, created_by,
+            to_char(created_at at time zone '${TZ}', 'HH12:MI AM') as at
+       from transfers where consortium_id = $1 and business_date = $2 and voided_at is null
+        and ((from_kind = $3 and from_id = $4) or (to_kind = $3 and to_id = $4)) order by id`,
+    [req.cid, date, kind, id],
+  )).rows;
+  for (const t of tr) {
+    const incoming = t.to_kind === kind && t.to_id === id;
+    const other = incoming ? [t.from_kind, t.from_id] : [t.to_kind, t.to_id];
+    list.push({
+      at: t.at, type: incoming ? 'Entrada' : 'Salida', concept: t.note || 'Transferencia',
+      other: `${other[0]}: ${await entityName(other[0], other[1])}`, amount: r2(incoming ? t.amount : -t.amount), by: t.created_by,
+    });
+  }
+  if (kind === 'custodio' || kind === 'banca') {
+    const mv = (await q(
+      `select m.action, m.amount, m.note, to_char(m.created_at at time zone '${TZ}', 'HH12:MI AM') as at,
+              c.name as cname, b.code || ' - ' || b.name as bname
+         from collector_moves m join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
+        where m.status = 'approved' and m.business_date = $1 and ${kind === 'custodio' ? 'm.collector_id' : 'm.banca_id'} = $2
+        order by m.id`, [date, id],
+    )).rows;
+    const LBL = { cobro: 'Cobro', entrega: 'Entrega', gasto: 'Gasto' };
+    for (const m of mv) {
+      const sign = kind === 'custodio' ? (m.action === 'cobro' ? 1 : -1) : (m.action === 'entrega' ? 1 : -1);
+      list.push({ at: m.at, type: LBL[m.action], concept: m.note || LBL[m.action],
+        other: kind === 'custodio' ? (m.bname || '—') : m.cname, amount: r2(sign * m.amount), by: m.cname });
+    }
+  }
+  res.json({ name: await entityName(kind, id), date, list });
+}));
+
+/** Desglose de un custodio/rifero: lo recibido, pagado y gastado por cada banca en la fecha. */
+r.get('/balance/breakdown', h(async (req, res) => {
+  const id = await ownEntity('custodio', req.query.id, req.cid);
+  const date = await dayParam(req.query.date);
+  const rows = (await q(
+    `select coalesce(b.code || ' - ' || b.name, 'Sin banca') as banca,
+            sum(case when m.action = 'cobro' then m.amount else 0 end) as received,
+            sum(case when m.action = 'entrega' then m.amount else 0 end) as paid,
+            sum(case when m.action = 'gasto' then m.amount else 0 end) as expenses
+       from collector_moves m left join bancas b on b.id = m.banca_id
+      where m.collector_id = $1 and m.business_date = $2 and m.status = 'approved'
+      group by 1 order by 1`, [id, date],
+  )).rows.map((x) => ({ banca: x.banca, received: r2(x.received), paid: r2(x.paid), expenses: r2(x.expenses) }));
+  res.json({ name: await entityName('custodio', id), date, rows });
+}));
+
+/** Cuadrar / Pagar: mueve dinero entre banca, custodio, caja y empleado. */
+r.post('/balance/transfers', h(async (req, res) => {
+  const fromKind = String(req.body.fromKind);
+  const toKind = String(req.body.toKind);
+  const ALLOWED = {
+    banca: ['custodio', 'caja'], custodio: ['caja', 'custodio'], caja: ['caja', 'empleado', 'custodio'], empleado: ['caja'],
+  };
+  if (!ALLOWED[fromKind] || !ALLOWED[fromKind].includes(toKind)) throw bad('Movimiento no permitido');
+  const amount = num(req.body.amount, 'monto', { min: 0.01, max: 1e9 });
+  const date = await dayParam(req.body.date);
+  const note = req.body.note ? String(req.body.note).slice(0, 200) : null;
+  const row = await tx(async (c) => {
+    const fromId = await ownEntity(fromKind, req.body.fromId, req.cid, c);
+    const toId = await ownEntity(toKind, req.body.toId, req.cid, c);
+    if (fromKind === toKind && fromId === toId) throw bad('El origen y el destino son el mismo');
+    const t = (await c.query(
+      `insert into transfers (consortium_id, business_date, from_kind, from_id, to_kind, to_id, amount, note, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+      [req.cid, date, fromKind, fromId, toKind, toId, amount, note, req.admin.username],
+    )).rows[0];
+    await audit(who(req), 'balance.transfer', { id: t.id, fromKind, fromId, toKind, toId, amount }, c, req.cid);
+    return t;
+  });
+  res.status(201).json({ transfer: row });
+}));
+
+// ---- Registros: cajas/bancos, empleados y riferos
+r.get('/cash-accounts', h(async (req, res) => {
+  res.json({ accounts: (await q('select id, name, token, kind, active from cash_accounts where consortium_id = $1 order by kind, name', [req.cid])).rows });
+}));
+r.post('/cash-accounts', h(async (req, res) => {
+  const kind = req.body.kind === 'banco' ? 'banco' : 'caja';
+  const row = (await q(
+    'insert into cash_accounts (consortium_id, name, token, kind) values ($1,$2,$3,$4) returning id, name, token, kind',
+    [req.cid, str(req.body.name, 'nombre', { max: 80 }), req.body.token ? String(req.body.token).replace(/\D/g, '').slice(0, 5) : null, kind],
+  )).rows[0];
+  await audit(who(req), 'cash_account.create', { id: row.id }, undefined, req.cid);
+  res.status(201).json({ account: row });
+}));
+r.get('/employees', h(async (req, res) => {
+  res.json({ employees: (await q('select id, name, code, department, salary, active from employees where consortium_id = $1 order by department, name', [req.cid])).rows });
+}));
+r.post('/employees', h(async (req, res) => {
+  const row = (await q(
+    `insert into employees (consortium_id, name, code, department, salary) values ($1,$2,$3,$4,$5)
+     returning id, name, code, department, salary`,
+    [req.cid, str(req.body.name, 'nombre', { max: 80 }), req.body.code ? String(req.body.code).slice(0, 20) : null,
+      req.body.department ? String(req.body.department).slice(0, 60) : 'General',
+      num(req.body.salary, 'salario', { min: 0, max: 1e8, def: 0, required: false })],
+  )).rows[0];
+  await audit(who(req), 'employee.create', { id: row.id }, undefined, req.cid);
+  res.status(201).json({ employee: row });
+}));
+r.post('/riferos', h(async (req, res) => {
+  const name = str(req.body.name, 'nombre', { max: 80 });
+  const token = req.body.token ? String(req.body.token).replace(/\D/g, '').slice(0, 5) : randomDigits(5);
+  const row = (await q(
+    `insert into collectors (name, phone, username, pin_hash, token, consortium_id, kind)
+     values ($1,$2,$3,$4,$5,$6,$7) returning id, name, token, kind`,
+    [name, req.body.phone ? String(req.body.phone).slice(0, 30) : null, `rif${randomDigits(8)}`, await hash(randomDigits(12)), token, req.cid,
+      req.body.kind === 'vendedor' ? 'vendedor' : 'rifero'],
+  )).rows[0];
+  await audit(who(req), 'rifero.create', { id: row.id }, undefined, req.cid);
+  res.status(201).json({ rifero: row });
 }));
 
 // ---------------------------------------------------------------- consorcios (solo superadministrador)

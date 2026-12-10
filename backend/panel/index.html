@@ -1961,22 +1961,35 @@
         </section>
 
         <!-- 14. MONITOREAR BALANCE (SUCURSALES + CUSTODIOS + CUADRAR BANCA) -->
-        <section id="sec-monitorear-balance" class="subpage-view hidden bg-white rounded-2xl border border-slate-200 overflow-hidden text-xs">
-            <div class="p-3 bg-slate-50 border-b flex flex-wrap gap-1.5">
-                <button type="button" onclick="setBalanceSubTab('custodios')" id="btab-custodios" class="bal-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Custodios/Recolector Ruta</button>
-                <button type="button" onclick="setBalanceSubTab('sucursales')" id="btab-sucursales" class="bal-tab-btn px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-extrabold">Sucursales</button>
-                <button type="button" onclick="setBalanceSubTab('cajas')" id="btab-cajas" class="bal-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Cajas/Bancos</button>
-                <button type="button" onclick="setBalanceSubTab('empleados')" id="btab-empleados" class="bal-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Empleados</button>
-                <button type="button" onclick="setBalanceSubTab('vendedores')" id="btab-vendedores" class="bal-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Vendedores/Riferos</button>
+        <section id="sec-monitorear-balance" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <h2 class="text-xl font-semibold text-[#CE1126] mb-2">Custodios</h2>
+                <div class="bg-[#0038A8] rounded-t-lg px-1.5 pt-1.5 flex gap-1 overflow-x-auto"><button type="button" onclick="setBalanceSubTab('custodios')" id="btab-custodios" class="bal-tab-btn px-3 py-2 rounded-t text-xs font-bold whitespace-nowrap">Custodios/Recolector Ruta</button><button type="button" onclick="setBalanceSubTab('sucursales')" id="btab-sucursales" class="bal-tab-btn px-3 py-2 rounded-t text-xs font-bold whitespace-nowrap">Sucursales</button><button type="button" onclick="setBalanceSubTab('cajas')" id="btab-cajas" class="bal-tab-btn px-3 py-2 rounded-t text-xs font-bold whitespace-nowrap">Cajas/Bancos</button><button type="button" onclick="setBalanceSubTab('empleados')" id="btab-empleados" class="bal-tab-btn px-3 py-2 rounded-t text-xs font-bold whitespace-nowrap">Empleados</button><button type="button" onclick="setBalanceSubTab('vendedores')" id="btab-vendedores" class="bal-tab-btn px-3 py-2 rounded-t text-xs font-bold whitespace-nowrap">Vendedores/Riferos</button></div>
+                <div class="border border-t-0 border-slate-200 rounded-b-lg p-3 sm:p-4">
+                    <div class="flex flex-wrap gap-4 justify-between items-start">
+                        <div id="bal-filters" class="grid grid-cols-[120px_minmax(0,1fr)] gap-x-3 gap-y-2 items-center w-full max-w-lg"></div>
+                        <div class="flex gap-2">
+                            <button type="button" id="bal-add-btn" onclick="balAdd()" class="hidden px-4 py-2.5 border border-[#0038A8] text-[#0038A8] font-bold"><i class="fa-solid fa-plus"></i> <span id="bal-add-label">Agregar</span></button>
+                            <button type="button" onclick="renderMonitorearBalanceTable()" class="px-5 py-2.5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Refrescar</button>
+                        </div>
+                    </div>
+                    <div id="monitorear-balance-dynamic-box" class="mt-4 overflow-x-auto"></div>
+                    <div class="mt-4 text-center"><button type="button" onclick="goHomeMenu()" class="px-6 py-2.5 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button></div>
+                </div>
             </div>
-            <div class="p-3 border-b grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
-                <div><label class="block font-bold mb-1">Grupo</label><select id="bal-filter-group" onchange="renderMonitorearBalanceTable()" class="w-full px-2.5 py-1.5 rounded border bg-slate-50 font-bold"></select></div>
-                <div><label class="block font-bold mb-1">Sucursal / Custodio</label><select id="bal-filter-entity" onchange="renderMonitorearBalanceTable()" class="w-full px-2.5 py-1.5 rounded border bg-slate-50 font-bold"></select></div>
-                <div><label class="block font-bold mb-1">Fecha Operativa</label><input type="text" id="bal-filter-date" readonly class="w-full px-2.5 py-1.5 rounded border bg-slate-100 font-mono"></div>
-                <button type="button" onclick="renderMonitorearBalanceTable()" class="py-1.5 px-3 rounded bg-[#0038A8] text-white font-extrabold">Refrescar</button>
-            </div>
-            <div id="monitorear-balance-dynamic-box" class="overflow-x-auto"></div>
         </section>
+
+        <!-- VENTANA DE MONITOREAR BALANCE (Trans., Desglose, Cuadrar, Pagar, Agregar) -->
+        <div id="bal-modal" class="hidden fixed inset-0 z-[9500] bg-slate-900/60 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col text-sm">
+                <div class="px-5 pt-5 pb-2 border-b"><h2 id="bal-modal-title" class="text-xl font-semibold text-[#CE1126]"></h2><p id="bal-modal-sub" class="text-xs text-slate-500"></p></div>
+                <div id="bal-modal-body" class="px-5 py-4 overflow-y-auto"></div>
+                <div class="px-5 pb-5 pt-2 flex gap-2 justify-end">
+                    <button type="button" id="bal-modal-ok" class="hidden px-5 py-2 bg-[#0038A8] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="balModalClose()" class="px-5 py-2 bg-[#CE1126] text-white font-semibold">Cerrar</button>
+                </div>
+            </div>
+        </div>
 
         <!-- 15. REGISTRAR MOVIMIENTO / GASTOS / TRANSACCIONES / REPORTES -->
         <section id="sec-registrar-movimiento" class="subpage-view hidden bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-xs">

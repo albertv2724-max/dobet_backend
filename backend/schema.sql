@@ -340,3 +340,53 @@ alter table groups add column if not exists commission_profile_id int references
 alter table groups add column if not exists payout_profile_id     int references payout_profiles(id) on delete set null;
 alter table bancas add column if not exists commission_profile_id int references commission_profiles(id) on delete set null;
 alter table bancas add column if not exists payout_profile_id     int references payout_profiles(id) on delete set null;
+
+-- =====================================================================
+-- MONITOREAR BALANCE: riferos, cajas/bancos, empleados y transferencias.
+-- =====================================================================
+-- Vendedores y riferos son distintos, pero se cuadran igual que un custodio
+alter table collectors add column if not exists kind text not null default 'custodio';
+alter table collectors drop constraint if exists collectors_kind_check;
+alter table collectors add constraint collectors_kind_check check (kind in ('custodio','vendedor','rifero'));
+
+create table if not exists cash_accounts (
+  id            serial primary key,
+  consortium_id int  not null references consortiums(id),
+  name          text not null,
+  token         text,
+  kind          text not null default 'caja' check (kind in ('caja','banco')),
+  active        boolean not null default true,
+  created_at    timestamptz not null default now()
+);
+create index if not exists cash_accounts_consortium on cash_accounts (consortium_id);
+
+create table if not exists employees (
+  id            serial primary key,
+  consortium_id int  not null references consortiums(id),
+  name          text not null,
+  code          text,
+  department    text not null default 'General',
+  salary        numeric(14,2) not null default 0 check (salary >= 0),
+  active        boolean not null default true,
+  created_at    timestamptz not null default now()
+);
+create index if not exists employees_consortium on employees (consortium_id);
+
+-- Movimiento de dinero entre banca, custodio/rifero, caja/banco y empleado
+-- (cuadrar banca, cuadrar custodio, cuadrar caja, pagar empleado).
+create table if not exists transfers (
+  id            bigserial primary key,
+  consortium_id int  not null references consortiums(id),
+  business_date date not null,
+  from_kind     text not null check (from_kind in ('banca','custodio','caja','empleado')),
+  from_id       int  not null,
+  to_kind       text not null check (to_kind in ('banca','custodio','caja','empleado')),
+  to_id         int  not null,
+  amount        numeric(14,2) not null check (amount > 0),
+  note          text,
+  created_by    text,
+  created_at    timestamptz not null default now(),
+  voided_at     timestamptz
+);
+create index if not exists transfers_from on transfers (consortium_id, from_kind, from_id, business_date);
+create index if not exists transfers_to   on transfers (consortium_id, to_kind, to_id, business_date);

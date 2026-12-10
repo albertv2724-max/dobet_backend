@@ -689,6 +689,7 @@
     if (key === 'limites') loadLimitList();
     if (key === 'comisiones') loadCommissionList();
     if (key === 'pagos') loadPayoutList();
+    if (key === 'monitorear-balance') window.setBalanceSubTab(balTab);
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -929,6 +930,262 @@
   };
   window.showPayoutUsage = function () { if (pyId) gbOpen(pyId, 'view', val('py-name')); };
   window.assignPayout = function (id, name) { gbOpen(id, 'assign', name); };
+
+  // ------------------------------------------------------------------ Monitorear Balance (5 pestañas)
+  let balTab = 'custodios';
+  let balRows = [];
+  const BAL = {
+    custodios: { url: '/balance/custodians', ent: 'Custodio', grp: 'Grupo de Custodio', kind: 'custodio' },
+    vendedores: { url: '/balance/custodians?kind=riferos', ent: 'Vendedor/Rifero', grp: 'Grupo', kind: 'custodio', add: 'Nuevo vendedor/rifero' },
+    sucursales: { url: '/balance/branches', ent: 'Banca', grp: 'Grupo', kind: 'banca' },
+    cajas: { url: '/balance/accounts', ent: 'Caja/Banco', grp: 'Grupo de Cajas/Bancos', kind: 'caja', add: 'Nueva caja/banco' },
+    empleados: { url: '/balance/employees', ent: 'Empleado', grp: 'Departamento', kind: 'empleado', add: 'Nuevo empleado' },
+  };
+  const bm = (n) => { const v = Number(n || 0); return `${v < 0 ? '$-' : '$'}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; };
+  const bmc = (n, extra = '') => `<td class="py-2 px-2.5 text-right font-mono whitespace-nowrap ${Number(n) < 0 ? 'text-[#CE1126]' : ''} ${extra}">${bm(n)}</td>`;
+  const sq = (fn, icon, title) => `<td class="py-1.5 px-2 text-center"><button type="button" onclick="${fn}" title="${title}" aria-label="${title}" class="w-11 h-8 rounded-[3px] bg-[#0038A8] hover:bg-[#002a80] text-white"><i class="fa-solid ${icon}"></i></button></td>`;
+  const balDate = () => val('bal-f-date') || window.__serverToday || iso(new Date());
+
+  function balFilters() {
+    const t = BAL[balTab];
+    const keep = { g: val('bal-f-group'), e: val('bal-f-ent'), d: val('bal-f-date'), days: val('bal-f-days') };
+    let html = `<label for="bal-f-group">${t.grp}</label><select id="bal-f-group" onchange="renderMonitorearBalanceTable()" class="h-9 px-2 border border-slate-300 bg-white w-full"></select>
+      <label for="bal-f-ent">${t.ent}</label><select id="bal-f-ent" onchange="renderMonitorearBalanceTable()" class="h-9 px-2 border border-slate-300 bg-white w-full"></select>
+      <label for="bal-f-date">Fecha</label><input id="bal-f-date" type="date" onchange="renderMonitorearBalanceTable()" class="h-9 px-2 border border-slate-300 bg-slate-50 font-semibold w-44">`;
+    if (balTab === 'sucursales') html += `<label for="bal-f-days">Días Sin Cuadrar (0=Todos)</label><input id="bal-f-days" type="number" min="0" value="0" onchange="renderMonitorearBalanceTable()" class="h-9 px-2 border border-slate-300 w-24">`;
+    $('bal-filters').innerHTML = html;
+    $('bal-f-date').value = keep.d || window.__serverToday || iso(new Date());
+    if (balTab === 'sucursales' && keep.days) $('bal-f-days').value = keep.days;
+    $('bal-add-btn').classList.toggle('hidden', !t.add);
+    if (t.add) $('bal-add-label').textContent = t.add;
+  }
+
+  function fillBalSelects(rows) {
+    const g = $('bal-f-group'); const e = $('bal-f-ent');
+    const gv = g.value; const ev = e.value;
+    let groups; let ents;
+    if (balTab === 'sucursales') {
+      groups = db.groups.map((x) => [x.id, x.name]);
+      ents = db.bancas.filter((b) => !gv || gv === 'ALL' || b.groupId === gv).map((b) => [b.id, `${b.code} - ${b.name}`]);
+    } else {
+      groups = [...new Set(rows.map((r) => r.group))].map((x) => [x, x]);
+      ents = rows.filter((r) => !gv || gv === 'ALL' || r.group === gv).map((r) => [String(r.id), r.name]);
+    }
+    g.innerHTML = '<option value="ALL">Todos...</option>' + groups.map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('');
+    e.innerHTML = '<option value="ALL">Todos...</option>' + ents.map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('');
+    if ([...g.options].some((o) => o.value === gv)) g.value = gv;
+    if ([...e.options].some((o) => o.value === ev)) e.value = ev;
+  }
+
+  window.setBalanceSubTab = function (tab) {
+    balTab = BAL[tab] ? tab : 'custodios';
+    document.querySelectorAll('.bal-tab-btn').forEach((b) => {
+      const on = b.id === `btab-${balTab}`;
+      b.className = `bal-tab-btn px-3 py-2 rounded-t text-xs font-bold whitespace-nowrap ${on ? 'bg-white text-[#CE1126]' : 'bg-blue-50 text-[#0038A8] hover:bg-white'}`;
+    });
+    balFilters();
+    window.renderMonitorearBalanceTable();
+  };
+
+  window.renderMonitorearBalanceTable = async function () {
+    const box = $('monitorear-balance-dynamic-box');
+    if (!box || !$('bal-filters')) return;
+    // Solo consulta al servidor cuando la pantalla está abierta (renderAll la llama en cada refresco)
+    if ($('sec-monitorear-balance').classList.contains('hidden')) return;
+    if (!$('bal-f-date')) { window.setBalanceSubTab(balTab); return; }
+    const t = BAL[balTab];
+    const gv = val('bal-f-group'); const ev = val('bal-f-ent');
+    const qs = new URLSearchParams({ date: balDate() });
+    if (balTab === 'sucursales') {
+      if (gv && gv !== 'ALL') qs.set('groupId', gv);
+      if (ev && ev !== 'ALL') qs.set('bancaId', ev);
+      qs.set('days', val('bal-f-days') || '0');
+    }
+    let data;
+    try { data = await api(`${t.url}${t.url.includes('?') ? '&' : '?'}${qs}`); } catch (err) {
+      box.innerHTML = `<p class="p-4 text-[#CE1126] font-bold">${esc(err.message)}</p>`; return;
+    }
+    balRows = data.rows;
+    fillBalSelects(balRows);
+    let rows = balRows;
+    if (balTab !== 'sucursales') {
+      const g2 = val('bal-f-group'); const e2 = val('bal-f-ent');
+      rows = rows.filter((r) => (!g2 || g2 === 'ALL' || r.group === g2) && (!e2 || e2 === 'ALL' || String(r.id) === e2));
+    }
+    box.innerHTML = renderBalTable(rows);
+  };
+
+  function groupBy(rows) {
+    const m = new Map();
+    rows.forEach((r) => { if (!m.has(r.group)) m.set(r.group, []); m.get(r.group).push(r); });
+    return [...m.entries()];
+  }
+  const sumOf = (rows, k) => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+
+  function renderBalTable(rows) {
+    const k = BAL[balTab].kind;
+    let cols; let line; let actionsHead; let nAct;
+    if (balTab === 'sucursales') {
+      cols = [['Ventas', 'sales'], ['Vnt. Ticket Pend.', 'pendingSales'], ['Ventas Recargas', 'rechargeSales'], ['Ventas Otros', 'otherSales'],
+        ['Gastos', 'expenses'], ['Pagado', 'paid'], ['Recibido', 'received'], ['Balance Anterior', 'prev'], ['Balance', 'balance']];
+      actionsHead = '<th class="py-2.5 px-2 text-center">Trans.</th><th class="py-2.5 px-2 text-center">Cuadrar Banca</th>'; nAct = 2;
+      line = (r) => `<td class="py-2 px-2.5"><b>${esc(r.code)}</b> - ${esc(r.name)}${r.daysSince ? ` <span class="text-[10px] text-[#CE1126]">(${r.daysSince} días)</span>` : ''}</td>`
+        + cols.map(([, key]) => bmc(r[key], key === 'balance' ? 'font-bold' : '')).join('')
+        + sq(`balTrans('banca', ${r.id})`, 'fa-list', 'Transacciones') + sq(`balSettle('banca', ${r.id})`, 'fa-scale-balanced', 'Cuadrar Banca');
+    } else if (balTab === 'empleados') {
+      cols = [['Salario', 'salary'], ['Balance Anterior', 'prev'], ['Débito', 'debit'], ['Crédito', 'credit'], ['Balance', 'balance'], ['BalanceCXP', 'payable']];
+      actionsHead = '<th class="py-2.5 px-2 text-center">Trans.</th><th class="py-2.5 px-2 text-center">Pagar</th>'; nAct = 2;
+      line = (r) => `<td class="py-2 px-2.5 font-semibold">${esc(r.name)}</td><td class="py-2 px-2.5 text-center font-mono">${esc(r.code)}</td>`
+        + cols.map(([, key]) => bmc(r[key], key === 'balance' ? 'font-bold' : '')).join('')
+        + sq(`balTrans('empleado', ${r.id})`, 'fa-list', 'Transacciones') + sq(`balPay(${r.id})`, 'fa-money-bill-wave', 'Pagar');
+    } else {
+      cols = [['Monto Recibido', 'received'], ['Monto Pagados', 'paid'], ['Gastos', 'expenses'], ['Balance Anterior', 'prev'], ['Balance', 'balance']];
+      actionsHead = `<th class="py-2.5 px-2 text-center">Trans.</th><th class="py-2.5 px-2 text-center">Desglose</th><th class="py-2.5 px-2 text-center">${balTab === 'custodios' ? 'Cuadrar Custodio' : 'Cuadrar'}</th>`; nAct = 3;
+      line = (r) => `<td class="py-2 px-2.5 font-semibold">${esc(r.name)}</td><td class="py-2 px-2.5 text-right font-mono">${esc(r.token)}</td>`
+        + cols.map(([, key]) => bmc(r[key], key === 'balance' ? 'font-bold' : '')).join('')
+        + sq(`balTrans('${k}', ${r.id})`, 'fa-list', 'Transacciones') + sq(`balBreakdown('${k}', ${r.id})`, 'fa-table-list', 'Desglose')
+        + sq(`balSettle('${k}', ${r.id})`, 'fa-scale-balanced', 'Cuadrar');
+    }
+    const lead = balTab === 'sucursales' ? 1 : 2;
+    const head1 = balTab === 'sucursales' ? '<th class="py-2.5 px-2.5 text-left">Sucursal</th>'
+      : `<th class="py-2.5 px-2.5 text-left">Descripción</th><th class="py-2.5 px-2.5 text-${balTab === 'empleados' ? 'center' : 'right'}">${balTab === 'empleados' ? 'Código' : 'Token'}</th>`;
+    const totRow = (label, list, cls) => `<tr class="${cls}"><td colspan="${lead}" class="py-2 px-2.5 font-extrabold text-[#0038A8]">${label}</td>`
+      + cols.map(([, key]) => bmc(sumOf(list, key), 'font-extrabold text-[#0038A8]')).join('') + `<td colspan="${nAct}"></td></tr>`;
+    const body = groupBy(rows).map(([g, list]) => `
+      <tr><td colspan="${lead + cols.length + nAct}" class="pt-3 pb-1.5 px-2.5 font-extrabold text-[#0038A8] border-b-2 border-slate-300">Grupo: ${esc(g)}</td></tr>
+      ${list.map((r) => `<tr class="hover:bg-blue-50/50">${line(r)}</tr>`).join('')}
+      ${totRow('Sub-Total', list, 'bg-slate-50')}`).join('');
+    return `<table class="w-full border-collapse text-xs min-w-[900px]">
+      <thead>
+        <tr class="bg-slate-100 text-slate-600"><th colspan="${lead + cols.length}"></th><th colspan="${nAct}" class="py-1.5 text-center font-bold">Visualizar</th></tr>
+        <tr class="bg-[#0038A8] text-white font-bold">${head1}${cols.map(([c]) => `<th class="py-2.5 px-2.5 text-right">${c}</th>`).join('')}${actionsHead}</tr>
+      </thead>
+      <tbody class="divide-y divide-slate-200">
+        ${totRow('Total', rows, 'bg-white')}
+        ${body || `<tr><td colspan="${lead + cols.length + nAct}" class="py-6 text-center text-slate-500">No hay registros.</td></tr>`}
+      </tbody></table>`;
+  }
+
+  // ---- ventana
+  function balModal(title, sub, html, onOk, okLabel = 'Guardar') {
+    $('bal-modal-title').textContent = title;
+    $('bal-modal-sub').textContent = sub || '';
+    $('bal-modal-body').innerHTML = html;
+    const ok = $('bal-modal-ok');
+    ok.classList.toggle('hidden', !onOk);
+    ok.textContent = okLabel;
+    ok.onclick = onOk || null;
+    $('bal-modal').classList.remove('hidden');
+  }
+  window.balModalClose = function () { $('bal-modal').classList.add('hidden'); };
+  const rowOf = (kind, id) => balRows.find((r) => r.id === id) || {};
+  const nameOf = (kind, id) => { const r = rowOf(kind, id); return r.code ? `${r.code} - ${r.name}` : (r.name || ''); };
+
+  window.balTrans = async function (kind, id) {
+    try {
+      const d = await api(`/balance/transactions?kind=${kind}&id=${id}&date=${balDate()}`);
+      const rows = d.list.map((t) => `<tr><td class="py-1.5 px-2 font-mono">${esc(t.at)}</td><td class="py-1.5 px-2">${esc(t.type)}</td>
+        <td class="py-1.5 px-2">${esc(t.concept)}<span class="block text-[10px] text-slate-500">${esc(t.other)}</span></td>${bmc(t.amount, 'font-bold')}</tr>`).join('');
+      balModal('Transacciones', `${d.name} · ${d.date.split('-').reverse().join('-')}`,
+        rows ? `<table class="w-full text-xs"><thead class="bg-slate-100 text-left"><tr><th class="py-1.5 px-2">Hora</th><th class="py-1.5 px-2">Tipo</th><th class="py-1.5 px-2">Concepto</th><th class="py-1.5 px-2 text-right">Monto</th></tr></thead><tbody class="divide-y">${rows}</tbody></table>`
+          : '<p class="text-slate-500 py-4 text-center">No hay transacciones en esta fecha.</p>');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  window.balBreakdown = async function (kind, id) {
+    try {
+      if (kind === 'custodio') {
+        const d = await api(`/balance/breakdown?id=${id}&date=${balDate()}`);
+        const rows = d.rows.map((r) => `<tr><td class="py-1.5 px-2">${esc(r.banca)}</td>${bmc(r.received)}${bmc(r.paid)}${bmc(r.expenses)}</tr>`).join('');
+        balModal('Desglose', `${d.name} · por banca`, rows
+          ? `<table class="w-full text-xs"><thead class="bg-slate-100"><tr><th class="py-1.5 px-2 text-left">Banca</th><th class="py-1.5 px-2 text-right">Recibido</th><th class="py-1.5 px-2 text-right">Pagado</th><th class="py-1.5 px-2 text-right">Gastos</th></tr></thead><tbody class="divide-y">${rows}</tbody></table>`
+          : '<p class="text-slate-500 py-4 text-center">Sin movimientos con bancas en esta fecha.</p>');
+      } else {
+        const d = await api(`/balance/transactions?kind=${kind}&id=${id}&date=${balDate()}`);
+        const m = new Map();
+        d.list.forEach((t) => m.set(t.other, (m.get(t.other) || 0) + t.amount));
+        const rows = [...m.entries()].map(([o, a]) => `<tr><td class="py-1.5 px-2">${esc(o)}</td>${bmc(a, 'font-bold')}</tr>`).join('');
+        balModal('Desglose', `${d.name} · por origen/destino`, rows
+          ? `<table class="w-full text-xs"><thead class="bg-slate-100"><tr><th class="py-1.5 px-2 text-left">Origen / Destino</th><th class="py-1.5 px-2 text-right">Neto</th></tr></thead><tbody class="divide-y">${rows}</tbody></table>`
+          : '<p class="text-slate-500 py-4 text-center">Sin movimientos en esta fecha.</p>');
+      }
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  async function destinations(fromKind) {
+    const [{ accounts }] = await Promise.all([api('/cash-accounts')]);
+    const opts = [];
+    const cajas = accounts.filter((a) => a.active).map((a) => ['caja', a.id, `Caja/Banco: ${a.name}`]);
+    const custs = db.cobradores.filter((c) => c.active !== false).map((c) => ['custodio', Number(c.id), `Custodio: ${c.name}`]);
+    if (fromKind === 'banca') opts.push(...custs, ...cajas);
+    if (fromKind === 'custodio') opts.push(...cajas, ...custs);
+    if (fromKind === 'caja') {
+      const { employees } = await api('/employees');
+      opts.push(...cajas, ...employees.filter((e) => e.active).map((e) => ['empleado', e.id, `Empleado: ${e.name}`]), ...custs);
+    }
+    return opts;
+  }
+
+  window.balSettle = async function (kind, id) {
+    const r = rowOf(kind, id);
+    let opts;
+    try { opts = (await destinations(kind)).filter(([k, i]) => !(k === kind && i === id)); } catch (err) { return toast(err.message, 'error'); }
+    if (!opts.length) return toast(kind === 'custodio' ? 'Primero cree una caja en Cajas/Bancos.' : 'No hay destinos disponibles.', 'warning');
+    const html = `<div class="grid grid-cols-[110px_1fr] gap-3 items-center">
+        <span>Origen</span><b>${esc(nameOf(kind, id))}</b>
+        <span>Balance</span><b class="font-mono ${r.balance < 0 ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${bm(r.balance)}</b>
+        <label for="bs-to">Entregar a</label><select id="bs-to" class="h-10 px-2 border border-slate-300 bg-white">${opts.map(([k, i, n]) => `<option value="${k}:${i}">${esc(n)}</option>`).join('')}</select>
+        <label for="bs-amount">Monto</label><input id="bs-amount" type="number" min="0.01" step="0.01" value="${r.balance > 0 ? r.balance.toFixed(2) : ''}" class="h-10 px-2 border border-slate-300 font-mono font-bold">
+        <label for="bs-note">Nota</label><input id="bs-note" maxlength="200" placeholder="Cuadre" class="h-10 px-2 border border-slate-300">
+      </div>`;
+    balModal(kind === 'banca' ? 'Cuadrar Banca' : kind === 'caja' ? 'Cuadrar Caja/Banco' : 'Cuadrar', `Fecha ${balDate().split('-').reverse().join('-')}`, html, async () => {
+      const [toKind, toId] = val('bs-to').split(':');
+      const ok = await act(() => api('/balance/transfers', { method: 'POST', body: {
+        fromKind: kind, fromId: id, toKind, toId: Number(toId), amount: Number(val('bs-amount')), note: val('bs-note') || 'Cuadre', date: balDate(),
+      } }), 'Cuadre registrado.');
+      if (ok) { window.balModalClose(); window.renderMonitorearBalanceTable(); }
+    }, 'Cuadrar');
+  };
+
+  window.balPay = async function (id) {
+    const r = rowOf('empleado', id);
+    let accounts;
+    try { ({ accounts } = await api('/cash-accounts')); } catch (err) { return toast(err.message, 'error'); }
+    accounts = accounts.filter((a) => a.active);
+    if (!accounts.length) return toast('Primero cree una caja en Cajas/Bancos.', 'warning');
+    const html = `<div class="grid grid-cols-[110px_1fr] gap-3 items-center">
+        <span>Empleado</span><b>${esc(r.name)}</b>
+        <span>Por pagar</span><b class="font-mono text-[#0038A8]">${bm(r.payable)}</b>
+        <label for="bp-from">Pagar desde</label><select id="bp-from" class="h-10 px-2 border border-slate-300 bg-white">${accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>
+        <label for="bp-amount">Monto</label><input id="bp-amount" type="number" min="0.01" step="0.01" value="${r.payable > 0 ? r.payable.toFixed(2) : ''}" class="h-10 px-2 border border-slate-300 font-mono font-bold">
+        <label for="bp-note">Concepto</label><input id="bp-note" maxlength="200" placeholder="Pago de salario" class="h-10 px-2 border border-slate-300">
+      </div>`;
+    balModal('Pagar Empleado', `Fecha ${balDate().split('-').reverse().join('-')}`, html, async () => {
+      const ok = await act(() => api('/balance/transfers', { method: 'POST', body: {
+        fromKind: 'caja', fromId: Number(val('bp-from')), toKind: 'empleado', toId: id, amount: Number(val('bp-amount')), note: val('bp-note') || 'Pago de salario', date: balDate(),
+      } }), 'Pago registrado.');
+      if (ok) { window.balModalClose(); window.renderMonitorearBalanceTable(); }
+    }, 'Pagar');
+  };
+
+  window.balAdd = function () {
+    const F = (id, label, extra = '') => `<label for="${id}">${label}</label><input id="${id}" ${extra} class="h-10 px-2 border border-slate-300">`;
+    let html; let send;
+    if (balTab === 'cajas') {
+      html = F('ba-name', 'Nombre', 'required maxlength="80"') + `<label for="ba-kind">Tipo</label><select id="ba-kind" class="h-10 px-2 border border-slate-300 bg-white"><option value="caja">Caja</option><option value="banco">Banco</option></select>` + F('ba-token', 'Token', 'inputmode="numeric" maxlength="5"');
+      send = () => api('/cash-accounts', { method: 'POST', body: { name: val('ba-name'), kind: val('ba-kind'), token: val('ba-token') } });
+    } else if (balTab === 'empleados') {
+      html = F('ba-name', 'Nombre', 'required maxlength="80"') + F('ba-code', 'Código', 'maxlength="20"') + F('ba-dep', 'Departamento', 'maxlength="60" placeholder="General"') + F('ba-salary', 'Salario', 'type="number" min="0" step="0.01"');
+      send = () => api('/employees', { method: 'POST', body: { name: val('ba-name'), code: val('ba-code'), department: val('ba-dep') || 'General', salary: Number(val('ba-salary') || 0) } });
+    } else {
+      html = F('ba-name', 'Nombre', 'required maxlength="80"') + `<label for="ba-kind">Tipo</label><select id="ba-kind" class="h-10 px-2 border border-slate-300 bg-white"><option value="vendedor">Vendedor</option><option value="rifero">Rifero</option></select>` + F('ba-token', 'Token', 'inputmode="numeric" maxlength="5"') + F('ba-phone', 'Teléfono', 'maxlength="30"');
+      send = () => api('/riferos', { method: 'POST', body: { name: val('ba-name'), kind: val('ba-kind'), token: val('ba-token'), phone: val('ba-phone') } });
+    }
+    balModal(BAL[balTab].add, '', `<div class="grid grid-cols-[110px_1fr] gap-3 items-center">${html}</div>`, async () => {
+      if (!val('ba-name').trim()) return toast('Escriba el nombre.', 'warning');
+      if (await act(send, 'Registro creado.')) { window.balModalClose(); window.renderMonitorearBalanceTable(); }
+    });
+  };
 
   // ------------------------------------------------------------------ Reporte de Resumen de Ventas
   let rvData = null;

@@ -664,3 +664,82 @@ test('reporte de resumen de ventas: venta, comisión, supervisor, premios y resu
   assert.ok(!repB.groups.some((x) => x.name === 'Grupo Reporte'));
   assert.equal((await api('GET', '/api/admin/reports/sales-summary?from=2026-12-10&to=2026-12-01', { token: S.admin })).status, 400);
 });
+
+test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cuadres', async () => {
+  const today = S.today;
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Balance' } });
+  const route = await api('POST', '/api/admin/routes', { token: S.admin, body: { name: 'Ruta Balance', groupId: g.group.id } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '601', name: 'Banca Balance', groupId: g.group.id, routeId: route.route.id } });
+  const pos = (await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-601BB', pairCode: nb.terminal.pairCode },
+  })).token;
+  const sold = await api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'abierta', number: '90', amount: 1000 }] } });
+  assert.equal(sold.status, 201);
+
+  // custodio de la ruta cobra 600 en la banca y gasta 50
+  const col = await api('POST', '/api/admin/collectors', { token: S.admin, body: { name: 'Custodio Uno', routeId: route.route.id, token: '777', pin: '4321' } });
+  assert.equal(col.status, 201);
+  const cl = await api('POST', '/api/collector/login', { body: { username: col.collector.username, pin: '4321' } });
+  await api('POST', '/api/collector/moves', { token: cl.token, body: { action: 'cobro', bancaId: nb.banca.id, amount: 600 } });
+
+  // sucursal: ventas 1000, recibido 600 → balance 400
+  let br = await api('GET', `/api/admin/balance/branches?date=${today}&groupId=${g.group.id}`, { token: S.admin });
+  let b = br.rows.find((x) => x.code === '601');
+  assert.equal(b.sales, 1000);
+  assert.equal(b.received, 600);
+  assert.equal(b.balance, 400);
+
+  // custodio: recibido 600
+  let cu = await api('GET', `/api/admin/balance/custodians?date=${today}`, { token: S.admin });
+  let c = cu.rows.find((x) => x.name === 'Custodio Uno');
+  assert.equal(c.received, 600);
+  assert.equal(c.group, 'Grupo Balance');
+  assert.equal(c.balance, 600);
+
+  // caja y cuadrar custodio (entrega 500 a la caja)
+  const caja = await api('POST', '/api/admin/cash-accounts', { token: S.admin, body: { name: 'Caja Principal', token: '100' } });
+  const tr = await api('POST', '/api/admin/balance/transfers', {
+    token: S.admin, body: { fromKind: 'custodio', fromId: c.id, toKind: 'caja', toId: caja.account.id, amount: 500, note: 'Cuadre' },
+  });
+  assert.equal(tr.status, 201);
+  cu = await api('GET', `/api/admin/balance/custodians?date=${today}`, { token: S.admin });
+  c = cu.rows.find((x) => x.name === 'Custodio Uno');
+  assert.equal(c.paid, 500);
+  assert.equal(c.balance, 100);
+  const ac = await api('GET', `/api/admin/balance/accounts?date=${today}`, { token: S.admin });
+  assert.equal(ac.rows.find((x) => x.name === 'Caja Principal').balance, 500);
+
+  // cuadrar banca directo a la caja: 400 → balance de la banca queda en 0
+  await api('POST', '/api/admin/balance/transfers', { token: S.admin, body: { fromKind: 'banca', fromId: nb.banca.id, toKind: 'caja', toId: caja.account.id, amount: 400 } });
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].balance, 0);
+
+  // empleado: pagar 300 desde la caja
+  const emp = await api('POST', '/api/admin/employees', { token: S.admin, body: { name: 'Ana', code: 'E1', department: 'Oficina', salary: 1000 } });
+  await api('POST', '/api/admin/balance/transfers', { token: S.admin, body: { fromKind: 'caja', fromId: caja.account.id, toKind: 'empleado', toId: emp.employee.id, amount: 300 } });
+  const em = await api('GET', `/api/admin/balance/employees?date=${today}`, { token: S.admin });
+  const e = em.rows.find((x) => x.name === 'Ana');
+  assert.equal(e.debit, 300);
+  assert.equal(e.payable, 700);
+
+  // trans. y desglose
+  const tl = await api('GET', `/api/admin/balance/transactions?kind=caja&id=${caja.account.id}&date=${today}`, { token: S.admin });
+  assert.equal(tl.list.length, 3);
+  const dg = await api('GET', `/api/admin/balance/breakdown?id=${c.id}&date=${today}`, { token: S.admin });
+  assert.equal(dg.rows[0].received, 600);
+
+  // riferos: se manejan como custodios y no salen en la lista de cobradores
+  const rf = await api('POST', '/api/admin/riferos', { token: S.admin, body: { name: 'Rifero Juan' } });
+  assert.equal(rf.status, 201);
+  await api('POST', '/api/admin/riferos', { token: S.admin, body: { name: 'Vendedor Pedro', kind: 'vendedor' } });
+  const rl = await api('GET', `/api/admin/balance/custodians?kind=riferos&date=${today}`, { token: S.admin });
+  assert.equal(rl.rows.find((x) => x.name === 'Rifero Juan').group, 'Riferos');
+  assert.equal(rl.rows.find((x) => x.name === 'Vendedor Pedro').group, 'Vendedores');
+  assert.ok(!(await api('GET', `/api/admin/balance/custodians?date=${today}`, { token: S.admin })).rows.some((x) => x.name === 'Vendedor Pedro'));
+  assert.ok(!(await api('GET', '/api/admin/collectors', { token: S.admin })).collectors.some((x) => x.name === 'Rifero Juan'));
+
+  // otro consorcio no puede mover dinero de este
+  const hack = await api('POST', '/api/admin/balance/transfers', { token: S.adminB, body: { fromKind: 'caja', fromId: caja.account.id, toKind: 'empleado', toId: emp.employee.id, amount: 1 } });
+  assert.equal(hack.status, 404);
+  assert.equal((await api('GET', `/api/admin/balance/accounts?date=${today}`, { token: S.adminB })).rows.length, 0);
+});
