@@ -1,0 +1,19 @@
+{
+  "appId": "com.dobet.pos",
+  "appName": "DObet POS",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SunmiPrinter": {
+      "bindOnLoad": false
+    }
+  }
+}
