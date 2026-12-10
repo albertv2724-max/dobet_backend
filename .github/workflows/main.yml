@@ -3,14 +3,18 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'app/**'
-      - '.github/workflows/build-apk.yml'
+      - 'apk/app/**'
+      - '.github/workflows/main.yml'
 jobs:
   apk:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: app
+        working-directory: apk/app
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 1.0.${{ github.run_number }}
+      HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,9 +27,33 @@ jobs:
       - run: npm install
       - run: npm run build
       - run: npx cap sync android
-      - run: chmod +x android/gradlew && ./gradlew assembleDebug
-        working-directory: app/android
+      - run: chmod +x android/gradlew
+
+      # APK de prueba (siempre)
+      - run: ./gradlew assembleDebug
+        working-directory: apk/app/android
       - uses: actions/upload-artifact@v4
         with:
-          name: DObet-POS-apk
-          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          name: DObet-POS-debug
+          path: apk/app/android/app/build/outputs/apk/debug/app-debug.apk
+
+      # APK firmada (solo si están los secretos de la clave)
+      - name: Preparar clave de firma
+        if: env.HAS_KEY == 'true'
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > $RUNNER_TEMP/dobet.jks
+      - name: Crear APK firmada
+        if: env.HAS_KEY == 'true'
+        working-directory: apk/app/android
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/dobet.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: dobet
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease
+          mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/DObet-POS-${VERSION_NAME}.apk
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          name: DObet-POS-${{ env.VERSION_NAME }}-firmada
+          path: apk/app/android/app/build/outputs/apk/release/DObet-POS-*.apk
