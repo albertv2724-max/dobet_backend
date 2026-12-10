@@ -110,18 +110,23 @@ const normNumber = (n) => (n.length <= 2 ? n : n.match(/../g).sort().join(''));
 const showNumber = (n) => n.match(/../g).join('-');
 
 /**
- * Revisa el registro de límites de la banca (el del grupo o, si no tiene, el del consorcio):
- * lo ya vendido del mismo número + lo nuevo no puede pasar el límite de ese día.
- * La venta de la banca ya está bloqueada (for update), así que no hay carreras.
+ * Revisa el registro de límites que aplica a la banca. Manda el que esté más cerca:
+ *  - asignado a la BANCA      → el tope es solo para esa banca;
+ *  - asignado al GRUPO        → el tope se comparte entre todas las bancas del grupo;
+ *  - asignado al CONSORCIO    → el tope se comparte entre todas las bancas del consorcio.
+ * Lo ya vendido del mismo número + lo nuevo no puede pasar el límite de ese día.
  */
 async function checkNumberLimits(c, t, date, plays, lotById) {
   const prof = (await c.query(
-    `select coalesce(g.limit_profile_id, k.limit_profile_id) as id, extract(dow from $2::date)::int as dow
+    `select b.limit_profile_id as bp, g.limit_profile_id as gp, k.limit_profile_id as kp,
+            b.group_id, b.consortium_id, extract(dow from $2::date)::int as dow
        from bancas b join groups g on g.id = b.group_id join consortiums k on k.id = b.consortium_id
       where b.id = $1`,
     [t.banca_id, date],
   )).rows[0];
-  if (!prof?.id) return;
+  const scope = prof.bp ? 'banca' : prof.gp ? 'group' : prof.kp ? 'consortium' : null;
+  if (!scope) return;
+  prof.id = prof.bp || prof.gp || prof.kp;
   const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
   const limits = (await c.query(
     `select lottery_id, play_type, amount from limit_values
@@ -140,14 +145,28 @@ async function checkNumberLimits(c, t, date, plays, lotById) {
   }
   if (!want.size) return;
 
-  // Lo ya vendido hoy en la banca
+  // Tope compartido: se bloquea el grupo o el consorcio para que dos bancas no pasen el límite a la vez
+  // (la banca ya está bloqueada; el orden banca → grupo/consorcio es siempre el mismo).
+  let where;
+  let scopeId;
+  if (scope === 'banca') { where = 'tk.banca_id = $1'; scopeId = t.banca_id; }
+  if (scope === 'group') {
+    await c.query('select 1 from groups where id = $1 for update', [prof.group_id]);
+    where = 'bb.group_id = $1'; scopeId = prof.group_id;
+  }
+  if (scope === 'consortium') {
+    await c.query('select 1 from consortiums where id = $1 for update', [prof.consortium_id]);
+    where = 'bb.consortium_id = $1'; scopeId = prof.consortium_id;
+  }
+
+  // Lo ya vendido hoy en la banca, el grupo o el consorcio
   const sold = new Map();
   const rows = (await c.query(
     `select p.lottery_id, p.play_type, p.number, sum(p.amount) as s
-       from ticket_plays p join tickets tk on tk.id = p.ticket_id
-      where tk.banca_id = $1 and tk.business_date = $2 and tk.status <> 'void' and p.lottery_id = any($3::text[])
+       from ticket_plays p join tickets tk on tk.id = p.ticket_id join bancas bb on bb.id = tk.banca_id
+      where ${where} and tk.business_date = $2 and tk.status <> 'void' and p.lottery_id = any($3::text[])
       group by 1, 2, 3`,
-    [t.banca_id, date, lotIds],
+    [scopeId, date, lotIds],
   )).rows;
   for (const r of rows) {
     const k = `${r.lottery_id}|${r.play_type}|${normNumber(r.number)}`;
@@ -160,7 +179,8 @@ async function checkNumberLimits(c, t, date, plays, lotById) {
     if (used + p.add > limit + 1e-9) {
       const left = Math.max(0, Math.round((limit - used) * 100) / 100);
       const name = lotById.get(p.lotteryId)?.name || p.lotteryId;
-      throw bad(`Límite de ${TYPE_LABEL[p.type]} ${showNumber(p.number)} en ${name}: disponible RD$ ${left.toFixed(2)}`);
+      const where2 = { banca: '', group: ' (límite del grupo)', consortium: ' (límite del consorcio)' }[scope];
+      throw bad(`Límite de ${TYPE_LABEL[p.type]} ${showNumber(p.number)} en ${name}${where2}: disponible RD$ ${left.toFixed(2)}`);
     }
   }
 }

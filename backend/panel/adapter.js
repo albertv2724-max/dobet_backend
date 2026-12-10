@@ -308,6 +308,7 @@
     const active = val('form-banca-active') === 'true';
     const dailyLimit = parseFloat(val('form-banca-limit')) || 0;
     const config = window.collectBancaExtraConfigFromForm();
+    const limitProfileId = /^\d+$/.test(val('form-banca-limit-mode')) ? Number(val('form-banca-limit-mode')) : null;
 
     if (editId) {
       const b = db.bancas.find((x) => x.id === editId);
@@ -315,14 +316,14 @@
       if (b.code !== code) return toast('El código de una banca no se puede cambiar. Cree una banca nueva.', 'error');
       const t = db.terminals.find((x) => x.bancaId === editId);
       const ok = await act(async () => {
-        await api(`/bancas/${editId}`, { method: 'PUT', body: { name, groupId, routeId, dailyLimit, active, config } });
+        await api(`/bancas/${editId}`, { method: 'PUT', body: { name, groupId, routeId, dailyLimit, active, config, limitProfileId } });
         if (t) await api(`/terminals/${t.sid}`, { method: 'PUT', body: { name: `${name} - POS 1`, active, ...(pass ? { password: pass } : {}) } });
       }, `Banca #${code} y su terminal actualizadas.`);
       if (ok) window.openSubmenuPage('bancas');
       return;
     }
     try {
-      const out = await api('/bancas', { method: 'POST', body: { code, name, groupId, routeId, dailyLimit, config, ...(pass ? { password: pass } : {}) } });
+      const out = await api('/bancas', { method: 'POST', body: { code, name, groupId, routeId, dailyLimit, config, limitProfileId, ...(pass ? { password: pass } : {}) } });
       if (!active) await api(`/bancas/${out.banca.id}`, { method: 'PUT', body: { active: false } });
       await refresh();
       window.openSubmenuPage('bancas');
@@ -532,12 +533,19 @@
   let lmType = 'quiniela';
 
   function fillLimitSelect() {
+    const bsel = $('form-banca-limit-mode');
+    if (bsel) {
+      const cur = bsel.value;
+      bsel.innerHTML = '<option value="">Utilizar el del grupo</option>'
+        + (db.limitProfiles || []).map((x) => `<option value="${x.id}">${esc(x.name)} (solo esta banca)</option>`).join('');
+      bsel.value = [...bsel.options].some((o) => o.value === cur) ? cur : '';
+    }
     const sel = $('form-grp-limit-mode');
     if (!sel) return;
     const cur = sel.value;
     const def = (db.limitProfiles || []).find((x) => x.id === db.consortiumLimitProfileId);
-    sel.innerHTML = `<option value="">Límites: del consorcio${def ? ` (${esc(def.name)})` : ''}</option>`
-      + (db.limitProfiles || []).map((x) => `<option value="${x.id}">Límites: ${esc(x.name)}</option>`).join('');
+    sel.innerHTML = `<option value="">Límite: ${def ? esc(def.name) : 'ninguno'} (consorcio)</option>`
+      + (db.limitProfiles || []).map((x) => `<option value="${x.id}">Límite: ${esc(x.name)}</option>`).join('');
     sel.value = [...sel.options].some((o) => o.value === cur) ? cur : '';
   }
 
@@ -550,6 +558,7 @@
         const parts = [];
         if (l.consortiums) parts.push(`${l.consortiums} consorcio${l.consortiums > 1 ? 's' : ''}`);
         if (l.groups) parts.push(`${l.groups} grupo${l.groups > 1 ? 's' : ''}`);
+        if (l.bancas) parts.push(`${l.bancas} banca${l.bancas > 1 ? 's' : ''}`);
         return `<tr>
           <td class="p-2.5 font-bold text-[#0038A8]">${esc(l.name)}</td>
           <td class="p-2.5 text-slate-600">${esc(l.comment || '')}</td>

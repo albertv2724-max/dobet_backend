@@ -498,3 +498,38 @@ test('límites: registros, asignación a grupo/consorcio y tope por número', as
   assert.equal((await sell('44', 1)).status, 400);
   await api('PUT', '/api/admin/consortiums/1', { token: S.admin, body: { limitProfileId: null } });
 });
+
+test('límites: banca = tope propio; grupo = tope compartido entre sus bancas', async () => {
+  const dow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santo_Domingo' })).getDay();
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Compartido' } });
+  const mk = async (code) => {
+    const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code, name: `B${code}`, groupId: g.group.id } });
+    const tok = (await api('POST', '/api/pos/login', {
+      body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: `device-${code}XX`, pairCode: nb.terminal.pairCode },
+    })).token;
+    return { id: nb.banca.id, sell: (number, amount) => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'otra', number, amount }] } }) };
+  };
+  const b1 = await mk('201');
+  const b2 = await mk('202');
+  const b3 = await mk('203');
+  const lim = await api('POST', '/api/admin/limits', {
+    token: S.admin, body: { name: 'TOPE 600', values: [{ type: 'quiniela', lotteryId: 'otra', dow, amount: 600 }] },
+  });
+  await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { limitProfileId: lim.limit.id } });
+
+  // Grupo: los 600 son para todas las bancas juntas
+  assert.equal((await b1.sell('77', 600)).status, 201);
+  const otra = await b2.sell('77', 1);
+  assert.equal(otra.status, 400);
+  assert.match(otra.error, /límite del grupo/);
+
+  // Banca con registro propio: tiene sus 600 aparte
+  await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: lim.limit.id } });
+  assert.equal((await b3.sell('77', 600)).status, 201);
+  assert.equal((await b3.sell('77', 1)).status, 400);
+  // y no le quita cupo al grupo (b2 sigue sin poder: el grupo ya vendió 600)
+  assert.equal((await b2.sell('77', 1)).status, 400);
+  // "Utilizar el del grupo" otra vez
+  await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: null } });
+  assert.equal((await b3.sell('77', 1)).status, 400);
+});

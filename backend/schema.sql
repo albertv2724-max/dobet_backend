@@ -286,3 +286,5 @@ create table if not exists limit_values (
 -- Asignación: el grupo usa su propio registro; si no tiene, el del consorcio.
 alter table consortiums add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
 alter table groups      add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
+-- Límite propio de una banca (tiene prioridad sobre el del grupo y el del consorcio)
+alter table bancas add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;

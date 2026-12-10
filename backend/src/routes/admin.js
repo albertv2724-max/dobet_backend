@@ -182,6 +182,10 @@ async function createBancaWithTerminal(c, b, cid) {
   const name = str(b.name, 'nombre', { max: 100 });
   const groupId = await own('groups', num(b.groupId, 'grupo', { min: 1 }), cid, c);
   const routeId = await ownOpt('routes', b.routeId, cid, c);
+  const limitProfileId = b.limitProfileId ? num(b.limitProfileId, 'límites', { min: 1 }) : null;
+  if (limitProfileId && !(await c.query('select 1 from limit_profiles where id = $1', [limitProfileId])).rows[0]) {
+    throw bad('Registro de límites no existe');
+  }
 
   // Límite de bancas del plan del consorcio (se bloquea la fila para contar sin carreras)
   const k = (await c.query('select cashier_prefix, max_bancas from consortiums where id = $1 for update', [cid])).rows[0];
@@ -191,14 +195,14 @@ async function createBancaWithTerminal(c, b, cid) {
   }
 
   const banca = (await c.query(
-    `insert into bancas (code, name, group_id, route_id, daily_limit, max_play, header1, header2, address, phone, footer, config, consortium_id)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`,
+    `insert into bancas (code, name, group_id, route_id, daily_limit, max_play, header1, header2, address, phone, footer, config, consortium_id, limit_profile_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
     [
       code, name, groupId, routeId,
       num(b.dailyLimit, 'límite diario', { min: 0, def: 0, required: false }),
       num(b.maxPlay, 'máx. jugada', { min: 0, def: 0, required: false }),
       b.header1 ?? null, b.header2 ?? null, b.address ?? null, b.phone ?? null, b.footer ?? null,
-      JSON.stringify(b.config && typeof b.config === 'object' ? b.config : {}), cid,
+      JSON.stringify(b.config && typeof b.config === 'object' ? b.config : {}), cid, limitProfileId,
     ],
   )).rows[0];
 
@@ -281,6 +285,10 @@ r.put('/bancas/:id', h(async (req, res) => {
   if (b.name !== undefined) data.name = str(b.name, 'nombre', { max: 100 });
   if (b.groupId !== undefined) data.group_id = await own('groups', num(b.groupId, 'grupo', { min: 1 }), req.cid);
   if (b.routeId !== undefined) data.route_id = await ownOpt('routes', b.routeId, req.cid);
+  if (b.limitProfileId !== undefined) {
+    data.limit_profile_id = b.limitProfileId ? num(b.limitProfileId, 'límites', { min: 1 }) : null;
+    await checkLimitProfile(data.limit_profile_id);
+  }
   if (b.dailyLimit !== undefined) data.daily_limit = num(b.dailyLimit, 'límite', { min: 0 });
   if (b.maxPlay !== undefined) data.max_play = num(b.maxPlay, 'máx. jugada', { min: 0 });
   for (const f of ['header1', 'header2', 'address', 'phone', 'footer']) {
@@ -843,6 +851,7 @@ r.get('/snapshot', h(async (req, res) => {
         routeId: b.route_id ? String(b.route_id) : '', dailyLimit: Number(b.daily_limit),
         posUser: t1 ? t1.cashier : b.code, posPass: '••••••', active: b.active,
         extraConfig: b.config || {},
+        limitProfileId: b.limit_profile_id ? String(b.limit_profile_id) : '',
       };
     }),
     terminals: terms.rows.map((t) => {
@@ -921,6 +930,7 @@ r.get('/limits', h(async (req, res) => {
   res.json({ limits: (await q(
     `select lp.id, lp.name, lp.comment,
             (select count(*)::int from groups g where g.limit_profile_id = lp.id and g.consortium_id = $1) as groups,
+            (select count(*)::int from bancas b where b.limit_profile_id = lp.id and b.consortium_id = $1) as bancas,
             (select count(*)::int from consortiums k where k.limit_profile_id = lp.id) as consortiums
        from limit_profiles lp order by lp.name`,
     [req.cid],
