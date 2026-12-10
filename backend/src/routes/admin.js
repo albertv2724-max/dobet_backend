@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
+import { REPORTS } from '../reports.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -1222,6 +1223,33 @@ r.put('/payouts/:id/assign', h(async (req, res) => {
  *  Resultado  = Neto − Premios
  * Recargas todavía no existen: van en 0.
  */
+/** Reportes genéricos (ver src/reports.js). */
+r.get('/reports/run/:key', h(async (req, res) => {
+  const rep = REPORTS[req.params.key];
+  if (!rep) throw notFound('Reporte no encontrado');
+  const today = await businessDate();
+  const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
+  const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : today;
+  if (from > to) throw bad('La fecha desde no puede ser mayor que la fecha hasta');
+  if ((new Date(to) - new Date(from)) / 86400000 > 370) throw bad('El rango máximo es de un año');
+  const opt = (v) => (v && v !== 'ALL' ? Number(v) : null);
+  const status = ['valid', 'void', 'paid'].includes(req.query.status) ? req.query.status : null;
+  const all = [req.cid, from, to, opt(req.query.groupId), opt(req.query.bancaId), opt(req.query.routeId), status];
+  const n = Math.max(...[...rep.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+  const raw = (await q(rep.sql, all.slice(0, n))).rows;
+  const rows = rep.rows ? rep.rows(raw) : raw.map((x) => {
+    const o = rep.map ? rep.map(x) : { ...x };
+    delete o.o;
+    for (const c of rep.columns) if (c.type === 'money' || c.type === 'int') o[c.key] = Math.round(Number(o[c.key] || 0) * 100) / 100;
+    return o;
+  });
+  const totals = rep.totals ? Object.fromEntries(rep.totals.map((k) => [k, Math.round(rows.reduce((a, x) => a + Number(x[k] || 0), 0) * 100) / 100])) : null;
+  res.json({ key: req.params.key, title: rep.title, from, to, columns: rep.columns, rows, totals, generatedAt: new Date().toISOString() });
+}));
+r.get('/reports/catalog', h(async (_req, res) => {
+  res.json({ reports: Object.entries(REPORTS).map(([key, x]) => ({ key, title: x.title, filters: x.filters })) });
+}));
+
 r.get('/reports/sales-summary', h(async (req, res) => {
   const from = isoDate(req.query.from, 'fecha desde');
   const to = isoDate(req.query.to, 'fecha hasta');
