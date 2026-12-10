@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -36,6 +37,30 @@ export function buildApp() {
       res.status(503).json({ ok: false });
     }
   });
+
+  // Panel de administración (página estática servida por la misma API: sin problemas de CORS)
+  const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+  app.use('/admin', express.static(pub, { index: 'index.html', maxAge: 0 }));
+
+  // Panel completo (la página del usuario). Usa scripts en línea y CDNs, por eso lleva su propia política CSP,
+  // pero solo permite conectarse a este mismo servidor.
+  const panelDir = path.join(pub, '..', 'panel');
+  app.use('/panel', (_req, res, next) => {
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net",
+      "script-src-attr 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
+      'font-src https://fonts.gstatic.com https://cdnjs.cloudflare.com data:',
+      "img-src 'self' data:",
+      "connect-src 'self'",
+      "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'",
+    ].join('; '));
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/panel', express.static(panelDir, { index: 'index.html', maxAge: 0 }));
+  app.get('/', (_req, res) => res.redirect('/panel/'));
 
   app.use('/api/pos', posRoutes);
   app.use('/api/collector', collectorRoutes);

@@ -46,7 +46,15 @@ function groupPayload(b, partial = false) {
     out.pay_scope = b.pay_scope;
   }
   if (b.active !== undefined) out.active = bool(b.active);
+  if (b.config !== undefined) out.config = cfgJson(b.config);
   return out;
+}
+
+function cfgJson(v) {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  const s = JSON.stringify(o);
+  if (s.length > 30000) throw bad('Configuración demasiado grande');
+  return s;
 }
 
 function insertSql(table, data) {
@@ -116,8 +124,9 @@ r.get('/routes', h(async (req, res) => {
 
 r.post('/routes', h(async (req, res) => {
   const row = (await q(
-    'insert into routes (name, group_id, days) values ($1,$2,$3) returning *',
-    [str(req.body.name, 'nombre', { max: 100 }), num(req.body.groupId, 'grupo', { min: 1 }), req.body.days ? str(req.body.days, 'días', { max: 60 }) : 'Lun-Dom'],
+    'insert into routes (name, group_id, days, collector_name) values ($1,$2,$3,$4) returning *',
+    [str(req.body.name, 'nombre', { max: 100 }), num(req.body.groupId, 'grupo', { min: 1 }), req.body.days ? str(req.body.days, 'días', { max: 60 }) : 'Lun-Dom',
+      req.body.collectorName ? String(req.body.collectorName).trim().slice(0, 100) : null],
   )).rows[0];
   res.status(201).json({ route: row });
 }));
@@ -181,6 +190,21 @@ r.post('/bancas', h(async (req, res) => {
 
 /** Genera varias bancas de golpe ("Generar Automáticas"). Devuelve las claves iniciales una sola vez. */
 r.post('/bancas/batch', h(async (req, res) => {
+  if (Array.isArray(req.body.items)) {
+    if (!req.body.items.length || req.body.items.length > 100) throw bad('Lote inválido (1 a 100 bancas)');
+    const made = await tx(async (c) => {
+      const list = [];
+      for (const it of req.body.items) {
+        list.push(await createBancaWithTerminal(c, {
+          code: it.code, name: it.name, groupId: req.body.groupId, routeId: req.body.routeId || null,
+          dailyLimit: it.dailyLimit ?? req.body.dailyLimit, printerType: req.body.printerType,
+        }));
+      }
+      return list;
+    });
+    await audit(who(req), 'banca.batch', { qty: made.length });
+    return res.status(201).json({ created: made.map((x) => ({ code: x.banca.code, name: x.banca.name, ...x.terminal })) });
+  }
   const qty = num(req.body.quantity, 'cantidad', { min: 1, max: 100 });
   const raw = String(req.body.startCode ?? '').replace(/\D/g, '');
   if (!raw) throw bad('Código inicial inválido');
@@ -255,10 +279,25 @@ r.put('/terminals/:id', h(async (req, res) => {
     data.perms = JSON.stringify({ void: b.perms.void !== false, pay: b.perms.pay !== false });
   }
   if (b.password !== undefined) data.password_hash = await hash(str(b.password, 'clave', { min: 6, max: 100 }));
+  if (b.config !== undefined) data.config = cfgJson(b.config);
   const s = updateSql('terminals', Number(req.params.id), data);
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
   await audit(who(req), 'terminal.update', { id: row.id, fields: Object.keys(data) });
+  res.json({ ok: true });
+}));
+
+r.delete('/terminals/:id', h(async (req, res) => {
+  const row = (await q('delete from terminals where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'terminal.delete', { id: row.id });
+  res.json({ ok: true });
+}));
+
+r.delete('/bancas/:id', h(async (req, res) => {
+  const row = (await q('delete from bancas where id = $1 returning id, code', [Number(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'banca.delete', { id: row.id, code: row.code });
   res.json({ ok: true });
 }));
 
@@ -425,13 +464,17 @@ r.get('/collectors', h(async (_req, res) => {
 
 r.post('/collectors', h(async (req, res) => {
   const pin = req.body.pin ? str(req.body.pin, 'PIN', { min: 4, max: 20 }) : randomDigits(6);
+  const username = req.body.username
+    ? str(req.body.username, 'usuario', { min: 3, max: 40 }).toLowerCase()
+    : `cob${randomDigits(5)}`;
   const row = (await q(
-    `insert into collectors (name, phone, route_id, username, pin_hash) values ($1,$2,$3,$4,$5)
+    `insert into collectors (name, phone, route_id, username, pin_hash, token) values ($1,$2,$3,$4,$5,$6)
      returning id, name, username`,
     [
       str(req.body.name, 'nombre', { max: 100 }), req.body.phone ? str(req.body.phone, 'teléfono', { max: 40 }) : null,
       req.body.routeId ? Number(req.body.routeId) : null,
-      str(req.body.username, 'usuario', { min: 3, max: 40 }).toLowerCase(), await hash(pin),
+      username, await hash(pin),
+      req.body.token ? String(req.body.token).replace(/\D/g, '').slice(0, 5) : null,
     ],
   )).rows[0];
   await audit(who(req), 'collector.create', { id: row.id });
@@ -444,6 +487,7 @@ r.put('/collectors/:id', h(async (req, res) => {
   if (req.body.phone !== undefined) data.phone = req.body.phone ? String(req.body.phone).slice(0, 40) : null;
   if (req.body.routeId !== undefined) data.route_id = req.body.routeId ? Number(req.body.routeId) : null;
   if (req.body.active !== undefined) data.active = bool(req.body.active);
+  if (req.body.token !== undefined) data.token = String(req.body.token).replace(/\D/g, '').slice(0, 5) || null;
   let newPin = null;
   if (req.body.resetPin) {
     newPin = randomDigits(6);
@@ -485,6 +529,185 @@ async function decideMove(req, res, status) {
 }
 r.post('/moves/:id/approve', h((req, res) => decideMove(req, res, 'approved')));
 r.post('/moves/:id/reject', h((req, res) => decideMove(req, res, 'rejected')));
+
+
+const MOVE_ACTION = (label) => {
+  if (label === 'Cobro Terminal') return 'cobro';
+  if (label === 'Gasto') return 'gasto';
+  return 'entrega';
+};
+
+r.post('/moves', h(async (req, res) => {
+  const list = Array.isArray(req.body.moves) ? req.body.moves : [req.body];
+  if (!list.length || list.length > 200) throw bad('Lista de movimientos inválida');
+  const ids = await tx(async (c) => {
+    const out = [];
+    for (const m of list) {
+      const label = str(m.label, 'acción', { max: 80 });
+      const action = MOVE_ACTION(label);
+      const amount = num(m.amount, 'monto', { min: 0.01, max: 1e9 });
+      const date = m.date ? isoDate(m.date) : await businessDate(c);
+      const status = ['pending', 'approved'].includes(m.status) ? m.status : (action === 'gasto' ? 'pending' : 'approved');
+      const row = (await c.query(
+        `insert into collector_moves (business_date, collector_id, banca_id, action, amount, note, status, label, decided_by, decided_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8, $9, $10) returning id`,
+        [date, num(m.collectorId, 'cobrador', { min: 1 }), m.bancaId ? Number(m.bancaId) : null, action, amount,
+          m.note ? String(m.note).slice(0, 200) : null, status, label,
+          status === 'approved' ? req.admin.username : null, status === 'approved' ? new Date() : null],
+      )).rows[0];
+      out.push(row.id);
+    }
+    await audit(who(req), 'move.admin_create', { ids: out }, c);
+    return out;
+  });
+  res.status(201).json({ ids });
+}));
+
+r.delete('/moves/:id', h(async (req, res) => {
+  const row = (await q('delete from collector_moves where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'move.delete', { id: row.id });
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------- instantánea completa para el panel
+const PLAY_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta' };
+const MOVE_STATUS = { approved: 'Aprobado', pending: 'Pendiente', rejected: 'Rechazado' };
+const PRINTER_LABEL = { bt58: 'Térmica Bluetooth 58mm', bt80: 'Térmica Bluetooth 80mm', sunmi: 'Sunmi InnerPrinter' };
+const dmy = (iso) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
+const hhmm12 = (t) => {
+  const [h24, m] = String(t).split(':').map(Number);
+  const ap = h24 >= 12 ? 'PM' : 'AM';
+  return `${String(h24 % 12 || 12).padStart(2, '0')}:${String(m).padStart(2, '0')}${ap}`;
+};
+
+r.get('/snapshot', h(async (_req, res) => {
+  const dates = (await q(
+    `select (now() at time zone $1)::date as today, ((now() at time zone $1)::date - 1) as yesterday,
+            ((now() at time zone $1)::date - 7) as week_ago, ((now() at time zone $1)::date - 30) as month_ago`,
+    [TZ],
+  )).rows[0];
+
+  const [groups, routes, bancas, terms, lots, results, plays, cols, moves] = await Promise.all([
+    q('select * from groups order by id desc'),
+    q(`select r.*, (select string_agg(c.name, ', ') from collectors c where c.route_id = r.id) as collectors
+         from routes r order by r.id desc`),
+    q('select * from bancas order by id desc'),
+    q(`select t.*, (t.last_login at time zone $1)::date = (now() at time zone $1)::date as logged_today,
+              to_char(t.last_login at time zone $1, 'HH12:MI:SS AM') as login_str
+         from terminals t order by t.id desc`, [TZ]),
+    q(`select id, name, to_char(close_time,'HH24:MI') as close_time, active from lotteries order by sort, close_time`),
+    q('select business_date::text as d, lottery_id, b1, b2, b3 from daily_results where business_date >= $1', [dates.week_ago]),
+    q(`select t.serial, t.status, t.business_date::text as d, t.banca_id, t.terminal_id,
+              to_char(t.created_at at time zone $3, 'HH12:MI AM') as at,
+              p.lottery_id, p.number, p.play_type, p.amount, p.prize
+         from tickets t join ticket_plays p on p.ticket_id = t.id
+        where t.business_date in ($1, $2) order by t.id desc, p.id limit 20000`, [dates.today, dates.yesterday, TZ]),
+    q(`select c.*, r.name as route_name from collectors c left join routes r on r.id = c.route_id order by c.id desc`),
+    q(`select m.*, to_char(m.created_at at time zone $2,'HH12:MI AM') as at from collector_moves m
+        where m.business_date >= $1 order by m.id desc limit 3000`, [dates.month_ago, TZ]),
+  ]);
+
+  const bancaById = new Map(bancas.rows.map((b) => [b.id, b]));
+  const termById = new Map(terms.rows.map((t) => [t.id, t]));
+  const colById = new Map(cols.rows.map((c) => [c.id, c]));
+  const lotById = new Map(lots.rows.map((l) => [l.id, l]));
+  const termPageId = (t) => {
+    const b = bancaById.get(t.banca_id);
+    return `TRM-${b ? b.code : t.banca_id}${t.terminal_no > 1 ? `-${t.terminal_no}` : ''}`;
+  };
+
+  const out = {
+    today: dates.today,
+    yesterday: dates.yesterday,
+    groups: groups.rows.map((g) => {
+      const c = g.config || {};
+      const same = (a, b2) => Number(a) === Number(b2);
+      const profile = same(g.pay_q1, 70) && same(g.pay_q2, 10) && same(g.pay_q3, 5) ? '70-10-5 Pale 1,000' : '60-8-4 Pale 1,000';
+      return {
+        ...c,
+        id: String(g.id),
+        name: g.name,
+        manager: g.manager || '',
+        phone: g.phone || '',
+        user: c.user || '',
+        commRule: c.commRule || `${Number(g.commission_pct)}% COMISION`,
+        payoutProfile: [g.pay_q1, g.pay_q2, g.pay_q3].every((v, i) => same(v, [60, 8, 4][i]) || same(v, [70, 10, 5][i])) ? profile : `${g.pay_q1}-${g.pay_q2}-${g.pay_q3} Pale ${Number(g.pay_pale).toLocaleString('en-US')}`,
+        controlPago: g.pay_scope === 'banca' ? 'Dentro Banca' : 'Cualquier Banca',
+        voidMinutes: g.void_minutes,
+        payDays: g.pay_days,
+        status: g.active ? 'Activo' : 'Inactivo',
+        adminSucursalesEnabled: c.adminSucursalesEnabled !== false,
+      };
+    }),
+    routes: routes.rows.map((r2) => ({
+      id: String(r2.id), name: r2.name, groupId: String(r2.group_id), days: r2.days,
+      collector: r2.collector_name || r2.collectors || '—',
+    })),
+    bancas: bancas.rows.map((b) => {
+      const t1 = terms.rows.find((t) => t.banca_id === b.id);
+      return {
+        id: String(b.id), code: b.code, name: b.name, groupId: String(b.group_id),
+        routeId: b.route_id ? String(b.route_id) : '', dailyLimit: Number(b.daily_limit),
+        posUser: t1 ? t1.cashier : b.code, posPass: '••••••', active: b.active,
+        extraConfig: b.config || {},
+      };
+    }),
+    terminals: terms.rows.map((t) => {
+      const b = bancaById.get(t.banca_id) || {};
+      const cfg = t.config || {};
+      const perms = t.perms || {};
+      return {
+        id: termPageId(t), sid: t.id, bancaId: String(t.banca_id), name: t.name, cashier: t.cashier, password: '',
+        pairCode: t.pair_code || (t.device_id ? 'ENLAZADO' : 'SIN CÓDIGO'), rawPair: t.pair_code || '', bound: !!t.device_id,
+        online: t.active && b.active !== false,
+        hasLoggedInToday: !!t.logged_today, loginTimeStr: t.logged_today ? t.login_str : null,
+        lastPingTs: t.last_ping ? new Date(t.last_ping).getTime() : null,
+        perms: { ...(cfg.perms || {}), voidPos: perms.void !== false, payPrize: perms.pay !== false },
+        extraConfig: {
+          ...cfg, perms: undefined, terminalNo: String(t.terminal_no),
+          hdr1: b.header1 || '', hdr2: b.header2 || '', address: b.address || '', phone: b.phone || '', footer: b.footer || '',
+          printerType: PRINTER_LABEL[t.printer_type] || 'Utilizar la de la banca',
+        },
+      };
+    }),
+    lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, closeTime: hhmm12(l.close_time), open: l.active })),
+    dailyResults: {},
+    tickets: plays.rows.map((p) => {
+      const t = termById.get(p.terminal_id);
+      const b = bancaById.get(p.banca_id);
+      const lot = lotById.get(p.lottery_id);
+      return {
+        serial: p.serial, isYesterday: p.d === dates.yesterday,
+        terminalId: t ? termPageId(t) : '', terminalName: t ? t.name : '', bancaId: String(p.banca_id),
+        lotteryId: p.lottery_id, lotteryName: lot ? lot.name : p.lottery_id,
+        number: p.number, type: PLAY_LABEL[p.play_type] || p.play_type, amount: p.amount,
+        won: p.status === 'void' ? 0 : p.prize,
+        status: p.status === 'void' ? 'Anulado' : p.status === 'paid' ? 'Pagado' : 'Válido', time: p.at,
+        bancaCode: b ? b.code : '',
+      };
+    }),
+    cobradores: cols.rows.map((c) => ({
+      id: String(c.id), name: c.name, routeId: c.route_id ? String(c.route_id) : '', phone: c.phone || '',
+      dailyToken: c.token || '—', username: c.username, active: c.active,
+    })),
+    cobradorMoves: moves.rows.map((m) => {
+      const c = colById.get(m.collector_id);
+      const b = m.banca_id ? bancaById.get(m.banca_id) : null;
+      const label = m.label || (m.action === 'cobro' ? 'Cobro Terminal' : m.action === 'gasto' ? 'Gasto' : 'Entrega Custodio');
+      return {
+        id: String(m.id), date: dmy(m.business_date), time: m.at, cobrador: c ? c.name : '?', token: c && c.token ? c.token : '',
+        action: label, bancaId: m.banca_id ? String(m.banca_id) : '', banca: b ? `${b.code} - ${b.name}` : 'General',
+        amount: m.amount, status: MOVE_STATUS[m.status] || m.status,
+      };
+    }),
+  };
+  for (const d of results.rows) {
+    const k = dmy(d.d);
+    (out.dailyResults[k] ||= {})[d.lottery_id] = { b1: d.b1 || '', b2: d.b2 || '', b3: d.b3 || '' };
+  }
+  res.json(out);
+}));
 
 r.get('/audit', h(async (_req, res) => {
   res.json({ log: (await q('select id, actor, action, detail, created_at from audit_log order by id desc limit 200')).rows });

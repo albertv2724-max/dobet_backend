@@ -162,3 +162,10 @@ create table if not exists audit_log (
   detail     jsonb,
   created_at timestamptz not null default now()
 );
+
+-- ---- Ampliaciones para el panel de administración (idempotentes) ----
+alter table groups      add column if not exists config jsonb not null default '{}'::jsonb;
+alter table terminals   add column if not exists config jsonb not null default '{}'::jsonb;
+alter table routes      add column if not exists collector_name text;
+alter table collectors  add column if not exists token text;
+alter table collector_moves add column if not exists label text;
