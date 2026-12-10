@@ -248,7 +248,7 @@
     } else {
       const base = {
         adminSucursalesEnabled: true,
-        adminConfig: { pendingDays: '00', account: '', validateDayCuadre: 'No', validatePrePay: 'No', allowDisbursement: 'No', benefitProfile: '', status: p.status, externalCode: '', receiveInCuadre: 'No', externalCompanyNo: 0, cuadreFlow: '' },
+        adminConfig: { pendingDays: '00', account: '', validateDayCuadre: 'No', validatePrePay: 'No', allowDisbursement: 'No', benefitProfile: '', status: p.status, externalCode: '', receiveInCuadre: 'No', externalCompanyNo: 0, cuadreFlow: '', showPendingTickets: 'Si' },
       };
       ok = await act(() => api('/groups', { method: 'POST', body: groupBody(p, base) }), 'Grupo creado.');
     }
@@ -270,6 +270,7 @@
       validatePrePay: val('adm-grp-val-prepago'), allowDisbursement: val('adm-grp-desembolso'), benefitProfile: val('adm-grp-benefit'),
       status: val('adm-grp-status'), externalCode: val('adm-grp-ext-code').trim(), receiveInCuadre: val('adm-grp-rec-cuadre'),
       externalCompanyNo: parseInt(val('adm-grp-ext-comp'), 10) || 0, cuadreFlow: val('adm-grp-flujo'),
+      showPendingTickets: val('adm-grp-show-pend'),
     };
     saveGroupConfig(g, { adminConfig }, `Configuración administrativa guardada para ${g.name}.`);
   };
@@ -1028,6 +1029,8 @@
     if (balTab === 'sucursales') {
       cols = [['Ventas', 'sales'], ['Vnt. Ticket Pend.', 'pendingSales'], ['Ventas Recargas', 'rechargeSales'], ['Ventas Otros', 'otherSales'],
         ['Gastos', 'expenses'], ['Pagado', 'paid'], ['Recibido', 'received'], ['Balance Anterior', 'prev'], ['Balance', 'balance']];
+      // La columna de tickets pendientes se activa/desactiva por grupo en Grupos Admin.
+      if (!rows.some((r) => r.showPending)) cols = cols.filter(([, key]) => key !== 'pendingSales');
       actionsHead = '<th class="py-2.5 px-2 text-center">Trans.</th><th class="py-2.5 px-2 text-center">Cuadrar Banca</th>'; nAct = 2;
       line = (r) => `<td class="py-2 px-2.5"><b>${esc(r.code)}</b> - ${esc(r.name)}${r.daysSince ? ` <span class="text-[10px] text-[#CE1126]">(${r.daysSince} días)</span>` : ''}</td>`
         + cols.map(([, key]) => bmc(r[key], key === 'balance' ? 'font-bold' : '')).join('')

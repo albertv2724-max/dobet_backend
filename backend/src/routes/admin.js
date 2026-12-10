@@ -1379,8 +1379,8 @@ r.get('/balance/branches', h(async (req, res) => {
        select banca_id,
               sum(case when business_date = $2 then total else 0 end) as sd,
               sum(case when business_date < $2 then total else 0 end) as sp,
-              sum(case when business_date = $2 and status = 'valid' and exists (
-                    select 1 from ticket_plays p where p.ticket_id = tickets.id and not p.settled) then total else 0 end) as pend
+              -- premios ganados que la banca todavía no ha pagado (se quedan sumados al balance)
+              sum(case when status = 'valid' and prize_total > 0 then prize_total else 0 end) as pend
          from tickets where status <> 'void' and business_date <= $2 group by 1
      ), pz as (
        select banca_id,
@@ -1399,6 +1399,7 @@ r.get('/balance/branches', h(async (req, res) => {
      tl as (select from_id as id, max(business_date) as last_t from transfers
              where consortium_id = $1 and from_kind = 'banca' and voided_at is null and business_date <= $2 group by 1)
      select b.id, b.code, b.name, g.id as group_id, g.name as group_name,
+            coalesce(g.config->'adminConfig'->>'showPendingTickets', 'Si') = 'Si' as show_pending,
             coalesce(s.sd, 0) as sales, coalesce(s.pend, 0) as pending_sales,
             coalesce(mv.gd, 0) as expenses, coalesce(pz.pd, 0) as paid,
             coalesce(mv.rd, 0) + coalesce(t.dout, 0) - coalesce(t.din, 0) as received,
@@ -1423,7 +1424,8 @@ r.get('/balance/branches', h(async (req, res) => {
     const daysSince = x.last_cuadre ? Math.round((new Date(date) - new Date(x.last_cuadre)) / 86400000) : null;
     if (daysWithout > 0 && daysSince !== null && daysSince < daysWithout) continue;
     const o = { id: x.id, code: x.code, name: x.name, groupId: x.group_id, group: x.group_name,
-      sales: r2(x.sales), pendingSales: r2(x.pending_sales), rechargeSales: 0, otherSales: 0,
+      showPending: x.show_pending,
+      sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: 0, otherSales: 0,
       expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
     o.balance = r2(o.prev + o.sales - o.paid - o.expenses - o.received);
     out.push(o);

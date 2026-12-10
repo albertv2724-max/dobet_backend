@@ -1935,6 +1935,7 @@
                         <div><label class="block font-bold mb-1">Código Externo</label><input type="text" id="adm-grp-ext-code" class="w-full px-3 py-2 rounded-lg border font-mono"></div>
                         <div><label class="block font-bold mb-1">Recibir en Cuadre</label><select id="adm-grp-rec-cuadre" class="w-full px-3 py-2 rounded-lg border"><option value="No">No</option><option value="Si">Si</option></select></div>
                         <div><label class="block font-bold mb-1">No. Cía. Externa</label><input type="number" id="adm-grp-ext-comp" value="0" class="w-full px-3 py-2 rounded-lg border font-mono"></div>
+                        <div><label class="block font-bold mb-1">Ticket Pend. en Balance</label><select id="adm-grp-show-pend" class="w-full px-3 py-2 rounded-lg border"><option value="Si">Si</option><option value="No">No</option></select></div>
                     </div>
                     <div class="flex flex-wrap items-end justify-between gap-2">
                         <div class="w-full sm:w-64"><label class="block font-bold mb-1">Flujo Cuadre</label><select id="adm-grp-flujo" class="w-full px-3 py-2 rounded-lg border"><option value="">Seleccionar...</option><option value="Diario Automático">Diario Automático</option></select></div>
@@ -3953,6 +3954,7 @@
                 document.getElementById('adm-grp-account').value = cfg.account;
             }
             document.getElementById('adm-grp-val-cuadre').value = cfg.validateDayCuadre || 'No';
+            document.getElementById('adm-grp-show-pend').value = cfg.showPendingTickets || 'Si';
             document.getElementById('adm-grp-val-prepago').value = cfg.validatePrePay || 'No';
             document.getElementById('adm-grp-desembolso').value = cfg.allowDisbursement || 'No';
             document.getElementById('adm-grp-benefit').value = cfg.benefitProfile || '';
@@ -3972,6 +3974,7 @@
                 pendingDays: document.getElementById('adm-grp-pend-days').value,
                 account: document.getElementById('adm-grp-account').value,
                 validateDayCuadre: document.getElementById('adm-grp-val-cuadre').value,
+                showPendingTickets: document.getElementById('adm-grp-show-pend').value,
                 validatePrePay: document.getElementById('adm-grp-val-prepago').value,
                 allowDisbursement: document.getElementById('adm-grp-desembolso').value,
                 benefitProfile: document.getElementById('adm-grp-benefit').value,

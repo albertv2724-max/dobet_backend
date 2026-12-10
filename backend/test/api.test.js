@@ -742,4 +742,27 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   const hack = await api('POST', '/api/admin/balance/transfers', { token: S.adminB, body: { fromKind: 'caja', fromId: caja.account.id, toKind: 'empleado', toId: emp.employee.id, amount: 1 } });
   assert.equal(hack.status, 404);
   assert.equal((await api('GET', `/api/admin/balance/accounts?date=${today}`, { token: S.adminB })).rows.length, 0);
+
+  // ticket ganador sin pagar: sale en "Vnt. Ticket Pend." y se queda sumado al balance hasta que se paga
+  const win = await api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'rep-lot', number: '11', amount: 10 }] } });
+  assert.equal(win.status, 201);
+  const res = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'rep-lot', b1: '11', b2: '22', b3: '34' } });
+  assert.equal(res.status, 200);
+  const premio = (await api('GET', `/api/pos/tickets/${win.ticket.serial}`, { token: pos })).ticket.prizeTotal;
+  assert.ok(premio > 0);
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].showPending, true);
+  assert.equal(br.rows[0].pendingSales, premio);
+  assert.equal(br.rows[0].balance, 10);
+  const pay = await api('POST', `/api/pos/tickets/${win.ticket.serial}/pay`, { token: pos });
+  assert.equal(pay.status, 200);
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].pendingSales, 0);
+  assert.equal(br.rows[0].paid, premio);
+  assert.equal(br.rows[0].balance, 10 - premio);
+
+  // la opción de Grupos Admin oculta la columna
+  await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { config: { adminConfig: { showPendingTickets: 'No' } } } });
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].showPending, false);
 });
