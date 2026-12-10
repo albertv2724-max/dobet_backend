@@ -301,11 +301,11 @@
                         <i class="fa-solid fa-chart-line mr-1.5"></i> Monitoreo y Lotería
                     </h2>
                     <div class="grid grid-cols-2 gap-2.5 text-xs">
-                        <button type="button" onclick="openSubmenuPage('monitor')" class="p-3 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 text-left transition">
+                        <button type="button" onclick="openSubmenuPage('monitor')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitor (Ventas Brutas)</strong>
                             <span class="text-[10px] text-slate-500">Sub-totales por grupo</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('monitorear-sucursales')" class="p-3 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 text-left transition">
+                        <button type="button" onclick="openSubmenuPage('monitorear-sucursales')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitorear Sucursales</strong>
                             <span class="text-[10px] text-slate-500">Ping en vivo cada 3m</span>
                         </button>
@@ -316,6 +316,30 @@
                         <button type="button" onclick="openSubmenuPage('premios')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-slate-900">Digitación de Premios</strong>
                             <span class="text-[10px] text-slate-500">Pizarra oficial</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('loterias')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                            <strong class="block text-[#0038A8]">Loterías</strong>
+                            <span class="text-[10px] text-slate-500">Horarios y estado</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('comisiones')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                            <strong class="block text-[#0038A8]">Comisiones</strong>
+                            <span class="text-[10px] text-slate-500">Por banca y grupo</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('limites')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                            <strong class="block text-[#0038A8]">Límites</strong>
+                            <span class="text-[10px] text-slate-500">Topes de venta</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('pagos')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                            <strong class="block text-[#0038A8]">Pagos</strong>
+                            <span class="text-[10px] text-slate-500">Reglas de pago</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('premios-config')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                            <strong class="block text-[#0038A8]">Premios</strong>
+                            <span class="text-[10px] text-slate-500">Pago por jugada</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('controles')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                            <strong class="block text-[#0038A8]">Controles</strong>
+                            <span class="text-[10px] text-slate-500">Bloqueos y reglas</span>
                         </button>
                     </div>
                 </div>
@@ -1525,6 +1549,67 @@
             </div>
         </section>
 
+
+        <!-- COMISIONES (parámetros pendientes) -->
+        <section id="sec-comisiones" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
+                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Comisiones</div>
+                <div class="p-8 text-center">
+                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
+                    <p class="font-bold text-slate-800">Sección en preparación</p>
+                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de comisiones.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- LÍMITES (parámetros pendientes) -->
+        <section id="sec-limites" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
+                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Límites</div>
+                <div class="p-8 text-center">
+                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
+                    <p class="font-bold text-slate-800">Sección en preparación</p>
+                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de límites.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- PAGOS (parámetros pendientes) -->
+        <section id="sec-pagos" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
+                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Pagos</div>
+                <div class="p-8 text-center">
+                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
+                    <p class="font-bold text-slate-800">Sección en preparación</p>
+                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de pagos.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- PREMIOS (parámetros pendientes) -->
+        <section id="sec-premios-config" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
+                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Premios</div>
+                <div class="p-8 text-center">
+                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
+                    <p class="font-bold text-slate-800">Sección en preparación</p>
+                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de premios.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- CONTROLES (parámetros pendientes) -->
+        <section id="sec-controles" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
+                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Controles</div>
+                <div class="p-8 text-center">
+                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
+                    <p class="font-bold text-slate-800">Sección en preparación</p>
+                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de controles.</p>
+                </div>
+            </div>
+        </section>
+
         <!-- 8. LOTERÍAS -->
         <section id="sec-loterias" class="subpage-view hidden space-y-4 text-xs">
             <div class="bg-white rounded-2xl border border-slate-200 p-4">
@@ -2373,6 +2458,11 @@
                 'manejo-ticket': ['Lotería', 'Manejo de Ticket'],
                 'loterias': ['Lotería', 'Loterías'],
                 'premios': ['Lotería', 'Digitación de Premios'],
+                'comisiones': ['Lotería', 'Comisiones'],
+                'limites': ['Lotería', 'Límites'],
+                'pagos': ['Lotería', 'Pagos'],
+                'premios-config': ['Lotería', 'Premios'],
+                'controles': ['Lotería', 'Controles'],
                 'monitor': ['Monitoreo', 'Monitor (Ventas Brutas)'],
                 'monitorear-sucursales': ['Monitoreo', 'Monitorear Sucursales'],
                 'grupos-admin': ['Administrativo', 'Grupos Admin'],
