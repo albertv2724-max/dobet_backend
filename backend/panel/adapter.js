@@ -154,8 +154,10 @@
         lotteries: snap.lotteries, tickets: snap.tickets, cobradores: snap.cobradores, cobradorMoves: snap.cobradorMoves,
         dailyResults: { ...db.dailyResults, ...snap.dailyResults }, employees: [],
         limitProfiles: snap.limitProfiles || [], consortiumLimitProfileId: snap.consortiumLimitProfileId || '',
+        commissionProfiles: snap.commissionProfiles || [], payoutProfiles: snap.payoutProfiles || [],
       };
       fillLimitSelect();
+      fillProfileSelects();
       window.__serverToday = snap.today;
       window.renderAll();
       showConsortiumBadge();
@@ -226,6 +228,8 @@
     const prof = PROFILES[p.payoutProfile];
     if (prof) { body.pay_q1 = prof[0]; body.pay_q2 = prof[1]; body.pay_q3 = prof[2]; body.pay_pale = prof[3]; }
     body.limitProfileId = /^\d+$/.test(p.limitMode || '') ? Number(p.limitMode) : null;
+    body.commissionProfileId = /^\d+$/.test(p.commRule || '') ? Number(p.commRule) : null;
+    body.payoutProfileId = /^\d+$/.test(p.payoutProfile || '') ? Number(p.payoutProfile) : null;
     const cfg = { ...(base || {}), ...p };
     delete cfg.id;
     body.config = cfg;
@@ -309,6 +313,9 @@
     const dailyLimit = parseFloat(val('form-banca-limit')) || 0;
     const config = window.collectBancaExtraConfigFromForm();
     const limitProfileId = /^\d+$/.test(val('form-banca-limit-mode')) ? Number(val('form-banca-limit-mode')) : null;
+    const idOf = (id) => (/^\d+$/.test(val(id)) ? Number(val(id)) : null);
+    const commissionProfileId = idOf('form-banca-comm');
+    const payoutProfileId = idOf('form-banca-payout');
 
     if (editId) {
       const b = db.bancas.find((x) => x.id === editId);
@@ -316,14 +323,14 @@
       if (b.code !== code) return toast('El código de una banca no se puede cambiar. Cree una banca nueva.', 'error');
       const t = db.terminals.find((x) => x.bancaId === editId);
       const ok = await act(async () => {
-        await api(`/bancas/${editId}`, { method: 'PUT', body: { name, groupId, routeId, dailyLimit, active, config, limitProfileId } });
+        await api(`/bancas/${editId}`, { method: 'PUT', body: { name, groupId, routeId, dailyLimit, active, config, limitProfileId, commissionProfileId, payoutProfileId } });
         if (t) await api(`/terminals/${t.sid}`, { method: 'PUT', body: { name: `${name} - POS 1`, active, ...(pass ? { password: pass } : {}) } });
       }, `Banca #${code} y su terminal actualizadas.`);
       if (ok) window.openSubmenuPage('bancas');
       return;
     }
     try {
-      const out = await api('/bancas', { method: 'POST', body: { code, name, groupId, routeId, dailyLimit, config, limitProfileId, ...(pass ? { password: pass } : {}) } });
+      const out = await api('/bancas', { method: 'POST', body: { code, name, groupId, routeId, dailyLimit, config, limitProfileId, commissionProfileId, payoutProfileId, ...(pass ? { password: pass } : {}) } });
       if (!active) await api(`/bancas/${out.banca.id}`, { method: 'PUT', body: { active: false } });
       await refresh();
       window.openSubmenuPage('bancas');
@@ -680,7 +687,247 @@
   window.openSubmenuPage = function (key) {
     origOpenSub(key);
     if (key === 'limites') loadLimitList();
+    if (key === 'comisiones') loadCommissionList();
+    if (key === 'pagos') loadPayoutList();
   };
+
+  // ------------------------------------------------------------------ comisiones y pagos
+  const PF_TYPES = ['quiniela', 'pale', 'super_pale', 'tripleta'];
+  const PAY_COLS = {
+    quiniela: ['1er Premio', '2do Premio', '3er Premio', 'Dobles'],
+    pale: ['1ra y 2da', '1ra y 3ra', '2da y 3ra'],
+    super_pale: ['Pago'],
+    tripleta: ['3 números', '2 números'],
+  };
+  const optList = (list, first) => `<option value="">${first}</option>` + (list || []).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  function setSel(id, html) {
+    const el = $(id);
+    if (!el) return;
+    const cur = el.value;
+    el.innerHTML = html;
+    el.value = [...el.options].some((o) => o.value === cur) ? cur : '';
+  }
+  function fillProfileSelects() {
+    setSel('form-grp-comm', optList(db.commissionProfiles, 'Comisión: ninguna').replace(/<option value="(\d+)">/g, '<option value="$1">Comisión: '));
+    setSel('form-grp-payout', optList(db.payoutProfiles, 'Pago: del grupo (60-8-4)').replace(/<option value="(\d+)">/g, '<option value="$1">Pago: '));
+    setSel('form-banca-comm', optList(db.commissionProfiles, 'Utilizar el del grupo'));
+    setSel('form-banca-payout', optList(db.payoutProfiles, 'Utilizar el del grupo'));
+  }
+  function pfTabs(container, type) {
+    document.querySelectorAll(`#${container} .pf-tab`).forEach((b) => {
+      const on = b.dataset.type === type;
+      b.className = `pf-tab px-4 py-2 border border-b-0 rounded-t ${on ? 'bg-white text-[#0038A8] font-bold border-slate-300 -mb-px' : 'bg-slate-50 text-slate-500 border-slate-200'}`;
+    });
+  }
+  const assigned = (x) => {
+    const parts = [];
+    if (x.groups) parts.push(`${x.groups} grupo${x.groups > 1 ? 's' : ''}`);
+    if (x.bancas) parts.push(`${x.bancas} banca${x.bancas > 1 ? 's' : ''}`);
+    return parts.join(', ') || '<span class="text-slate-400">Sin asignar</span>';
+  };
+  const btnEdit = (fn, id) => `<button type="button" onclick="${fn}(${id})" class="px-2.5 py-1 rounded border border-[#0038A8] text-[#0038A8] font-bold hover:bg-blue-50">Editar</button>`;
+  const btnDel = (fn, id) => `<button type="button" onclick="${fn}(${id})" class="px-2.5 py-1 rounded bg-[#CE1126] text-white font-bold">Eliminar</button>`;
+
+  // ---- Comisiones
+  let cmValues = {}; let cmType = 'quiniela';
+  async function loadCommissionList() {
+    const body = $('commissions-tbody');
+    try {
+      const { commissions } = await api('/commissions');
+      body.innerHTML = commissions.length ? commissions.map((c) => `<tr>
+        <td class="p-2.5 font-bold text-[#0038A8]">${esc(c.name)}</td><td class="p-2.5 text-slate-600">${esc(c.comment || '')}</td>
+        <td class="p-2.5 text-center">${assigned(c)}</td>
+        <td class="p-2.5 text-center">${btnEdit('openCommissionForm', c.id)}</td><td class="p-2.5 text-center">${btnDel('deleteCommission', c.id)}</td></tr>`).join('')
+        : '<tr><td colspan="5" class="p-4 text-center text-slate-500">Todavía no hay registros. Toque "Crear Nuevo Registro".</td></tr>';
+    } catch (err) { body.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-[#CE1126]">${esc(err.message)}</td></tr>`; }
+  }
+  function cmRender() {
+    pfTabs('cm-tabs', cmType);
+    const cur = cmValues[cmType] || {};
+    $('cm-tbody').innerHTML = db.lotteries.map((l) => `
+      <tr class="pf-row" data-lot="${esc(l.id)}">
+        <td class="p-2 font-semibold">${esc(l.name)}</td>
+        <td class="p-2"><input type="number" min="0" max="100" step="0.01" data-cm="1" value="${esc(cur[l.id] ?? '')}" placeholder="—"
+               class="w-24 h-9 px-2 border border-slate-300 text-right font-mono"> %
+          <button type="button" data-cmcopy="1" class="pf-act hidden block text-[11px] text-[#0038A8] font-bold hover:underline mt-0.5">Copiar</button></td>
+      </tr>`).join('');
+  }
+  window.commissionTab = function (t) { cmType = t; cmRender(); };
+  window.openCommissionForm = async function (id) {
+    cmValues = {}; cmType = 'quiniela';
+    $('cm-id').value = id || ''; $('cm-name').value = ''; $('cm-comment').value = '';
+    if (id) {
+      try {
+        const d = await api(`/commissions/${id}`);
+        $('cm-name').value = d.commission.name; $('cm-comment').value = d.commission.comment || '';
+        d.values.forEach((v) => { (cmValues[v.type] = cmValues[v.type] || {})[v.lotteryId] = Number(v.pct).toFixed(2); });
+      } catch (err) { return toast(err.message, 'error'); }
+    }
+    window.openSubmenuPage('comision-form'); cmRender(); window.scrollTo(0, 0);
+  };
+  window.saveCommission = async function (e) {
+    e.preventDefault();
+    const values = [];
+    PF_TYPES.forEach((t) => Object.entries(cmValues[t] || {}).forEach(([lot, v]) => { if (v !== '') values.push({ type: t, lotteryId: lot, pct: Number(v) }); }));
+    const id = val('cm-id');
+    const ok = await act(() => api(id ? `/commissions/${id}` : '/commissions', { method: id ? 'PUT' : 'POST', body: { name: val('cm-name').trim(), comment: val('cm-comment').trim(), values } }),
+      id ? 'Comisión actualizada.' : 'Comisión creada.');
+    if (ok) window.openSubmenuPage('comisiones');
+  };
+  window.deleteCommission = async function (id) {
+    if (!confirm('¿Eliminar este registro de comisiones?')) return;
+    if (await act(() => api(`/commissions/${id}`, { method: 'DELETE' }), 'Registro eliminado.')) loadCommissionList();
+  };
+
+  // ---- Pagos
+  let pyValues = {}; let pyType = 'quiniela'; let pyId = null;
+  async function loadPayoutList() {
+    const body = $('payouts-tbody');
+    try {
+      const { payouts } = await api('/payouts');
+      body.innerHTML = payouts.length ? payouts.map((p) => `<tr>
+        <td class="p-2.5"><b class="text-[#0038A8]">${esc(p.name)}</b><span class="block text-[11px] text-slate-500">${assigned(p)}</span></td>
+        <td class="p-2.5 text-center">${btnEdit('openPayoutForm', p.id)}</td>
+        <td class="p-2.5 text-center"><button type="button" onclick="assignPayout(${p.id}, '${esc(p.name).replace(/'/g, '&#39;')}')" class="px-2.5 py-1 rounded bg-[#0038A8] text-white font-bold"><i class="fa-solid fa-share"></i> Asignar</button></td>
+        <td class="p-2.5 text-center">${btnDel('deletePayout', p.id)}</td></tr>`).join('')
+        : '<tr><td colspan="4" class="p-4 text-center text-slate-500">Todavía no hay registros. Toque "Crear Nuevo Registro".</td></tr>';
+    } catch (err) { body.innerHTML = `<tr><td colspan="4" class="p-4 text-center text-[#CE1126]">${esc(err.message)}</td></tr>`; }
+  }
+  function pyRender() {
+    pfTabs('py-tabs', pyType);
+    const cols = PAY_COLS[pyType];
+    $('py-head').innerHTML = '<th class="p-2 w-32">Lotería</th>' + cols.map((c) => `<th class="p-2">${c}</th>`).join('') + '<th class="p-2 w-20"></th>';
+    const cur = pyValues[pyType] || {};
+    $('py-tbody').innerHTML = db.lotteries.map((l) => `
+      <tr class="pf-row" data-lot="${esc(l.id)}">
+        <td class="p-2 font-semibold">${esc(l.name)}</td>
+        ${cols.map((_, i) => `<td class="p-1.5"><input type="number" min="0" step="0.01" data-py="${i}" value="${esc(((cur[l.id] || [])[i]) ?? '')}" placeholder="0.00"
+              class="w-24 h-9 px-2 border border-slate-300 text-right font-mono"></td>`).join('')}
+        <td class="p-2"><button type="button" data-pycopy="1" class="pf-act hidden text-xs text-[#0038A8] font-extrabold hover:underline">Copiar</button></td>
+      </tr>`).join('');
+  }
+  window.payoutTab = function (t) { pyType = t; pyRender(); };
+  window.openPayoutForm = async function (id) {
+    pyValues = {}; pyType = 'quiniela'; pyId = id || null;
+    $('py-id').value = id || ''; $('py-name').value = ''; $('py-comment').value = '';
+    $('py-comm').innerHTML = optList(db.commissionProfiles, 'Ninguno');
+    $('py-sup').innerHTML = optList(db.commissionProfiles, 'Ninguno');
+    $('py-usage-btn').classList.toggle('hidden', !id);
+    if (id) {
+      try {
+        const d = await api(`/payouts/${id}`);
+        $('py-name').value = d.payout.name; $('py-comment').value = d.payout.comment || '';
+        $('py-comm').value = d.payout.commissionProfileId ? String(d.payout.commissionProfileId) : '';
+        $('py-sup').value = d.payout.supCommissionProfileId ? String(d.payout.supCommissionProfileId) : '';
+        d.values.forEach((v) => {
+          (pyValues[v.type] = pyValues[v.type] || {})[v.lotteryId] = [v.v1, v.v2, v.v3, v.v4].map((x) => Number(x).toFixed(2));
+        });
+      } catch (err) { return toast(err.message, 'error'); }
+    }
+    window.openSubmenuPage('pago-form'); pyRender(); window.scrollTo(0, 0);
+  };
+  window.savePayout = async function (e) {
+    e.preventDefault();
+    const values = [];
+    PF_TYPES.forEach((t) => Object.entries(pyValues[t] || {}).forEach(([lot, arr]) => {
+      const nums = [0, 1, 2, 3].map((i) => Number(arr[i] || 0));
+      if (nums.some((n) => n > 0)) values.push({ type: t, lotteryId: lot, v1: nums[0], v2: nums[1], v3: nums[2], v4: nums[3] });
+    }));
+    const id = val('py-id');
+    const body = {
+      name: val('py-name').trim(), comment: val('py-comment').trim(), values,
+      commissionProfileId: val('py-comm') ? Number(val('py-comm')) : null,
+      supCommissionProfileId: val('py-sup') ? Number(val('py-sup')) : null,
+    };
+    const ok = await act(() => api(id ? `/payouts/${id}` : '/payouts', { method: id ? 'PUT' : 'POST', body }), id ? 'Pagos actualizados.' : 'Registro de pagos creado.');
+    if (ok) window.openSubmenuPage('pagos');
+  };
+  window.deletePayout = async function (id) {
+    if (!confirm('¿Eliminar este registro de pagos? Los grupos y bancas que lo usan volverán a los pagos del grupo.')) return;
+    if (await act(() => api(`/payouts/${id}`, { method: 'DELETE' }), 'Registro eliminado.')) loadPayoutList();
+  };
+
+  // Editar valores, Copiar (fila o columna) en ambas tablas
+  document.addEventListener('input', (e) => {
+    const row = e.target.closest && e.target.closest('.pf-row');
+    if (!row) return;
+    const lot = row.dataset.lot;
+    if (e.target.dataset.cm) (cmValues[cmType] = cmValues[cmType] || {})[lot] = e.target.value;
+    if (e.target.dataset.py !== undefined) {
+      const cur = (pyValues[pyType] = pyValues[pyType] || {});
+      cur[lot] = cur[lot] || [];
+      cur[lot][Number(e.target.dataset.py)] = e.target.value;
+    }
+  });
+  document.addEventListener('focusin', (e) => {
+    const row = e.target.closest && e.target.closest('.pf-row');
+    if (!row) return;
+    document.querySelectorAll('.pf-act').forEach((b) => b.classList.add('hidden'));
+    row.querySelectorAll('.pf-act').forEach((b) => b.classList.remove('hidden'));
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-cmcopy],[data-pycopy]');
+    if (!b) return;
+    const row = b.closest('tr');
+    if (b.dataset.cmcopy) {
+      const v = row.querySelector('[data-cm]').value;
+      const cur = (cmValues[cmType] = cmValues[cmType] || {});
+      db.lotteries.forEach((l) => { cur[l.id] = v; });
+      cmRender();
+    } else {
+      const vals = [...row.querySelectorAll('[data-py]')].map((i) => i.value);
+      const cur = (pyValues[pyType] = pyValues[pyType] || {});
+      db.lotteries.forEach((l) => { cur[l.id] = [...vals]; });
+      pyRender();
+    }
+    toast('Copiado a todas las loterías.', 'info');
+  });
+
+  // ---- Ventana Grupos/Bancas (ver y asignar)
+  let gb = { mode: 'view', tab: 'groups', id: null, groups: new Set(), bancas: new Set() };
+  function gbRender() {
+    document.querySelectorAll('.gb-tab').forEach((b) => {
+      const on = b.dataset.gb === gb.tab;
+      b.className = `gb-tab px-5 py-2 border border-b-0 rounded-t ${on ? 'bg-white text-slate-700 border-slate-300 -mb-px border-t-2 border-t-[#0038A8]' : 'bg-slate-50 text-slate-400 border-slate-200'}`;
+    });
+    const isG = gb.tab === 'groups';
+    const all = isG ? db.groups.map((g) => ({ id: g.id, label: g.name }))
+      : db.bancas.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}` }));
+    const set = isG ? gb.groups : gb.bancas;
+    if (gb.mode === 'view') {
+      const items = all.filter((x) => set.has(String(x.id)));
+      $('gb-body').innerHTML = items.length ? `<ul class="list-disc pl-6 space-y-1.5 text-base">${items.map((x) => `<li>${esc(x.label)}</li>`).join('')}</ul>`
+        : `<p class="text-slate-500">Ningún${isG ? ' grupo' : 'a banca'} usa este registro.</p>`;
+    } else {
+      $('gb-body').innerHTML = all.length ? all.map((x) => `<label class="flex items-center gap-2 py-1.5 border-b border-slate-100 text-base">
+          <input type="checkbox" data-gbid="${x.id}" ${set.has(String(x.id)) ? 'checked' : ''} class="w-5 h-5 accent-[#0038A8]"> ${esc(x.label)}</label>`).join('')
+        : '<p class="text-slate-500">No hay registros.</p>';
+    }
+  }
+  document.addEventListener('change', (e) => {
+    if (!e.target.dataset || !e.target.dataset.gbid) return;
+    const set = gb.tab === 'groups' ? gb.groups : gb.bancas;
+    if (e.target.checked) set.add(e.target.dataset.gbid); else set.delete(e.target.dataset.gbid);
+  });
+  async function gbOpen(id, mode, name) {
+    try {
+      const u = await api(`/payouts/${id}/usage`);
+      gb = { mode, tab: 'groups', id, groups: new Set(u.groups.map((x) => String(x.id))), bancas: new Set(u.bancas.map((x) => String(x.id))) };
+      $('gb-title').textContent = mode === 'view' ? 'Grupos/Bancas' : 'Asignar Pagos';
+      $('gb-sub').textContent = mode === 'view' ? `Usan "${name}". La banca manda sobre el grupo.` : `Marque los grupos y bancas que usarán "${name}".`;
+      $('gb-save').classList.toggle('hidden', mode === 'view');
+      $('gb-modal').classList.remove('hidden');
+      gbRender();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  window.gbTab = function (t) { gb.tab = t; gbRender(); };
+  window.gbClose = function () { $('gb-modal').classList.add('hidden'); };
+  window.gbSave = async function () {
+    const ok = await act(() => api(`/payouts/${gb.id}/assign`, { method: 'PUT', body: { groupIds: [...gb.groups].map(Number), bancaIds: [...gb.bancas].map(Number) } }), 'Pagos asignados.');
+    if (ok) { window.gbClose(); loadPayoutList(); }
+  };
+  window.showPayoutUsage = function () { if (pyId) gbOpen(pyId, 'view', val('py-name')); };
+  window.assignPayout = function (id, name) { gbOpen(id, 'assign', name); };
 
   async function putResult(lotId, b1, b2, b3) {
     const date = selectedBoardDateIso || iso(window.getMasterDateObject());
