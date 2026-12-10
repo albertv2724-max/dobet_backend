@@ -390,3 +390,45 @@ create table if not exists transfers (
 );
 create index if not exists transfers_from on transfers (consortium_id, from_kind, from_id, business_date);
 create index if not exists transfers_to   on transfers (consortium_id, to_kind, to_id, business_date);
+
+-- =====================================================================
+-- REGISTRO DE RESPONSABLES: custodios/cobradores, cajas, bancos, vendedores y riferos.
+-- =====================================================================
+create table if not exists custodian_groups (
+  id            serial primary key,
+  consortium_id int  not null references consortiums(id),
+  name          text not null,
+  created_at    timestamptz not null default now()
+);
+create unique index if not exists custodian_groups_name on custodian_groups (consortium_id, lower(name));
+
+alter table collectors add column if not exists cedula             text;
+alter table collectors add column if not exists account            text;
+alter table collectors add column if not exists balance_limit      numeric(14,2) not null default 0;
+-- por defecto Sí para no bloquear a los cobradores que ya existen
+alter table collectors add column if not exists allow_exceed       boolean not null default true;
+alter table collectors add column if not exists validate_route     boolean not null default true;
+alter table collectors add column if not exists custodian_group_id int references custodian_groups(id) on delete set null;
+alter table collectors add column if not exists external_code      text;
+
+alter table cash_accounts add column if not exists cedula             text;
+alter table cash_accounts add column if not exists account            text;
+alter table cash_accounts add column if not exists balance_limit      numeric(14,2) not null default 0;
+alter table cash_accounts add column if not exists allow_exceed       boolean not null default false;
+alter table cash_accounts add column if not exists validate_route     boolean not null default false;
+alter table cash_accounts add column if not exists custodian_group_id int references custodian_groups(id) on delete set null;
+alter table cash_accounts add column if not exists external_code      text;
+
+-- =====================================================================
+-- CUENTAS CONTABLES (catálogo de cuentas por consorcio)
+-- =====================================================================
+create table if not exists accounting_accounts (
+  id            serial primary key,
+  consortium_id int  not null references consortiums(id),
+  code          text not null,
+  name          text not null,
+  type          text not null default 'activo' check (type in ('activo','pasivo','capital','ingreso','gasto')),
+  active        boolean not null default true,
+  created_at    timestamptz not null default now(),
+  unique (consortium_id, code)
+);

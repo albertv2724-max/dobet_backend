@@ -61,12 +61,28 @@ r.post('/moves', requireCollector, h(async (req, res) => {
   const note = req.body.note ? str(req.body.note, 'nota', { max: 300 }) : null;
   const bancaId = req.body.bancaId ? Number(req.body.bancaId) : null;
 
+  const cfg = (await q('select validate_route, allow_exceed, balance_limit from collectors where id = $1', [c.id])).rows[0] || {};
   if (bancaId !== null) {
-    // Solo puede registrar movimientos de bancas de su ruta
-    const ok = (await q('select 1 from bancas where id = $1 and route_id = $2 and active and consortium_id = $3', [bancaId, c.route_id, c.consortium_id])).rows[0];
+    // "Validar Ruta en Cuadre": con Sí solo puede trabajar las bancas de su ruta; con No, cualquier banca del consorcio
+    const ok = cfg.validate_route === false
+      ? (await q('select 1 from bancas where id = $1 and active and consortium_id = $2', [bancaId, c.consortium_id])).rows[0]
+      : (await q('select 1 from bancas where id = $1 and route_id = $2 and active and consortium_id = $3', [bancaId, c.route_id, c.consortium_id])).rows[0];
     if (!ok) throw forbidden('Esa banca no pertenece a su ruta');
   } else if (action !== 'gasto') {
     throw bad('Seleccione la banca');
+  }
+
+  // "Permitir Exceder": si está en No, no puede entregar ni gastar más de lo que tiene (su balance + Límite Balance)
+  if (action !== 'cobro' && !cfg.allow_exceed) {
+    const bal = Number((await q(
+      `select coalesce((select sum(case action when 'cobro' then amount else -amount end) from collector_moves
+                         where collector_id = $1 and (status = 'approved' or (action = 'gasto' and status = 'pending'))), 0)
+            + coalesce((select sum(amount) from transfers where to_kind = 'custodio' and to_id = $1 and voided_at is null), 0)
+            - coalesce((select sum(amount) from transfers where from_kind = 'custodio' and from_id = $1 and voided_at is null), 0) as b`,
+      [c.id],
+    )).rows[0].b);
+    const max = Math.round((bal + Number(cfg.balance_limit || 0)) * 100) / 100;
+    if (amount > max) throw bad(`Excede su balance: solo tiene RD$ ${Math.max(0, max).toFixed(2)} disponible. Pida que le transfieran lo que falta.`);
   }
 
   const date = await businessDate();

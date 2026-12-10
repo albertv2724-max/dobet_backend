@@ -782,3 +782,87 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   assert.equal(br.rows[0].pendingSales, 0);
   assert.equal(br.rows[0].balance, r10(10 - premio2));
 });
+
+test('registro de responsables: custodios, cajas, permitir exceder y validar ruta', async () => {
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Resp' } });
+  const route = await api('POST', '/api/admin/routes', { token: S.admin, body: { name: 'Ruta Resp', groupId: g.group.id } });
+  const b1 = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '701', name: 'Banca Resp', groupId: g.group.id, routeId: route.route.id } });
+  const b2 = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '702', name: 'Banca Fuera', groupId: g.group.id } });
+  const cg = await api('POST', '/api/admin/custodian-groups', { token: S.admin, body: { name: 'Zona Norte' } });
+  assert.equal(cg.status, 201);
+
+  // tipo obligatorio
+  assert.equal((await api('POST', '/api/admin/responsables', { token: S.admin, body: { name: 'X' } })).status, 400);
+
+  const cus = await api('POST', '/api/admin/responsables', { token: S.admin, body: {
+    kind: 'custodio', name: 'Leonardo', cedula: '001-1234567-8', routeId: route.route.id, custodianGroupId: cg.group.id,
+    balanceLimit: 0, allowExceed: 'No', validateRoute: 'Si', active: 'Si', externalCode: 'L1',
+  } });
+  assert.equal(cus.status, 201);
+  assert.match(cus.token, /^\d{5}$/);
+  const caja = await api('POST', '/api/admin/responsables', { token: S.admin, body: { kind: 'caja', name: 'Caja Zero' } });
+  assert.equal(caja.status, 201);
+
+  const list = (await api('GET', '/api/admin/responsables', { token: S.admin })).responsables;
+  assert.ok(list.some((x) => x.ref === cus.ref && x.token === cus.token));
+  assert.ok(list.some((x) => x.ref === caja.ref && x.kind === 'caja'));
+  const one = (await api('GET', `/api/admin/responsables/${cus.ref}`, { token: S.admin })).responsable;
+  assert.equal(one.cedula, '001-1234567-8');
+  assert.equal(one.allowExceed, false);
+
+  // no puede entregar más de lo que tiene; después de cobrar 1000 sí puede entregar 1000
+  const cl = (await api('POST', '/api/collector/login', { body: { username: cus.username, pin: cus.initialPin } })).token;
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'entrega', bancaId: b1.banca.id, amount: 500 } })).status, 400);
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'cobro', bancaId: b1.banca.id, amount: 1000 } })).status, 201);
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'entrega', bancaId: b1.banca.id, amount: 1001 } })).status, 400);
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'entrega', bancaId: b1.banca.id, amount: 1000 } })).status, 201);
+  // con Límite Balance 300 puede pasarse hasta 300
+  await api('PUT', `/api/admin/responsables/${cus.ref}`, { token: S.admin, body: { balanceLimit: 300 } });
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'entrega', bancaId: b1.banca.id, amount: 300 } })).status, 201);
+  // con Permitir Exceder = Sí no hay tope
+  await api('PUT', `/api/admin/responsables/${cus.ref}`, { token: S.admin, body: { allowExceed: 'Si' } });
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'entrega', bancaId: b1.banca.id, amount: 5000 } })).status, 201);
+
+  // Validar Ruta: Sí = solo su ruta; No = cualquier banca
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'cobro', bancaId: b2.banca.id, amount: 10 } })).status, 403);
+  await api('PUT', `/api/admin/responsables/${cus.ref}`, { token: S.admin, body: { validateRoute: 'No' } });
+  assert.equal((await api('POST', '/api/collector/moves', { token: cl, body: { action: 'cobro', bancaId: b2.banca.id, amount: 10 } })).status, 201);
+
+  // en Monitorear Balance sale agrupado por su Grupo de Custodios
+  const cu = await api('GET', `/api/admin/balance/custodians?date=${S.today}`, { token: S.admin });
+  assert.equal(cu.rows.find((x) => x.name === 'Leonardo').group, 'Zona Norte');
+
+  // persona ↔ caja no se puede cambiar
+  assert.equal((await api('PUT', `/api/admin/responsables/${cus.ref}`, { token: S.admin, body: { kind: 'caja' } })).status, 400);
+
+  // eliminar: con movimientos se desactiva; sin movimientos se borra
+  assert.equal((await api('DELETE', `/api/admin/responsables/${cus.ref}`, { token: S.admin })).deactivated, true);
+  assert.equal((await api('DELETE', `/api/admin/responsables/${caja.ref}`, { token: S.admin })).deleted, true);
+
+  // otro consorcio no lo ve
+  assert.equal((await api('GET', `/api/admin/responsables/${cus.ref}`, { token: S.adminB })).status, 404);
+  assert.equal((await api('PUT', `/api/admin/responsables/${cus.ref}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
+  assert.ok(!(await api('GET', '/api/admin/responsables', { token: S.adminB })).responsables.some((x) => x.ref === cus.ref));
+});
+
+test('cuentas contables: catálogo básico, crear, editar y asignar a un responsable', async () => {
+  const list = (await api('GET', '/api/admin/accounting-accounts', { token: S.admin })).accounts;
+  assert.ok(list.some((x) => x.code === '1101' && x.name === 'Caja General'));
+  const a = await api('POST', '/api/admin/accounting-accounts', { token: S.admin, body: { code: '1106', name: 'Caja Chica', type: 'activo' } });
+  assert.equal(a.status, 201);
+  assert.equal((await api('POST', '/api/admin/accounting-accounts', { token: S.admin, body: { code: '1106', name: 'Otra' } })).status, 400);
+  assert.equal((await api('POST', '/api/admin/accounting-accounts', { token: S.admin, body: { code: 'abc', name: 'Mala' } })).status, 400);
+
+  const caja = await api('POST', '/api/admin/responsables', { token: S.admin, body: { kind: 'caja', name: 'Caja Chica', account: '1106' } });
+  assert.equal(caja.status, 201);
+  assert.equal((await api('POST', '/api/admin/responsables', { token: S.admin, body: { kind: 'caja', name: 'X', account: '9999' } })).status, 400);
+
+  // cambiar el código mantiene enlazada la caja
+  await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.admin, body: { code: '1107' } });
+  assert.equal((await api('GET', `/api/admin/responsables/${caja.ref}`, { token: S.admin })).responsable.account, '1107');
+
+  // cada consorcio tiene su catálogo
+  const listB = (await api('GET', '/api/admin/accounting-accounts', { token: S.adminB })).accounts;
+  assert.ok(!listB.some((x) => x.code === '1107'));
+  assert.equal((await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
+});
