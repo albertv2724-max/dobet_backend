@@ -485,6 +485,42 @@ r.get('/tickets', h(async (req, res) => {
   res.json({ tickets: rows });
 }));
 
+/** Un ticket por su número (Manejo de Ticket): datos, jugadas y si se puede pagar. */
+r.get('/tickets/:serial', h(async (req, res) => {
+  const serial = str(req.params.serial, 'ticket', { max: 40 }).toUpperCase();
+  const t = (await q(
+    `select t.id, t.serial, t.status, t.total, t.prize_total, t.business_date::text as business_date,
+            to_char(t.created_at at time zone '${TZ}','DD-MM-YYYY HH12:MI AM') as printed_at,
+            to_char(t.voided_at at time zone '${TZ}','DD-MM-YYYY HH12:MI AM') as voided_at,
+            to_char(t.paid_at at time zone '${TZ}','DD-MM-YYYY HH12:MI AM') as paid_at,
+            b.code as banca_code, b.name as banca_name, tm.name as terminal, tm.cashier,
+            g.pay_days,
+            (t.business_date + g.pay_days) < (now() at time zone '${TZ}')::date as expired
+       from tickets t
+       join bancas b on b.id = t.banca_id
+       join groups g on g.id = b.group_id
+       join terminals tm on tm.id = t.terminal_id
+      where t.serial = $1 and b.consortium_id = $2`,
+    [serial, req.cid],
+  )).rows[0];
+  if (!t) throw notFound('Ticket no encontrado');
+  const plays = (await q(
+    `select l.name as lottery, p.number, p.play_type as type, p.amount, p.prize, p.settled
+       from ticket_plays p join lotteries l on l.id = p.lottery_id
+      where p.ticket_id = $1 order by p.id`,
+    [t.id],
+  )).rows;
+  const pending = plays.some((p) => !p.settled);
+  let verdict;
+  if (t.status === 'void') verdict = 'anulado';
+  else if (t.status === 'paid') verdict = 'pagado';
+  else if (pending) verdict = 'pendiente';
+  else if (t.prize_total > 0) verdict = t.pay_days > 0 && t.expired ? 'vencido' : 'ganador';
+  else verdict = 'perdedor';
+  const { id, expired, ...ticket } = t;
+  res.json({ ticket: { ...ticket, verdict }, plays });
+}));
+
 r.post('/tickets/:serial/void', h(async (req, res) => {
   const row = (await q(
     `update tickets t set status = 'void', voided_at = now()
