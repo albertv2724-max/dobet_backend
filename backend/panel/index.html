@@ -1479,19 +1479,49 @@
             </div>
         </section>
 
-        <!-- 7. MANEJO DE TICKET -->
-        <section id="sec-manejo-ticket" class="subpage-view hidden bg-white rounded-2xl border border-slate-200 overflow-hidden text-xs">
-            <div class="bg-[#0038A8] text-white px-4 py-2.5 flex items-center justify-between">
-                <span class="font-extrabold uppercase">Manejo de Tickets</span>
-                <button type="button" onclick="verifyAllTickets()" class="px-3 py-1 rounded bg-emerald-600 text-white font-bold">Verificar Ganadores</button>
-            </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
-                    <thead class="bg-slate-100 border-b font-extrabold uppercase">
-                        <tr><th class="p-2.5">Serial</th><th class="p-2.5">Terminal</th><th class="p-2.5">Jugada</th><th class="p-2.5 text-right">Apostado</th><th class="p-2.5 text-right">Premio</th><th class="p-2.5 text-center">Estado</th><th class="p-2.5 text-center">Acciones</th></tr>
-                    </thead>
-                    <tbody id="manejo-tickets-tbody" class="divide-y"></tbody>
-                </table>
+        <!-- 7. MANEJO DE TICKET (búsqueda por número: no se listan los tickets) -->
+        <section id="sec-manejo-ticket" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-xl mx-auto">
+                <h2 class="text-2xl font-semibold text-[#E87511] mb-5">Manejo de Ticket</h2>
+
+                <form id="mt-form" onsubmit="mtSearch(event)" class="grid grid-cols-[110px_1fr] sm:grid-cols-[130px_1fr_auto] gap-x-3 gap-y-3 items-center">
+                    <label for="mt-serial" class="text-slate-700 font-medium">Número de Ticket</label>
+                    <input id="mt-serial" inputmode="numeric" autocomplete="off" maxlength="40" required
+                           class="h-11 w-full min-w-0 px-3 border border-slate-300 font-mono font-bold text-base focus:outline-none focus:border-[#3F88C8]">
+                    <div class="col-span-2 sm:col-span-1 flex gap-2 sm:flex-col">
+                        <button type="button" onclick="mtValidate()" class="mt-btn h-11 px-5 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Validar</button>
+                        <button type="submit" class="mt-btn h-11 px-5 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Buscar</button>
+                    </div>
+                </form>
+
+                <div id="mt-verdict" class="hidden mt-4 px-4 py-3 font-extrabold text-center text-base"></div>
+
+                <dl class="mt-5 grid grid-cols-[130px_1fr] gap-y-2.5 text-[15px]">
+                    <dt class="text-slate-700">Fecha Ticket</dt><dd id="mt-date" class="font-semibold">---</dd>
+                    <dt class="text-slate-700">Serial</dt><dd id="mt-sn" class="font-mono font-semibold">---</dd>
+                    <dt class="text-slate-700">Banca</dt><dd id="mt-banca" class="font-semibold">---</dd>
+                    <dt class="text-slate-700">Terminal</dt><dd id="mt-term" class="font-semibold">---</dd>
+                    <dt class="text-slate-700">Monto Apostado</dt><dd id="mt-amount" class="font-mono font-semibold">---</dd>
+                    <dt class="text-slate-700">Premio</dt><dd id="mt-prize" class="font-mono font-semibold">---</dd>
+                    <dt class="text-slate-700">Estatus</dt><dd id="mt-status" class="font-semibold">---</dd>
+                </dl>
+
+                <div class="mt-6 grid grid-cols-2 gap-2 max-w-sm mx-auto">
+                    <button type="button" id="mt-detail" onclick="mtDetail()" disabled class="mt-btn h-11 bg-[#3F88C8] text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed">Ver Detalle</button>
+                    <button type="button" id="mt-void" onclick="mtVoid()" disabled class="mt-btn h-11 bg-[#3F88C8] text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed">Anular</button>
+                    <button type="button" onclick="mtClear()" class="mt-btn h-11 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Limpiar</button>
+                    <button type="button" onclick="goHomeMenu()" class="mt-btn h-11 bg-[#3F88C8] hover:bg-[#2f74b0] text-white font-medium">Regresar</button>
+                </div>
+
+                <div id="mt-plays" class="hidden mt-6 border-t pt-4">
+                    <h3 class="font-extrabold uppercase text-xs text-slate-500 mb-2">Detalle de jugadas</h3>
+                    <table class="w-full text-sm">
+                        <thead class="text-left text-[11px] uppercase text-slate-500 border-b">
+                            <tr><th class="py-1.5">Lotería</th><th>Jugada</th><th class="text-right">Monto</th><th class="text-right">Premio</th></tr>
+                        </thead>
+                        <tbody id="mt-plays-body" class="divide-y"></tbody>
+                    </table>
+                </div>
             </div>
         </section>
 
