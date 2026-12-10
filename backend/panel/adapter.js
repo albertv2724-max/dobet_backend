@@ -178,6 +178,7 @@
       el.innerHTML = `<span>🏢 ${esc(me.consortium.name)}</span>`
         + (me.isSuper ? '<a href="/panel/consorcios.html" style="background:#fff;color:#0038A8;padding:3px 10px;border-radius:999px;text-decoration:none">Consorcios</a>' : '');
       document.body.appendChild(el);
+      document.body.style.paddingBottom = '64px'; // que la etiqueta no tape el final de la página
     } catch (e) { badgeShown = false; }
   }
 
@@ -496,6 +497,91 @@
     if (!confirm(`¿Anular el ticket ${serial}?`)) return;
     await act(() => api(`/tickets/${encodeURIComponent(serial)}/void`, { method: 'POST' }), 'Ticket anulado.');
   };
+  // ------------------------------------------------------------------ Manejo de Ticket: solo por búsqueda
+  const MT_STATUS = { valid: 'Válido', void: 'Anulado', paid: 'Pagado' };
+  const MT_VERDICT = {
+    ganador: ['GANADOR', 'background:#dcfce7;color:#166534'],
+    perdedor: ['NO TIENE PREMIO', 'background:#f1f5f9;color:#334155'],
+    pendiente: ['PENDIENTE DE RESULTADOS', 'background:#fef9c3;color:#854d0e'],
+    pagado: ['YA FUE PAGADO', 'background:#dbeafe;color:#1e3a8a'],
+    anulado: ['TICKET ANULADO', 'background:#fee2e2;color:#991b1b'],
+    vencido: ['PREMIO VENCIDO', 'background:#fee2e2;color:#991b1b'],
+  };
+  const PLAY_TYPE = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta' };
+  const money = (n) => `RD$ ${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  let mtCurrent = null;
+
+  function mtFill(data) {
+    mtCurrent = data;
+    const t = data && data.ticket;
+    const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    set('mt-date', t ? t.printed_at : '---');
+    set('mt-sn', t ? t.serial : '---');
+    set('mt-banca', t ? `${t.banca_code} - ${t.banca_name}` : '---');
+    set('mt-term', t ? t.terminal : '---');
+    set('mt-amount', t ? money(t.total) : '---');
+    set('mt-prize', t ? (t.verdict === 'pendiente' ? 'Pendiente' : money(t.status === 'void' ? 0 : t.prize_total)) : '---');
+    set('mt-status', t ? (MT_STATUS[t.status] || t.status) + (t.status === 'paid' && t.paid_at ? ` (${t.paid_at})` : t.status === 'void' && t.voided_at ? ` (${t.voided_at})` : '') : '---');
+    if ($('mt-detail')) $('mt-detail').disabled = !t;
+    if ($('mt-void')) $('mt-void').disabled = !t || t.status !== 'valid';
+    if (!t) { $('mt-plays').classList.add('hidden'); $('mt-verdict').classList.add('hidden'); }
+  }
+
+  async function mtLoad() {
+    const serial = String(val('mt-serial')).trim();
+    if (!serial) { toast('Escriba el número de ticket.', 'warning'); return null; }
+    try {
+      const data = await api(`/tickets/${encodeURIComponent(serial)}`);
+      mtFill(data);
+      $('mt-plays').classList.add('hidden');
+      $('mt-verdict').classList.add('hidden');
+      return data;
+    } catch (err) {
+      mtFill(null);
+      toast(err.message || 'Ticket no encontrado', 'error');
+      return null;
+    }
+  }
+
+  window.mtSearch = async function (e) { if (e) e.preventDefault(); await mtLoad(); };
+
+  window.mtValidate = async function () {
+    const data = await mtLoad();
+    if (!data) return;
+    const t = data.ticket;
+    const [label, style] = MT_VERDICT[t.verdict] || [t.verdict, ''];
+    const box = $('mt-verdict');
+    box.textContent = t.verdict === 'ganador' ? `${label}: ${money(t.prize_total)}` : label;
+    box.style.cssText = style;
+    box.classList.remove('hidden');
+  };
+
+  window.mtDetail = function () {
+    if (!mtCurrent) return;
+    $('mt-plays-body').innerHTML = mtCurrent.plays.map((p) => `
+      <tr>
+        <td class="py-1.5">${esc(p.lottery)}</td>
+        <td><b>${esc(PLAY_TYPE[p.type] || p.type)}</b> <span class="font-mono">${esc(p.number.match(/../g).join('-'))}</span></td>
+        <td class="text-right font-mono">${money(p.amount)}</td>
+        <td class="text-right font-mono ${p.prize > 0 ? 'text-emerald-700 font-bold' : ''}">${p.settled ? money(p.prize) : '—'}</td>
+      </tr>`).join('');
+    $('mt-plays').classList.toggle('hidden');
+  };
+
+  window.mtVoid = async function () {
+    if (!mtCurrent || mtCurrent.ticket.status !== 'valid') return;
+    const serial = mtCurrent.ticket.serial;
+    if (!confirm(`¿Anular el ticket ${serial}?`)) return;
+    const ok = await act(() => api(`/tickets/${encodeURIComponent(serial)}/void`, { method: 'POST' }), 'Ticket anulado.');
+    if (ok) await mtLoad();
+  };
+
+  window.mtClear = function () {
+    if ($('mt-serial')) $('mt-serial').value = '';
+    mtFill(null);
+    if ($('mt-serial')) $('mt-serial').focus();
+  };
+
   window.verifyAllTickets = async function () { await refresh(true); toast('Datos actualizados desde el servidor.', 'success'); };
   window.pingTerminalNow = async function () { await refresh(true); toast('Estado actualizado.', 'info'); };
   const origForce = window.forceRefreshSucursalesNow;

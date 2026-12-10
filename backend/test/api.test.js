@@ -365,3 +365,15 @@ test('multi-consorcio: el superadmin crea consorcios y cada uno ve solo lo suyo'
   assert.equal(list.consortiums.length, 2);
   assert.equal(list.consortiums.find((x) => x.slug === 'sur').bancas, 2);
 });
+
+test('manejo de ticket: búsqueda por número', async () => {
+  const t = await api('GET', `/api/admin/tickets/${S.serial1}`, { token: S.admin });
+  assert.equal(t.status, 200);
+  assert.equal(t.ticket.serial, S.serial1);
+  assert.equal(t.ticket.verdict, 'pagado');
+  assert.ok(t.plays.length >= 1);
+  assert.equal((await api('GET', '/api/admin/tickets/0000000-0000', { token: S.admin })).status, 404);
+  // otro consorcio no lo encuentra
+  await api('PUT', `/api/admin/consortiums/${S.kB}`, { token: S.admin, body: { active: true } });
+  assert.equal((await api('GET', `/api/admin/tickets/${S.serial1}`, { token: S.adminB })).status, 404);
+});
