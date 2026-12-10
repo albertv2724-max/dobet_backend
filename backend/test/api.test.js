@@ -377,3 +377,72 @@ test('manejo de ticket: búsqueda por número', async () => {
   await api('PUT', `/api/admin/consortiums/${S.kB}`, { token: S.admin, body: { active: true } });
   assert.equal((await api('GET', `/api/admin/tickets/${S.serial1}`, { token: S.adminB })).status, 404);
 });
+
+test('loterías: formulario, días de juego, producto único y cierre de emergencia', async () => {
+  const dow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santo_Domingo' })).getDay();
+  const day = (on) => ({ on, close: '23:58', draw: '23:59' });
+  const schedule = [0, 1, 2, 3, 4, 5, 6].map((i) => day(i !== dow)); // no juega HOY
+
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '090', name: 'Banca Loterías', groupId: S.groupId } });
+  const lg = await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-LOT090', pairCode: nb.terminal.pairCode },
+  });
+  S.pos = lg.token;
+
+  // un administrador normal no puede crear loterías
+  assert.equal((await api('POST', '/api/admin/lotteries', { token: S.adminB, body: { name: 'X', closeTime: '10:00' } })).status, 403);
+
+  // horas incoherentes se rechazan
+  const malo = await api('POST', '/api/admin/lotteries', {
+    token: S.admin, body: { name: 'Mala', openTime: '10:00', closeTime: '09:00' },
+  });
+  assert.equal(malo.status, 400);
+  const pasaMax = await api('POST', '/api/admin/lotteries', {
+    token: S.admin, body: { name: 'Mala 2', maxCloseTime: '12:00', schedule: [0, 1, 2, 3, 4, 5, 6].map(() => day(true)) },
+  });
+  assert.equal(pasaMax.status, 400);
+
+  // Lotería que no juega hoy: no sale en el POS y no se puede vender
+  const hoyNo = await api('POST', '/api/admin/lotteries', {
+    token: S.admin, body: { name: 'Real T.', abbr: 'qr', sort: 5, schedule, allowEmergency: true },
+  });
+  assert.equal(hoyNo.status, 201);
+  assert.equal(hoyNo.lottery.id, 'real-t');
+  assert.equal(hoyNo.lottery.abbr, 'QR');
+  assert.equal(hoyNo.lottery.plays_today, false);
+  let boot = await api('GET', '/api/pos/bootstrap', { token: S.pos });
+  assert.ok(!boot.lotteries.some((l) => l.id === 'real-t'));
+  assert.equal((await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'real-t', number: '12', amount: 5 }] } })).status, 400);
+
+  // Editar: ahora juega todos los días y solo acepta palé
+  const ed = await api('PUT', '/api/admin/lotteries/real-t', {
+    token: S.admin, body: { schedule: [0, 1, 2, 3, 4, 5, 6].map(() => day(true)), productUnique: 'pale' },
+  });
+  assert.equal(ed.status, 200);
+  assert.equal(ed.lottery.open_now, true);
+  assert.equal(ed.lottery.close_today, '23:58');
+  boot = await api('GET', '/api/pos/bootstrap', { token: S.pos });
+  assert.equal(boot.lotteries.find((l) => l.id === 'real-t').onlyType, 'pale');
+  const quiniela = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'real-t', number: '12', amount: 5 }] } });
+  assert.equal(quiniela.status, 400);
+  const pale = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'real-t', number: '1234', amount: 5 }] } });
+  assert.equal(pale.status, 201);
+
+  // Cierre de emergencia: bloquea la venta hoy; al reabrir se puede vender otra vez
+  const cerr = await api('POST', '/api/admin/lotteries/real-t/emergency', { token: S.admin, body: { closed: true } });
+  assert.equal(cerr.lottery.emergency_today, true);
+  assert.equal(cerr.lottery.open_now, false);
+  assert.equal((await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'real-t', number: '1235', amount: 5 }] } })).status, 400);
+  assert.equal((await api('POST', '/api/admin/lotteries/real-t/emergency', { token: S.adminB, body: { closed: false } })).status, 403);
+  const reab = await api('POST', '/api/admin/lotteries/real-t/emergency', { token: S.admin, body: { closed: false } });
+  assert.equal(reab.lottery.open_now, true);
+
+  // Si no permite cierre de emergencia, se rechaza
+  await api('PUT', '/api/admin/lotteries/real-t', { token: S.admin, body: { allowEmergency: false } });
+  assert.equal((await api('POST', '/api/admin/lotteries/real-t/emergency', { token: S.admin, body: { closed: true } })).status, 400);
+});
+
+test('loterías: no se repite el nombre', async () => {
+  const r = await api('POST', '/api/admin/lotteries', { token: S.admin, body: { name: 'real t.', closeTime: '10:00' } });
+  assert.equal(r.status, 400);
+});
