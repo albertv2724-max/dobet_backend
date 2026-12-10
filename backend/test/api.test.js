@@ -665,6 +665,7 @@ test('reporte de resumen de ventas: venta, comisión, supervisor, premios y resu
   assert.equal((await api('GET', '/api/admin/reports/sales-summary?from=2026-12-10&to=2026-12-01', { token: S.admin })).status, 400);
 });
 
+const r10 = (n) => Math.round(n * 100) / 100;
 test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cuadres', async () => {
   const today = S.today;
   const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Balance' } });
@@ -686,7 +687,8 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   let br = await api('GET', `/api/admin/balance/branches?date=${today}&groupId=${g.group.id}`, { token: S.admin });
   let b = br.rows.find((x) => x.code === '601');
   assert.equal(b.sales, 1000);
-  assert.equal(b.received, 600);
+  assert.equal(b.paid, 600);     // la banca le entregó 600 al custodio
+  assert.equal(b.received, 0);
   assert.equal(b.balance, 400);
 
   // custodio: recibido 600
@@ -742,4 +744,41 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   const hack = await api('POST', '/api/admin/balance/transfers', { token: S.adminB, body: { fromKind: 'caja', fromId: caja.account.id, toKind: 'empleado', toId: emp.employee.id, amount: 1 } });
   assert.equal(hack.status, 404);
   assert.equal((await api('GET', `/api/admin/balance/accounts?date=${today}`, { token: S.adminB })).rows.length, 0);
+
+  // ticket ganador sin pagar: sale en "Vnt. Ticket Pend." y se queda sumado al balance hasta que se paga
+  // la opción viene apagada: se activa en Grupos Admin
+  await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { config: { adminConfig: { showPendingTickets: 'Si' } } } });
+  const win = await api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'rep-lot', number: '11', amount: 10 }] } });
+  assert.equal(win.status, 201);
+  const res = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'rep-lot', b1: '11', b2: '22', b3: '34' } });
+  assert.equal(res.status, 200);
+  const premio = (await api('GET', `/api/pos/tickets/${win.ticket.serial}`, { token: pos })).ticket.prizeTotal;
+  assert.ok(premio > 0);
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].showPending, true);
+  assert.equal(br.rows[0].pendingSales, premio);
+  assert.equal(br.rows[0].balance, 10);
+  const pay = await api('POST', `/api/pos/tickets/${win.ticket.serial}/pay`, { token: pos });
+  assert.equal(pay.status, 200);
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].pendingSales, 0);
+  assert.equal(br.rows[0].balance, 10 - premio);
+
+  // el cobrador le lleva dinero a la banca que perdió: Recibido suma y el balance vuelve a 0
+  await api('POST', '/api/collector/moves', { token: cl.token, body: { action: 'entrega', bancaId: nb.banca.id, amount: premio - 10 } });
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].received, premio - 10);
+  assert.equal(br.rows[0].balance, 0);
+
+  // con la opción apagada, un premio sin pagar no sale en la columna ni se suma
+  await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { config: { adminConfig: { showPendingTickets: 'No' } } } });
+  const win2 = await api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'pagos-lot', number: '11', amount: 10 }] } });
+  assert.equal(win2.status, 201);
+  await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'pagos-lot', b1: '11', b2: '22', b3: '36' } });
+  const premio2 = (await api('GET', `/api/pos/tickets/${win2.ticket.serial}`, { token: pos })).ticket.prizeTotal;
+  assert.ok(premio2 > 0);
+  br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].showPending, false);
+  assert.equal(br.rows[0].pendingSales, 0);
+  assert.equal(br.rows[0].balance, r10(10 - premio2));
 });

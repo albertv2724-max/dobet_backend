@@ -1921,9 +1921,8 @@
             <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
                 <h3 class="font-extrabold uppercase text-[#0038A8]">Configuración Administrativa de Grupos</h3>
                 <form onsubmit="handleSaveGrupoAdminConfig(event)" class="space-y-3">
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div><label class="block font-bold mb-1">Grupo</label><select id="adm-grp-select" onchange="loadGrupoAdminConfigIntoForm()" class="w-full px-3 py-2 rounded-lg border bg-slate-50 font-bold"></select></div>
-                        <div><label class="block font-bold mb-1">Días Tickers Pend.</label><select id="adm-grp-pend-days" class="w-full px-3 py-2 rounded-lg border bg-slate-50 font-mono"><option value="00">00</option><option value="07">07</option><option value="15">15</option><option value="30">30</option></select></div>
                         <div><label class="block font-bold mb-1">Cuenta</label><select id="adm-grp-account" class="w-full px-3 py-2 rounded-lg border bg-slate-50 font-bold"></select></div>
                     </div>
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1935,6 +1934,7 @@
                         <div><label class="block font-bold mb-1">Código Externo</label><input type="text" id="adm-grp-ext-code" class="w-full px-3 py-2 rounded-lg border font-mono"></div>
                         <div><label class="block font-bold mb-1">Recibir en Cuadre</label><select id="adm-grp-rec-cuadre" class="w-full px-3 py-2 rounded-lg border"><option value="No">No</option><option value="Si">Si</option></select></div>
                         <div><label class="block font-bold mb-1">No. Cía. Externa</label><input type="number" id="adm-grp-ext-comp" value="0" class="w-full px-3 py-2 rounded-lg border font-mono"></div>
+                        <div><label class="block font-bold mb-1">Ticket Pend. en Balance</label><select id="adm-grp-show-pend" class="w-full px-3 py-2 rounded-lg border"><option value="No">No</option><option value="Si">Si</option></select></div>
                     </div>
                     <div class="flex flex-wrap items-end justify-between gap-2">
                         <div class="w-full sm:w-64"><label class="block font-bold mb-1">Flujo Cuadre</label><select id="adm-grp-flujo" class="w-full px-3 py-2 rounded-lg border"><option value="">Seleccionar...</option><option value="Diario Automático">Diario Automático</option></select></div>
@@ -3948,11 +3948,11 @@
             const g = db.groups.find(x => x.id === gId);
             if (!g) return;
             const cfg = g.adminConfig || {};
-            document.getElementById('adm-grp-pend-days').value = cfg.pendingDays || '00';
             if (cfg.account && [...document.getElementById('adm-grp-account').options].some(o => o.value === cfg.account)) {
                 document.getElementById('adm-grp-account').value = cfg.account;
             }
             document.getElementById('adm-grp-val-cuadre').value = cfg.validateDayCuadre || 'No';
+            document.getElementById('adm-grp-show-pend').value = cfg.showPendingTickets || 'No';
             document.getElementById('adm-grp-val-prepago').value = cfg.validatePrePay || 'No';
             document.getElementById('adm-grp-desembolso').value = cfg.allowDisbursement || 'No';
             document.getElementById('adm-grp-benefit').value = cfg.benefitProfile || '';
@@ -3969,9 +3969,9 @@
             const g = db.groups.find(x => x.id === gId);
             if (!g) return;
             g.adminConfig = {
-                pendingDays: document.getElementById('adm-grp-pend-days').value,
                 account: document.getElementById('adm-grp-account').value,
                 validateDayCuadre: document.getElementById('adm-grp-val-cuadre').value,
+                showPendingTickets: document.getElementById('adm-grp-show-pend').value,
                 validatePrePay: document.getElementById('adm-grp-val-prepago').value,
                 allowDisbursement: document.getElementById('adm-grp-desembolso').value,
                 benefitProfile: document.getElementById('adm-grp-benefit').value,

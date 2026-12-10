@@ -248,7 +248,7 @@
     } else {
       const base = {
         adminSucursalesEnabled: true,
-        adminConfig: { pendingDays: '00', account: '', validateDayCuadre: 'No', validatePrePay: 'No', allowDisbursement: 'No', benefitProfile: '', status: p.status, externalCode: '', receiveInCuadre: 'No', externalCompanyNo: 0, cuadreFlow: '' },
+        adminConfig: { account: '', validateDayCuadre: 'No', validatePrePay: 'No', allowDisbursement: 'No', benefitProfile: '', status: p.status, externalCode: '', receiveInCuadre: 'No', externalCompanyNo: 0, cuadreFlow: '', showPendingTickets: 'No' },
       };
       ok = await act(() => api('/groups', { method: 'POST', body: groupBody(p, base) }), 'Grupo creado.');
     }
@@ -266,10 +266,11 @@
     const g = db.groups.find((x) => x.id === val('adm-grp-select'));
     if (!g) return;
     const adminConfig = {
-      pendingDays: val('adm-grp-pend-days'), account: val('adm-grp-account'), validateDayCuadre: val('adm-grp-val-cuadre'),
+      account: val('adm-grp-account'), validateDayCuadre: val('adm-grp-val-cuadre'),
       validatePrePay: val('adm-grp-val-prepago'), allowDisbursement: val('adm-grp-desembolso'), benefitProfile: val('adm-grp-benefit'),
       status: val('adm-grp-status'), externalCode: val('adm-grp-ext-code').trim(), receiveInCuadre: val('adm-grp-rec-cuadre'),
       externalCompanyNo: parseInt(val('adm-grp-ext-comp'), 10) || 0, cuadreFlow: val('adm-grp-flujo'),
+      showPendingTickets: val('adm-grp-show-pend'),
     };
     saveGroupConfig(g, { adminConfig }, `Configuración administrativa guardada para ${g.name}.`);
   };
