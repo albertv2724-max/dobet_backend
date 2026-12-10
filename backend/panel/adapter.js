@@ -689,6 +689,7 @@
     if (key === 'limites') loadLimitList();
     if (key === 'comisiones') loadCommissionList();
     if (key === 'pagos') loadPayoutList();
+    if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
   // ------------------------------------------------------------------ comisiones y pagos
@@ -928,6 +929,111 @@
   };
   window.showPayoutUsage = function () { if (pyId) gbOpen(pyId, 'view', val('py-name')); };
   window.assignPayout = function (id, name) { gbOpen(id, 'assign', name); };
+
+  // ------------------------------------------------------------------ Reporte de Resumen de Ventas
+  let rvData = null;
+  const rvMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rvDmy = (isoD) => isoD.split('-').reverse().join('-');
+  // En la fila azul del total general los negativos van en blanco (rojo no se lee sobre azul)
+  const rvCell = (n, bold, onBlue) => `<td class="px-2 py-1.5 text-right font-mono whitespace-nowrap ${n < 0 && !onBlue ? 'text-[#CE1126]' : ''} ${bold ? 'font-bold' : ''}">${rvMoney(n)}</td>`;
+
+  window.rvFillBancas = function () {
+    const g = val('rv-group');
+    const list = db.bancas.filter((b) => !g || g === 'ALL' || b.groupId === g);
+    $('rv-banca').innerHTML = '<option value="ALL">Todas</option>' + list.map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
+  };
+  function rvInit() {
+    const cur = { g: val('rv-group'), r: val('rv-route') };
+    $('rv-group').innerHTML = '<option value="ALL">Todos</option>' + db.groups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+    $('rv-route').innerHTML = '<option value="ALL">Todos</option>' + db.routes.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+    if (cur.g) $('rv-group').value = cur.g;
+    if (cur.r) $('rv-route').value = cur.r;
+    window.rvFillBancas();
+    const today = window.__serverToday || iso(new Date());
+    if (!val('rv-from')) $('rv-from').value = today;
+    if (!val('rv-to')) $('rv-to').value = today;
+  }
+
+  function rvRender(d) {
+    const head = `
+      <tr class="text-[11px]">
+        <th rowspan="2" class="px-2 py-1.5 text-left bg-slate-100 border border-slate-300">Banca</th>
+        <th colspan="6" class="px-2 py-1 bg-[#e6ecf8] text-[#0038A8] border border-slate-300">Lotería</th>
+        <th colspan="3" class="px-2 py-1 bg-[#0038A8] text-white border border-slate-300">Recargas</th>
+        <th rowspan="2" class="px-2 py-1.5 text-right bg-slate-100 border border-slate-300">Resultado Total</th>
+      </tr>
+      <tr class="text-[11px] bg-slate-100">
+        ${['Venta', 'Comisión', 'Com. Sup.', 'Neto', 'Premios', 'Resultado', 'Venta', 'Comisión', 'Neto'].map((c) => `<th class="px-2 py-1 text-right border border-slate-300">${c}</th>`).join('')}
+      </tr>`;
+    const row = (b, cls = '') => {
+      const blue = cls.includes('bg-[#0038A8]');
+      const c = (n, bold) => rvCell(n, bold, blue);
+      return `<tr class="${cls}">
+        <td class="px-2 py-1.5 ${cls ? 'font-bold' : ''}">${b.code ? `${esc(b.code)} - ` : ''}${esc(b.name)}</td>
+        ${c(b.sales, cls)}${c(b.commission, cls)}${c(b.supCommission, cls)}${c(b.net, cls)}${c(b.prizes, cls)}${c(b.result, cls)}
+        ${c(b.recharge.sales, cls)}${c(b.recharge.commission, cls)}${c(b.recharge.net, cls)}${c(b.total, true)}
+      </tr>`;
+    };
+    const body = d.groups.map((g) => `
+      <tr class="bg-white"><td colspan="11" class="px-2 pt-3 pb-1 font-extrabold text-[#0038A8]">${esc(g.name)}
+        <span class="float-right text-slate-700 font-bold">Total de Bancas: (${g.bancas.length})</span></td></tr>
+      ${g.bancas.map((b) => row(b)).join('')}
+      ${row({ name: `Total ${g.name}`, ...g.totals }, 'bg-[#e6ecf8]')}`).join('');
+    const gen = new Date(d.generatedAt).toLocaleString('es-DO', { hour12: true });
+    $('rv-report').innerHTML = `
+      <div class="flex items-start justify-between gap-4 mb-3">
+        <div>
+          <div class="text-3xl font-black tracking-tight"><span class="text-[#0038A8]">DO</span><span class="text-[#CE1126]">bet</span></div>
+          <div class="text-xs text-slate-500">${esc(d.consortium)}</div>
+        </div>
+        <div class="text-right text-xs text-slate-600">Fecha/Hora ${esc(gen)}</div>
+      </div>
+      <h3 class="text-lg font-extrabold">Resumen de Ventas</h3>
+      <div class="text-sm font-bold mb-3">${rvDmy(d.from)} al ${rvDmy(d.to)}</div>
+      ${d.groups.length ? `<table class="w-full text-xs border-collapse min-w-[900px]">
+        <thead>${head}</thead>
+        <tbody class="divide-y divide-slate-200">${body}
+          ${row({ name: 'TOTAL GENERAL', ...d.totals }, 'bg-[#0038A8] text-white')}
+        </tbody></table>` : '<p class="text-slate-500 py-6 text-center">No hay ventas en ese rango.</p>'}
+      <p class="mt-3 text-[10px] text-slate-500">Neto = Venta − Comisión − Com. Sup. · Resultado = Neto − Premios · Tickets anulados no cuentan.</p>`;
+    $('rv-report').classList.remove('hidden');
+  }
+
+  async function rvLoad() {
+    const qs = new URLSearchParams({
+      from: val('rv-from'), to: val('rv-to'), groupId: val('rv-group'), bancaId: val('rv-banca'), routeId: val('rv-route'),
+    });
+    try {
+      rvData = await api(`/reports/sales-summary?${qs}`);
+      rvRender(rvData);
+      return true;
+    } catch (err) { toast(err.message, 'error'); return false; }
+  }
+  window.rvView = async function () { if (await rvLoad()) $('rv-report').scrollIntoView({ behavior: 'smooth' }); };
+  window.rvPrint = async function () {
+    if (!rvData && !(await rvLoad())) return;
+    document.body.classList.add('print-report');
+    window.print();
+    setTimeout(() => document.body.classList.remove('print-report'), 500);
+  };
+  window.rvSave = async function () {
+    if (!rvData && !(await rvLoad())) return;
+    const d = rvData;
+    const cols = ['Grupo', 'Banca', 'Venta', 'Comisión', 'Com. Sup.', 'Neto', 'Premios', 'Resultado', 'Recargas Venta', 'Recargas Comisión', 'Recargas Neto', 'Resultado Total'];
+    const line = (g, b) => [g, b, d0(b.sales), d0(b.commission), d0(b.supCommission), d0(b.net), d0(b.prizes), d0(b.result), 0, 0, 0, d0(b.total)];
+    function d0(n) { return Number(n || 0).toFixed(2); }
+    const rows = [cols];
+    d.groups.forEach((g) => {
+      g.bancas.forEach((b) => rows.push([g.name, `${b.code} - ${b.name}`, ...line('', b).slice(2)]));
+      rows.push([g.name, 'TOTAL GRUPO', ...line('', g.totals).slice(2)]);
+    });
+    rows.push(['', 'TOTAL GENERAL', ...line('', d.totals).slice(2)]);
+    const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `Resumen de Ventas ${rvDmy(d.from)} al ${rvDmy(d.to)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+  };
 
   async function putResult(lotId, b1, b2, b3) {
     const date = selectedBoardDateIso || iso(window.getMasterDateObject());

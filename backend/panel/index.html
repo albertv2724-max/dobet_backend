@@ -62,7 +62,13 @@
             body * { visibility: hidden !important; }
             #printable-area, #printable-area * { visibility: visible !important; }
             #printable-area { position: fixed; left: 0; top: 0; width: 100%; }
+            /* Reportes: solo se imprime la hoja del reporte */
+            body.print-report #rv-report, body.print-report #rv-report * { visibility: visible !important; }
+            body.print-report #rv-report { position: absolute; left: 0; top: 0; width: 100%; border: 0 !important; box-shadow: none !important; }
+            body.print-report #dobet-consortium-badge { display: none !important; }
+            body.print-report { background: #fff !important; }
         }
+        @page { margin: 10mm; }
     </style>
 </head>
 <body class="text-slate-800 antialiased min-h-screen flex flex-col overflow-x-hidden">
@@ -366,6 +372,19 @@
                             <span class="text-[10px] text-slate-500">Cobros, entregas y gastos</span>
                         </button>
                     </div>
+                </div>
+            </div>
+
+            <!-- Bloque Reportes -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                <h2 class="text-xs font-black uppercase tracking-wider text-[#0038A8] border-b border-slate-100 pb-2">
+                    <i class="fa-solid fa-file-lines mr-1.5"></i> Reportes
+                </h2>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <button type="button" onclick="openSubmenuPage('reporte-ventas')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <strong class="block text-[#0038A8]">Resumen de Ventas</strong>
+                        <span class="text-[10px] text-slate-500">Venta, comisión, premios y resultado</span>
+                    </button>
                 </div>
             </div>
 
@@ -1986,6 +2005,32 @@
             <div id="manejo-tx-list" class="space-y-1.5"></div>
         </section>
 
+        <!-- REPORTE DE RESUMEN DE VENTAS -->
+        <section id="sec-reporte-ventas" class="subpage-view hidden space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-3xl mx-auto text-sm">
+                <h2 class="text-2xl font-semibold text-[#CE1126] mb-4">Reporte de Resumen de Ventas</h2>
+                <div class="grid grid-cols-[100px_1fr] sm:grid-cols-[110px_1fr_110px_1fr] gap-x-3 gap-y-3 items-center">
+                    <label for="rv-group">Grupo</label>
+                    <select id="rv-group" onchange="rvFillBancas()" class="h-10 px-2 border border-slate-300 bg-white w-full sm:col-span-3"></select>
+                    <label for="rv-banca">Banca</label>
+                    <select id="rv-banca" class="h-10 px-2 border border-slate-300 bg-white w-full sm:col-span-3"></select>
+                    <label for="rv-from">Fecha Desde</label>
+                    <input id="rv-from" type="date" class="h-10 px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                    <label for="rv-to">Fecha Hasta</label>
+                    <input id="rv-to" type="date" class="h-10 px-2 border border-slate-300 bg-slate-50 font-semibold w-full min-w-0">
+                    <label for="rv-route">Ruta</label>
+                    <select id="rv-route" class="h-10 px-2 border border-slate-300 bg-white w-full sm:col-span-3"></select>
+                </div>
+                <div class="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-xl mx-auto">
+                    <button type="button" onclick="rvView()" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Ver</button>
+                    <button type="button" onclick="rvPrint()" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Imprimir</button>
+                    <button type="button" onclick="rvSave()" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar (Excel)</button>
+                    <button type="button" onclick="goHomeMenu()" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
+            </div>
+            <div id="rv-report" class="hidden bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 overflow-x-auto"></div>
+        </section>
+
         <section id="sec-reportes" class="subpage-view hidden bg-white rounded-2xl border border-slate-200 overflow-hidden text-xs">
             <div class="bg-[#0038A8] text-white px-4 py-2.5 font-extrabold uppercase">Consolidado del Consorcio</div>
             <div id="reportes-summary-table" class="overflow-x-auto"></div>
@@ -2686,7 +2731,8 @@
                 'tipos-gastos': ['Administrativo', 'Tipos de Gastos'],
                 'autorizar-gasto': ['Administrativo', 'Autorizar Gasto'],
                 'manejo-transacciones': ['Administrativo', 'Manejo de Transacciones'],
-                'reportes': ['Reportes', 'Consolidado']
+                'reportes': ['Reportes', 'Consolidado'],
+                'reporte-ventas': ['Reportes', 'Resumen de Ventas']
             };
             const [p, c] = labels[key] || ['DObet', key];
             document.getElementById('crumb-parent').textContent = p;
