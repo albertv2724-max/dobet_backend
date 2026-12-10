@@ -1190,6 +1190,15 @@
     });
   };
 
+  // ------------------------------------------------------------------ reportes en preparación
+  window.openPendingReport = function (name) {
+    window.openSubmenuPage('reporte-pendiente');
+    $('rp-title').textContent = name;
+    const crumb = $('crumb-child');
+    if (crumb) crumb.textContent = name;
+    window.scrollTo(0, 0);
+  };
+
   // ------------------------------------------------------------------ Reporte de Resumen de Ventas
   let rvData = null;
   const rvMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

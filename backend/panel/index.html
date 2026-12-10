@@ -385,6 +385,10 @@
                     <i class="fa-solid fa-file-lines mr-1.5"></i> Reportes
                 </h2>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <button type="button" onclick="openSubmenuPage('reportes-menu')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <strong class="block text-[#0038A8]">Todos los Reportes</strong>
+                        <span class="text-[10px] text-slate-500">Lotería y administrativos</span>
+                    </button>
                     <button type="button" onclick="openSubmenuPage('reporte-ventas')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                         <strong class="block text-[#0038A8]">Resumen de Ventas</strong>
                         <span class="text-[10px] text-slate-500">Venta, comisión, premios y resultado</span>
@@ -2069,6 +2073,151 @@
             <div id="manejo-tx-list" class="space-y-1.5"></div>
         </section>
 
+        <!-- MENÚ DE REPORTES -->
+        <section id="sec-reportes-menu" class="subpage-view hidden">
+            <div class="grid lg:grid-cols-2 gap-4 max-w-6xl mx-auto items-start">
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                    <h3 class="px-4 py-3 text-lg font-semibold text-[#CE1126] border-b border-slate-200">Lotería</h3>
+                    <div class="divide-y divide-slate-100 text-sm">
+                        <button type="button" onclick="openPendingReport('Detalle de Jugadas F10')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Detalle de Jugadas F10</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openSubmenuPage('reporte-ventas')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido de Ventas</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Sucursales con Pérdidas')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Sucursales con Pérdidas</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Tickets')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Tickets</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Tickets Pagados')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Tickets Pagados</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Tickets Pagados en Otra Sucursal')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Tickets Pagados en Otra Sucursal</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Tickets Pendientes de Pago')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Tickets Pendientes de Pago</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Detallados de Ventas por Día')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Detallados de Ventas por Día</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Resumen de Ventas por Ruta de Recolección')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Resumen de Ventas por Ruta de Recolección</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Resumen de Ventas de Supervisor')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Resumen de Ventas de Supervisor</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Bancas Límites')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Bancas Límites</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Resumido de Ventas (Multi Grupo)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido de Ventas (Multi Grupo)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Resumido General (Multi)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido General (Multi)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Resumido General')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido General</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Detallado Ventas por Día (Multi Grupo)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Detallado Ventas por Día (Multi Grupo)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Grupo de Banca')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Grupo de Banca</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Sucursales (Bancas)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Sucursales (Bancas)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Resumen Ventas por Ruta Recolección (Multi Grupo)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Resumen Ventas por Ruta Recolección (Multi Grupo)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                    <h3 class="px-4 py-3 text-lg font-semibold text-[#CE1126] border-b border-slate-200">Administrativos</h3>
+                    <div class="divide-y divide-slate-100 text-sm">
+                        <button type="button" onclick="openPendingReport('Reporte Administrativo Balance al Corte')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance al Corte</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Administrativo Balance por Día')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance por Día</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Administrativo Transacciones')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Transacciones</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Administrativo Balance por Día Actual')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance por Día Actual</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Administrativo de Cuadre de Custodios')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo de Cuadre de Custodios</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Administrativo Mayor General Cuenta')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Mayor General Cuenta</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Estado de Resultado')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Estado de Resultado</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte Transacciones Anuladas')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte Transacciones Anuladas</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Estado de Resultados MAD')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Estado de Resultados MAD</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Monitoreo de Custodios')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Monitoreo de Custodios</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                        <button type="button" onclick="openPendingReport('Reporte de Gastos')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                            <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Gastos</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- REPORTE EN PREPARACIÓN -->
+        <section id="sec-reporte-pendiente" class="subpage-view hidden">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
+                <div id="rp-title" class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Reporte</div>
+                <div class="p-8 text-center">
+                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
+                    <p class="font-bold text-slate-800">Reporte en preparación</p>
+                    <p class="text-xs text-slate-500 mt-1">Aquí irán los filtros y el resultado de este reporte.</p>
+                    <button type="button" onclick="openSubmenuPage('reportes-menu')" class="mt-5 px-5 py-2 bg-[#CE1126] text-white font-semibold">Regresar</button>
+                </div>
+            </div>
+        </section>
+
         <!-- REPORTE DE RESUMEN DE VENTAS -->
         <section id="sec-reporte-ventas" class="subpage-view hidden space-y-4">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-3xl mx-auto text-sm">
@@ -2089,7 +2238,7 @@
                     <button type="button" onclick="rvView()" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Ver</button>
                     <button type="button" onclick="rvPrint()" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Imprimir</button>
                     <button type="button" onclick="rvSave()" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar (Excel)</button>
-                    <button type="button" onclick="goHomeMenu()" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                    <button type="button" onclick="openSubmenuPage('reportes-menu')" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
                 </div>
             </div>
             <div id="rv-report" class="hidden bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 overflow-x-auto"></div>
@@ -2797,7 +2946,9 @@
                 'autorizar-gasto': ['Administrativo', 'Autorizar Gasto'],
                 'manejo-transacciones': ['Administrativo', 'Manejo de Transacciones'],
                 'reportes': ['Reportes', 'Consolidado'],
-                'reporte-ventas': ['Reportes', 'Resumen de Ventas']
+                'reporte-ventas': ['Reportes', 'Resumen de Ventas'],
+                'reportes-menu': ['Reportes', 'Todos los Reportes'],
+                'reporte-pendiente': ['Reportes', 'Reporte']
             };
             const [p, c] = labels[key] || ['DObet', key];
             document.getElementById('crumb-parent').textContent = p;
