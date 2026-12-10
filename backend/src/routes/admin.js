@@ -42,6 +42,7 @@ const OWN = {
   bancas: 'select 1 from bancas where id = $1 and consortium_id = $2',
   terminals: 'select 1 from terminals t join bancas b on b.id = t.banca_id where t.id = $1 and b.consortium_id = $2',
   collectors: 'select 1 from collectors where id = $1 and consortium_id = $2',
+  custodian_groups: 'select 1 from custodian_groups where id = $1 and consortium_id = $2',
   moves: 'select 1 from collector_moves m join collectors c on c.id = m.collector_id where m.id = $1 and c.consortium_id = $2',
 };
 async function own(kind, rawId, cid, c = { query: q }) {
@@ -1346,7 +1347,7 @@ r.get('/balance/custodians', h(async (req, res) => {
          from collector_moves where status = 'approved' and business_date <= $2 group by 1
      ), t as (${TRANSFER_SUMS('custodio')})
      select c.id, c.name, c.token,
-            case c.kind when 'vendedor' then 'Vendedores' when 'rifero' then 'Riferos' else coalesce(g.name, 'Default') end as grp,
+            case c.kind when 'vendedor' then 'Vendedores' when 'rifero' then 'Riferos' else coalesce(cg.name, g.name, 'Default') end as grp,
             coalesce(m.rec, 0) + coalesce(t.din, 0) as received,
             coalesce(m.pag, 0) + coalesce(t.dout, 0) as paid,
             coalesce(m.gas, 0) as expenses,
@@ -1354,11 +1355,12 @@ r.get('/balance/custodians', h(async (req, res) => {
        from collectors c
        left join routes r on r.id = c.route_id
        left join groups g on g.id = r.group_id
+       left join custodian_groups cg on cg.id = c.custodian_group_id
        left join m on m.collector_id = c.id
        left join t on t.id = c.id
       where c.consortium_id = $1 and c.kind = any($3::text[])
         and ($4::int is null or c.id = $4)
-        and ($5::text is null or (case c.kind when 'vendedor' then 'Vendedores' when 'rifero' then 'Riferos' else coalesce(g.name, 'Default') end) = $5)
+        and ($5::text is null or (case c.kind when 'vendedor' then 'Vendedores' when 'rifero' then 'Riferos' else coalesce(cg.name, g.name, 'Default') end) = $5)
       order by grp, c.name`,
     [req.cid, date, kinds, optInt(req.query.id), req.query.group && req.query.group !== 'ALL' ? String(req.query.group) : null],
   )).rows.map((x) => {
@@ -1622,6 +1624,140 @@ r.post('/riferos', h(async (req, res) => {
   )).rows[0];
   await audit(who(req), 'rifero.create', { id: row.id }, undefined, req.cid);
   res.status(201).json({ rifero: row });
+}));
+
+// ---------------------------------------------------------------- registro de responsables
+// Un solo registro para custodios/cobradores, vendedores, riferos, cajas y bancos.
+const RESP_PEOPLE = ['custodio', 'vendedor', 'rifero'];
+const RESP_ACCOUNTS = ['caja', 'banco'];
+const RESP_TYPES = [...RESP_PEOPLE, ...RESP_ACCOUNTS];
+const yesNo = (v, def) => (v === undefined || v === null || v === '' ? def : v === true || v === 'Si' || v === 'true');
+
+function parseRef(ref) {
+  const m = /^(custodio|vendedor|rifero|caja|banco)-(\d+)$/.exec(String(ref || ''));
+  if (!m) throw notFound();
+  return { kind: m[1], id: Number(m[2]), table: RESP_ACCOUNTS.includes(m[1]) ? 'cash_accounts' : 'collectors' };
+}
+async function newToken(c = { query: q }) {
+  for (let i = 0; i < 20; i++) {
+    const t = randomDigits(5);
+    const used = (await c.query('select 1 from collectors where token = $1 union all select 1 from cash_accounts where token = $1', [t])).rows[0];
+    if (!used) return t;
+  }
+  return randomDigits(5);
+}
+
+r.get('/custodian-groups', h(async (req, res) => {
+  res.json({ groups: (await q('select id, name from custodian_groups where consortium_id = $1 order by name', [req.cid])).rows });
+}));
+r.post('/custodian-groups', h(async (req, res) => {
+  const name = str(req.body.name, 'nombre', { max: 60 });
+  const row = (await q('select id, name from custodian_groups where consortium_id = $1 and lower(name) = lower($2)', [req.cid, name])).rows[0]
+    || (await q('insert into custodian_groups (consortium_id, name) values ($1,$2) returning id, name', [req.cid, name])).rows[0];
+  res.status(201).json({ group: row });
+}));
+
+r.get('/responsables', h(async (req, res) => {
+  const rows = (await q(
+    `select kind || '-' || id as ref, kind, name, coalesce(token, '') as token, active from collectors where consortium_id = $1
+     union all
+     select kind || '-' || id, kind, name, coalesce(token, ''), active from cash_accounts where consortium_id = $1
+     order by name, ref`, [req.cid],
+  )).rows;
+  res.json({ responsables: rows });
+}));
+
+r.get('/responsables/:ref', h(async (req, res) => {
+  const { kind, id, table } = parseRef(req.params.ref);
+  const x = table === 'collectors'
+    ? (await q(`select c.*, cg.name as custodian_group_name, r.name as route_name from collectors c
+                  left join custodian_groups cg on cg.id = c.custodian_group_id left join routes r on r.id = c.route_id
+                 where c.id = $1 and c.kind = $2 and c.consortium_id = $3`, [id, kind, req.cid])).rows[0]
+    : (await q('select * from cash_accounts where id = $1 and kind = $2 and consortium_id = $3', [id, kind, req.cid])).rows[0];
+  if (!x) throw notFound();
+  res.json({ responsable: {
+    ref: req.params.ref, kind, name: x.name, cedula: x.cedula || '', token: x.token || '', active: x.active,
+    externalCode: x.external_code || '', account: x.account || '', username: x.username || null,
+    routeId: x.route_id || null, custodianGroupId: x.custodian_group_id || null,
+    balanceLimit: Number(x.balance_limit || 0), allowExceed: !!x.allow_exceed, validateRoute: x.validate_route !== false,
+  } });
+}));
+
+async function respData(b, cid, isPeople) {
+  const d = {};
+  if (b.name !== undefined) d.name = str(b.name, 'descripción', { max: 100 });
+  if (b.cedula !== undefined) d.cedula = b.cedula ? String(b.cedula).replace(/[^\d-]/g, '').slice(0, 20) || null : null;
+  if (b.externalCode !== undefined) d.external_code = b.externalCode ? String(b.externalCode).slice(0, 40) : null;
+  if (b.account !== undefined) d.account = b.account ? String(b.account).slice(0, 60) : null;
+  if (b.active !== undefined) d.active = yesNo(b.active, true);
+  if (isPeople) {
+    if (b.routeId !== undefined) d.route_id = await ownOpt('routes', b.routeId, cid);
+    if (b.custodianGroupId !== undefined) d.custodian_group_id = await ownOpt('custodian_groups', b.custodianGroupId, cid);
+    if (b.balanceLimit !== undefined) d.balance_limit = num(b.balanceLimit, 'límite de balance', { min: 0, max: 1e9, def: 0, required: false });
+    if (b.allowExceed !== undefined) d.allow_exceed = yesNo(b.allowExceed, true);
+    if (b.validateRoute !== undefined) d.validate_route = yesNo(b.validateRoute, true);
+  }
+  return d;
+}
+
+r.post('/responsables', h(async (req, res) => {
+  const kind = String(req.body.kind || '');
+  if (!RESP_TYPES.includes(kind)) throw bad('Seleccione el tipo');
+  const people = RESP_PEOPLE.includes(kind);
+  const d = await respData(req.body, req.cid, people);
+  if (!d.name) throw bad('Indique la descripción');
+  const token = await newToken();
+  let out = { token };
+  if (people) {
+    const pin = randomDigits(6);
+    const username = `${kind === 'custodio' ? 'cob' : kind.slice(0, 3)}${randomDigits(6)}`;
+    const ins = insertSql('collectors', { ...d, kind, token, username, pin_hash: await hash(pin), consortium_id: req.cid });
+    const row = (await q(ins.text, ins.values)).rows[0];
+    out = { ...out, ref: `${kind}-${row.id}`, username, initialPin: pin };
+  } else {
+    const ins = insertSql('cash_accounts', { ...d, kind, token, consortium_id: req.cid });
+    const row = (await q(ins.text, ins.values)).rows[0];
+    out = { ...out, ref: `${kind}-${row.id}` };
+  }
+  await audit(who(req), 'responsable.create', { ref: out.ref }, undefined, req.cid);
+  res.status(201).json(out);
+}));
+
+r.put('/responsables/:ref', h(async (req, res) => {
+  const { kind, id, table } = parseRef(req.params.ref);
+  if (!(await q(`select 1 from ${table} where id = $1 and kind = $2 and consortium_id = $3`, [id, kind, req.cid])).rows[0]) throw notFound();
+  const d = await respData(req.body, req.cid, table === 'collectors');
+  // el tipo solo puede cambiar dentro de su misma familia (persona ↔ persona, caja ↔ banco)
+  if (req.body.kind && req.body.kind !== kind) {
+    const same = table === 'collectors' ? RESP_PEOPLE : RESP_ACCOUNTS;
+    if (!same.includes(req.body.kind)) throw bad('No se puede cambiar una persona a caja/banco ni al revés');
+    d.kind = req.body.kind;
+  }
+  if (!Object.keys(d).length) return res.json({ ok: true, ref: req.params.ref });
+  const s = updateSql(table, id, d);
+  await q(s.text, s.values);
+  await audit(who(req), 'responsable.update', { ref: req.params.ref, fields: Object.keys(d) }, undefined, req.cid);
+  res.json({ ok: true, ref: `${d.kind || kind}-${id}` });
+}));
+
+/** Eliminar: si ya tiene movimientos se desactiva para no perder el historial. */
+r.delete('/responsables/:ref', h(async (req, res) => {
+  const { kind, id, table } = parseRef(req.params.ref);
+  if (!(await q(`select 1 from ${table} where id = $1 and kind = $2 and consortium_id = $3`, [id, kind, req.cid])).rows[0]) throw notFound();
+  const tk = table === 'collectors' ? 'custodio' : 'caja';
+  const used = (await q(
+    `select 1 from transfers where consortium_id = $3 and ((from_kind = $2 and from_id = $1) or (to_kind = $2 and to_id = $1))
+     ${table === 'collectors' ? 'union all select 1 from collector_moves where collector_id = $1' : ''} limit 1`,
+    [id, tk, req.cid],
+  )).rows[0];
+  if (used) {
+    await q(`update ${table} set active = false where id = $1`, [id]);
+    await audit(who(req), 'responsable.deactivate', { ref: req.params.ref }, undefined, req.cid);
+    return res.json({ ok: true, deactivated: true });
+  }
+  await q(`delete from ${table} where id = $1`, [id]);
+  await audit(who(req), 'responsable.delete', { ref: req.params.ref }, undefined, req.cid);
+  res.json({ ok: true, deleted: true });
 }));
 
 // ---------------------------------------------------------------- consorcios (solo superadministrador)

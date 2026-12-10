@@ -691,6 +691,7 @@
     if (key === 'comisiones') loadCommissionList();
     if (key === 'pagos') loadPayoutList();
     if (key === 'monitorear-balance') window.setBalanceSubTab(balTab);
+    if (key === 'cobrador') window.respBack();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1434,14 +1435,81 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
-  const origRenderCob = window.renderCobradorSection;
-  window.renderCobradorSection = function () {
-    origRenderCob();
-    document.querySelectorAll('#cobradores-grid > div').forEach((card, i) => {
-      const c = db.cobradores[i];
-      const span = card.querySelector('span.block');
-      if (c && span) span.append(` • Usuario app: ${c.username}`);
-    });
+  // ------------------------------------------------------------------ registro de responsables
+  const RESP_KIND = { custodio: 'Custodio', caja: 'Caja', banco: 'Banco', vendedor: 'Vendedor', rifero: 'Rifero' };
+  let respList = []; let respRef = null;
+  window.renderCobradorSection = function () {};
+  async function respLoad() {
+    try { respList = (await api('/responsables')).responsables; } catch (err) { return toast(err.message, 'error'); }
+    $('resp-tbody').innerHTML = respList.map((x, i) => `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">
+        <td class="py-2.5 px-2.5 uppercase">${esc(x.name)} <span class="text-[10px] text-slate-500 normal-case">(${RESP_KIND[x.kind] || x.kind})</span></td>
+        <td class="py-2.5 px-2.5 font-mono">${esc(x.token)}</td>
+        <td class="py-2.5 px-2.5 text-center"><input type="checkbox" disabled ${x.active ? 'checked' : ''} class="accent-[#0038A8]"></td>
+        <td class="py-2.5 px-2.5 text-center"><button type="button" onclick="respOpen('${x.ref}')" title="Editar" class="text-[#0038A8] text-lg"><i class="fa-solid fa-circle-check"></i></button></td>
+      </tr>`).join('') || '<tr><td colspan="4" class="py-6 text-center text-slate-500">No hay registros.</td></tr>';
+  }
+  async function respGroups(sel) {
+    const gs = (await api('/custodian-groups')).groups;
+    $('resp-cgroup').innerHTML = '<option value="">Seleccionar...</option>' + gs.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+    if (sel) $('resp-cgroup').value = String(sel);
+  }
+  window.respKindChanged = function () {
+    const people = !['caja', 'banco'].includes(val('resp-kind'));
+    document.querySelectorAll('#resp-form-view .resp-people').forEach((el) => el.classList.toggle('hidden', !people));
+  };
+  window.respOpen = async function (ref) {
+    respRef = ref || null;
+    let x = { kind: '', name: '', cedula: '', account: '', balanceLimit: 0, allowExceed: null, validateRoute: null, routeId: null, custodianGroupId: null, active: null, token: '', externalCode: '' };
+    try {
+      if (ref) x = (await api(`/responsables/${ref}`)).responsable;
+      await respGroups(x.custodianGroupId);
+    } catch (err) { return toast(err.message, 'error'); }
+    $('resp-route').innerHTML = '<option value="">Seleccionar...</option>' + (db.routes || []).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+    const yn = (v) => (v === null || v === undefined ? '' : v ? 'Si' : 'No');
+    $('resp-kind').value = x.kind; $('resp-name').value = x.name; $('resp-cedula').value = x.cedula;
+    $('resp-limit').value = x.balanceLimit || 0; $('resp-exceed').value = yn(x.allowExceed); $('resp-valroute').value = yn(x.validateRoute);
+    $('resp-route').value = x.routeId ? String(x.routeId) : ''; $('resp-status').value = yn(x.active);
+    $('resp-token').value = x.token; $('resp-ext').value = x.externalCode;
+    $('resp-kind').disabled = false;
+    $('resp-del-btn').classList.toggle('hidden', !ref);
+    window.respKindChanged();
+    $('resp-list-view').classList.add('hidden'); $('resp-form-view').classList.remove('hidden');
+  };
+  window.respBack = function () { $('resp-form-view').classList.add('hidden'); $('resp-list-view').classList.remove('hidden'); respLoad(); };
+  window.respNewGroup = async function () {
+    const name = (prompt('Nombre del nuevo Grupo de Custodios:') || '').trim();
+    if (!name) return;
+    try { const g = (await api('/custodian-groups', { method: 'POST', body: { name } })).group; await respGroups(g.id); } catch (err) { toast(err.message, 'error'); }
+  };
+  window.respSave = async function () {
+    const kind = val('resp-kind'); const people = !['caja', 'banco'].includes(kind);
+    if (!kind) return toast('Seleccione el Tipo.', 'error');
+    if (!val('resp-name').trim()) return toast('Indique la Descripción.', 'error');
+    if (!val('resp-status')) return toast('Seleccione el Estatus.', 'error');
+    if (people && (!val('resp-exceed') || !val('resp-valroute'))) return toast('Seleccione Permitir Exceder y Validar Ruta en Cuadre.', 'error');
+    const body = { kind, name: val('resp-name').trim(), cedula: val('resp-cedula').trim(), account: val('resp-account'), active: val('resp-status'), externalCode: val('resp-ext').trim() };
+    if (people) Object.assign(body, { balanceLimit: Number(val('resp-limit')) || 0, allowExceed: val('resp-exceed'), validateRoute: val('resp-valroute'), routeId: val('resp-route') || null, custodianGroupId: val('resp-cgroup') || null });
+    try {
+      if (respRef) {
+        await api(`/responsables/${respRef}`, { method: 'PUT', body });
+        toast('Registro actualizado.', 'success');
+      } else {
+        const out = await api('/responsables', { method: 'POST', body });
+        if (out.username) showSecrets(`Registro creado: ${body.name}`, [{ Descripción: body.name, Token: out.token, 'Usuario (app)': out.username, 'PIN (app)': out.initialPin }]);
+        else toast(`Registro creado. Token: ${out.token}`, 'success');
+      }
+      await refresh();
+      window.respBack();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.respDelete = async function () {
+    if (!respRef || !confirm('¿Eliminar este registro? Si ya tiene movimientos solo se desactivará.')) return;
+    try {
+      const out = await api(`/responsables/${respRef}`, { method: 'DELETE' });
+      toast(out.deactivated ? 'Tiene movimientos: se desactivó para no perder el historial.' : 'Registro eliminado.', 'success');
+      await refresh();
+      window.respBack();
+    } catch (err) { toast(err.message, 'error'); }
   };
 
   async function postMoves(moves, okMsg) {

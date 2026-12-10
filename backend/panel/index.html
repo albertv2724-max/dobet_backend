@@ -361,7 +361,7 @@
                         </button>
                         <button type="button" onclick="openSubmenuPage('cobrador')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-slate-900">Cobrador</strong>
-                            <span class="text-[10px] text-slate-500">Token 2 a 5 dígitos</span>
+                            <span class="text-[10px] text-slate-500">Registro de Responsables</span>
                         </button>
                         <button type="button" onclick="openSubmenuPage('monitorear-balance')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitorear Balance</strong>
@@ -1946,17 +1946,43 @@
         </section>
 
         <!-- 13. COBRADOR -->
-        <section id="sec-cobrador" class="subpage-view hidden space-y-4 text-xs">
-            <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-                <h3 class="font-extrabold uppercase text-[#0038A8]">Cobradores y Token Diario (2 a 5 Dígitos)</h3>
-                <form onsubmit="handleCreateCobrador(event)" class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end">
-                    <input type="text" id="cob-name" placeholder="Nombre Cobrador *" required class="px-3 py-2 rounded-lg border font-bold">
-                    <select id="cob-route" required class="px-3 py-2 rounded-lg border bg-slate-50 font-bold"></select>
-                    <input type="text" id="cob-phone" placeholder="Teléfono" class="px-3 py-2 rounded-lg border">
-                    <input type="text" id="cob-token-manual" inputmode="numeric" maxlength="5" placeholder="Token 2-5 díg. (Opc.)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,5)" class="px-3 py-2 rounded-lg border font-mono font-bold">
-                    <button type="submit" class="py-2 px-4 rounded-lg bg-[#CE1126] text-white font-extrabold uppercase">Crear Cobrador</button>
-                </form>
-                <div id="cobradores-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2"></div>
+        <section id="sec-cobrador" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <!-- Lista -->
+                <div id="resp-list-view">
+                    <h2 class="text-xl font-semibold text-[#CE1126]">Registro de Responsables</h2>
+                    <button type="button" onclick="respOpen()" class="mt-1 mb-3 text-[#0038A8] font-bold"><i class="fa-solid fa-plus"></i> Crear Nuevo Registro</button>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm border border-slate-200">
+                            <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2.5 px-2.5 font-semibold">Descripción</th><th class="py-2.5 px-2.5 font-semibold">Token</th><th class="py-2.5 px-2.5 font-semibold text-center w-20">Estatus</th><th class="w-12"></th></tr></thead>
+                            <tbody id="resp-tbody"></tbody>
+                        </table>
+                    </div>
+                    <div class="text-center mt-4"><button type="button" onclick="goHomeMenu()" class="px-5 py-2.5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Regresar</button></div>
+                </div>
+                <!-- Formulario -->
+                <div id="resp-form-view" class="hidden">
+                    <h2 class="text-xl font-semibold text-[#CE1126] mb-2">Custodios</h2>
+                    <div class="grid grid-cols-[150px_minmax(0,1fr)] sm:grid-cols-[180px_minmax(0,1fr)] gap-x-3 gap-y-1 items-center max-w-3xl">
+                        <label class="py-2 text-slate-700 ">Cédula</label><div class=""><input type="text" id="resp-cedula" maxlength="13" class="w-full px-3 py-2 border border-slate-300 bg-white"></div>
+                        <label class="py-2 text-slate-700 ">Descripción</label><div class=""><input type="text" id="resp-name" maxlength="100" class="w-full px-3 py-2 border border-slate-300 bg-white"></div>
+                        <label class="py-2 text-slate-700 ">Tipo</label><div class=""><select id="resp-kind" onchange="respKindChanged()" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="">Seleccionar...</option><option value="custodio">Custodio / Cobrador</option><option value="caja">Caja</option><option value="banco">Banco</option><option value="vendedor">Vendedor</option><option value="rifero">Rifero</option></select></div>
+                        <label class="py-2 text-slate-700 ">Cta. Contable</label><div class=""><select id="resp-account" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="">Seleccionar...</option></select></div>
+                        <label class="py-2 text-slate-700 resp-people">LimiteBalance</label><div class="resp-people"><input type="number" id="resp-limit" min="0" step="0.01" value="0" class="w-32 px-3 py-2 border border-slate-300 bg-white font-mono"></div>
+                        <label class="py-2 text-slate-700 resp-people">Permitir Exceder</label><div class="resp-people"><select id="resp-exceed" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="">Seleccionar...</option><option value="Si">Si</option><option value="No">No</option></select></div>
+                        <label class="py-2 text-slate-700 resp-people">Validar Ruta en Cuadre</label><div class="resp-people"><select id="resp-valroute" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="">Seleccionar...</option><option value="Si">Si</option><option value="No">No</option></select></div>
+                        <label class="py-2 text-slate-700 resp-people">Ruta</label><div class="resp-people"><select id="resp-route" class="w-full px-3 py-2 border border-slate-300 bg-white"></select></div>
+                        <label class="py-2 text-slate-700 resp-people">Grupo de Custodios</label><div class="resp-people"><div class="flex gap-2"><select id="resp-cgroup" class="w-full px-3 py-2 border border-slate-300 bg-white"></select><button type="button" onclick="respNewGroup()" title="Nuevo grupo" class="px-3 border border-[#0038A8] text-[#0038A8]"><i class="fa-solid fa-plus"></i></button></div></div>
+                        <label class="py-2 text-slate-700 ">Estatus</label><div class=""><select id="resp-status" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="">Seleccionar...</option><option value="Si">Activo</option><option value="No">Inactivo</option></select></div>
+                        <label class="py-2 text-slate-700 ">Token</label><div class=""><input type="text" id="resp-token" readonly placeholder="Se genera al guardar" class="w-full px-3 py-2 border border-slate-300 bg-slate-100 font-mono"></div>
+                        <label class="py-2 text-slate-700 ">Código Externo Compañía</label><div class=""><input type="text" id="resp-ext" maxlength="40" class="w-full px-3 py-2 border border-slate-300 bg-white"></div>
+                    </div>
+                    <div class="mt-5 bg-slate-100 py-4 flex justify-center gap-3">
+                        <button type="button" onclick="respSave()" class="px-6 py-2.5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                        <button type="button" id="resp-del-btn" onclick="respDelete()" class="px-6 py-2.5 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Eliminar</button>
+                        <button type="button" onclick="respBack()" class="px-6 py-2.5 bg-white border border-[#0038A8] text-[#0038A8] font-semibold">Regresar</button>
+                    </div>
+                </div>
             </div>
         </section>
 
