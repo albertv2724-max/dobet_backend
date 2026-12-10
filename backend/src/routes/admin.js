@@ -1216,8 +1216,8 @@ r.put('/payouts/:id/assign', h(async (req, res) => {
  *  Venta      = venta bruta de las terminales (sin tickets anulados)
  *  Comisión   = % de la venta bruta según el registro de Comisiones de la banca
  *               (si no tiene: el del grupo; si no: el del registro de Pagos)
- *  Com. Sup.  = % de la venta bruta según la Comisión Supervisor del registro de Pagos
- *  Neto       = Venta − Comisión − Com. Sup.
+ *  Neto       = Venta − Comisión
+ *  (la comisión del supervisor va en el reporte del supervisor)
  *  Resultado  = Neto − Premios
  * Recargas todavía no existen: van en 0.
  */
@@ -1273,7 +1273,7 @@ r.get('/reports/sales-summary', h(async (req, res) => {
     const commission = r2(x.commission);
     const supCommission = r2(x.sup_commission);
     const prizes = r2(x.prizes);
-    const net = r2(sales - commission - supCommission);
+    const net = r2(sales - commission);
     const result = r2(net - prizes);
     const banca = {
       id: x.id, code: x.code, name: x.name,

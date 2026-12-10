@@ -958,24 +958,24 @@
     const head = `
       <tr class="text-[11px]">
         <th rowspan="2" class="px-2 py-1.5 text-left bg-slate-100 border border-slate-300">Banca</th>
-        <th colspan="6" class="px-2 py-1 bg-[#e6ecf8] text-[#0038A8] border border-slate-300">Lotería</th>
+        <th colspan="5" class="px-2 py-1 bg-[#e6ecf8] text-[#0038A8] border border-slate-300">Lotería</th>
         <th colspan="3" class="px-2 py-1 bg-[#0038A8] text-white border border-slate-300">Recargas</th>
         <th rowspan="2" class="px-2 py-1.5 text-right bg-slate-100 border border-slate-300">Resultado Total</th>
       </tr>
       <tr class="text-[11px] bg-slate-100">
-        ${['Venta', 'Comisión', 'Com. Sup.', 'Neto', 'Premios', 'Resultado', 'Venta', 'Comisión', 'Neto'].map((c) => `<th class="px-2 py-1 text-right border border-slate-300">${c}</th>`).join('')}
+        ${['Venta', 'Comisión', 'Neto', 'Premios', 'Resultado', 'Venta', 'Comisión', 'Neto'].map((c) => `<th class="px-2 py-1 text-right border border-slate-300">${c}</th>`).join('')}
       </tr>`;
     const row = (b, cls = '') => {
       const blue = cls.includes('bg-[#0038A8]');
       const c = (n, bold) => rvCell(n, bold, blue);
       return `<tr class="${cls}">
         <td class="px-2 py-1.5 ${cls ? 'font-bold' : ''}">${b.code ? `${esc(b.code)} - ` : ''}${esc(b.name)}</td>
-        ${c(b.sales, cls)}${c(b.commission, cls)}${c(b.supCommission, cls)}${c(b.net, cls)}${c(b.prizes, cls)}${c(b.result, cls)}
+        ${c(b.sales, cls)}${c(b.commission, cls)}${c(b.net, cls)}${c(b.prizes, cls)}${c(b.result, cls)}
         ${c(b.recharge.sales, cls)}${c(b.recharge.commission, cls)}${c(b.recharge.net, cls)}${c(b.total, true)}
       </tr>`;
     };
     const body = d.groups.map((g) => `
-      <tr class="bg-white"><td colspan="11" class="px-2 pt-3 pb-1 font-extrabold text-[#0038A8]">${esc(g.name)}
+      <tr class="bg-white"><td colspan="10" class="px-2 pt-3 pb-1 font-extrabold text-[#0038A8]">${esc(g.name)}
         <span class="float-right text-slate-700 font-bold">Total de Bancas: (${g.bancas.length})</span></td></tr>
       ${g.bancas.map((b) => row(b)).join('')}
       ${row({ name: `Total ${g.name}`, ...g.totals }, 'bg-[#e6ecf8]')}`).join('');
@@ -995,7 +995,7 @@
         <tbody class="divide-y divide-slate-200">${body}
           ${row({ name: 'TOTAL GENERAL', ...d.totals }, 'bg-[#0038A8] text-white')}
         </tbody></table>` : '<p class="text-slate-500 py-6 text-center">No hay ventas en ese rango.</p>'}
-      <p class="mt-3 text-[10px] text-slate-500">Neto = Venta − Comisión − Com. Sup. · Resultado = Neto − Premios · Tickets anulados no cuentan.</p>`;
+      <p class="mt-3 text-[10px] text-slate-500">Neto = Venta − Comisión · Resultado = Neto − Premios · Tickets anulados no cuentan.</p>`;
     $('rv-report').classList.remove('hidden');
   }
 
@@ -1019,8 +1019,8 @@
   window.rvSave = async function () {
     if (!rvData && !(await rvLoad())) return;
     const d = rvData;
-    const cols = ['Grupo', 'Banca', 'Venta', 'Comisión', 'Com. Sup.', 'Neto', 'Premios', 'Resultado', 'Recargas Venta', 'Recargas Comisión', 'Recargas Neto', 'Resultado Total'];
-    const line = (g, b) => [g, b, d0(b.sales), d0(b.commission), d0(b.supCommission), d0(b.net), d0(b.prizes), d0(b.result), 0, 0, 0, d0(b.total)];
+    const cols = ['Grupo', 'Banca', 'Venta', 'Comisión', 'Neto', 'Premios', 'Resultado', 'Recargas Venta', 'Recargas Comisión', 'Recargas Neto', 'Resultado Total'];
+    const line = (g, b) => [g, b, d0(b.sales), d0(b.commission), d0(b.net), d0(b.prizes), d0(b.result), 0, 0, 0, d0(b.total)];
     function d0(n) { return Number(n || 0).toFixed(2); }
     const rows = [cols];
     d.groups.forEach((g) => {

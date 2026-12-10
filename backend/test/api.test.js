@@ -653,10 +653,10 @@ test('reporte de resumen de ventas: venta, comisión, supervisor, premios y resu
   const b = grp.bancas.find((x) => x.code === '501');
   assert.equal(b.sales, 150);
   assert.equal(b.commission, 20);                  // 10% de 100 + 20% de 50
-  assert.equal(b.supCommission, 2);                // 2% de la quiniela
-  assert.equal(b.net, 128);
+  assert.equal(b.supCommission, 2);                // 2% de la quiniela (se guarda para el reporte del supervisor)
+  assert.equal(b.net, 130);                        // Venta − Comisión
   assert.equal(b.prizes, 6000);
-  assert.equal(b.result, -5872);
+  assert.equal(b.result, -5870);
   assert.equal(grp.totals.sales, 150);
 
   // otro consorcio no ve estas ventas; fechas invertidas = error
