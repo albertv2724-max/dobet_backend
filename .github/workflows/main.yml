@@ -27,7 +27,7 @@ jobs:
       - run: npm install
       - run: npm run build
       - run: npx cap sync android
-      - run: chmod +x gradlew
+      - run: chmod +x android/gradlew
 
       # APK de prueba (siempre)
       - run: ./gradlew assembleDebug
