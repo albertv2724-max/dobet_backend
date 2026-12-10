@@ -36,9 +36,9 @@ export async function businessDate(client = pool) {
   return r.rows[0].d;
 }
 
-export async function audit(actor, action, detail = null, client = pool) {
+export async function audit(actor, action, detail = null, client = pool, consortiumId = null) {
   await client.query(
-    'insert into audit_log (actor, action, detail) values ($1,$2,$3)',
-    [actor, action, detail ? JSON.stringify(detail) : null],
+    'insert into audit_log (actor, action, detail, consortium_id) values ($1,$2,$3,$4)',
+    [actor, action, detail ? JSON.stringify(detail) : null, consortiumId],
   );
 }

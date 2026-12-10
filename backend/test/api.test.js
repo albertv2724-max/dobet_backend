@@ -34,7 +34,7 @@ async function api(method, path, { token, body } = {}) {
 before(async () => {
   await pool.query('drop schema public cascade; create schema public;');
   await pool.query(readFileSync(join(dir, '..', 'schema.sql'), 'utf8'));
-  await pool.query("insert into admin_users (username, password_hash) values ('admin', $1)", [await hash('clave-admin-123')]);
+  await pool.query("insert into admin_users (username, password_hash, consortium_id, is_super) values ('admin', $1, 1, true)", [await hash('clave-admin-123')]);
   await pool.query(`insert into lotteries (id, name, close_time, sort) values
      ('abierta', 'Abierta', '23:59', 1), ('cerrada', 'Cerrada', '00:00', 2), ('otra', 'Otra', '23:59', 3)`);
   server = buildApp().listen(0);
@@ -277,4 +277,91 @@ test('generación automática de bancas', async () => {
   assert.equal(r.status, 201);
   assert.deepEqual(r.created.map((x) => x.code), ['010', '011', '012']);
   assert.ok(r.created.every((x) => x.pairCode && x.initialPassword));
+});
+
+// ------------------------------------------------------------------ multi-consorcio
+test('multi-consorcio: el superadmin crea consorcios y cada uno ve solo lo suyo', async () => {
+  // Un administrador normal no puede crear consorcios
+  const k = await api('POST', '/api/admin/consortiums', {
+    token: S.admin, body: { slug: 'sur', name: 'Consorcio Sur', adminUser: 'adminsur', maxBancas: 2 },
+  });
+  assert.equal(k.status, 201);
+  assert.equal(k.consortium.cashier_prefix, 'sur');
+  const loginB = await api('POST', '/api/admin/login', { body: { username: 'adminsur', password: k.admin.initialPassword } });
+  assert.equal(loginB.status, 200);
+  S.adminB = loginB.token;
+  S.kB = k.consortium.id;
+
+  const me = await api('GET', '/api/admin/me', { token: S.adminB });
+  assert.equal(me.isSuper, false);
+  assert.equal(me.consortium.slug, 'sur');
+  const noSuper = await api('POST', '/api/admin/consortiums', { token: S.adminB, body: { slug: 'xx', name: 'X', adminUser: 'xxadmin' } });
+  assert.equal(noSuper.status, 403);
+  const noLot = await api('PUT', '/api/admin/lotteries/abierta', { token: S.adminB, body: { closeTime: '10:00' } });
+  assert.equal(noLot.status, 403);
+
+  // B no ve nada de A
+  assert.equal((await api('GET', '/api/admin/groups', { token: S.adminB })).groups.length, 0);
+  assert.equal((await api('GET', '/api/admin/bancas', { token: S.adminB })).bancas.length, 0);
+  assert.equal((await api('GET', '/api/admin/terminals', { token: S.adminB })).terminals.length, 0);
+  assert.equal((await api('GET', '/api/admin/tickets', { token: S.adminB, body: undefined })).tickets.length, 0);
+  const snap = await api('GET', '/api/admin/snapshot', { token: S.adminB });
+  assert.equal(snap.bancas.length + snap.terminals.length + snap.tickets.length + snap.groups.length, 0);
+  assert.equal((await api('GET', '/api/admin/monitor', { token: S.adminB })).bancas.length, 0);
+
+  // B no puede tocar datos de A aunque conozca los ids
+  assert.equal((await api('PUT', `/api/admin/bancas/${S.bancaId}`, { token: S.adminB, body: { name: 'hack' } })).status, 404);
+  assert.equal((await api('PUT', `/api/admin/groups/${S.groupId}`, { token: S.adminB, body: { pay_q1: 999 } })).status, 404);
+  assert.equal((await api('POST', `/api/admin/terminals/${S.termId}/unbind`, { token: S.adminB })).status, 404);
+  assert.equal((await api('DELETE', `/api/admin/bancas/${S.bancaId}`, { token: S.adminB })).status, 404);
+  assert.equal((await api('POST', `/api/admin/tickets/${S.serial1}/void`, { token: S.adminB })).status, 400);
+  // ni crear una banca en un grupo de A
+  const enGrupoA = await api('POST', '/api/admin/bancas', { token: S.adminB, body: { code: '777', name: 'X', groupId: S.groupId } });
+  assert.equal(enGrupoA.status, 404);
+
+  // B crea su grupo y una banca con el MISMO código que A (001): permitido, con usuario de terminal distinto
+  const gB = await api('POST', '/api/admin/groups', { token: S.adminB, body: { name: 'Grupo Test' } });
+  assert.equal(gB.status, 201);
+  const bB = await api('POST', '/api/admin/bancas', { token: S.adminB, body: { code: '001', name: 'Banca Sur', groupId: gB.group.id } });
+  assert.equal(bB.status, 201);
+  assert.equal(bB.terminal.cashier, 'sur001');
+  // límite de bancas del plan (máx. 2)
+  assert.equal((await api('POST', '/api/admin/bancas', { token: S.adminB, body: { code: '002', name: 'B2', groupId: gB.group.id } })).status, 201);
+  const tope = await api('POST', '/api/admin/bancas', { token: S.adminB, body: { code: '003', name: 'B3', groupId: gB.group.id } });
+  assert.equal(tope.status, 400);
+
+  // A sigue viendo solo lo suyo
+  const bancasA = (await api('GET', '/api/admin/bancas', { token: S.admin })).bancas;
+  assert.ok(bancasA.every((b) => b.consortium_id === 1));
+
+  // POS de B: vende, y la pizarra de B no liquida los tickets de A (ni al revés)
+  const posB = await api('POST', '/api/pos/login', {
+    body: { cashier: 'sur001', password: bB.terminal.initialPassword, deviceId: 'device-SUR001', pairCode: bB.terminal.pairCode },
+  });
+  assert.equal(posB.status, 200);
+  const tB = await api('POST', '/api/pos/tickets', { token: posB.token, body: { plays: [{ lotteryId: 'abierta', number: '77', amount: 10 }] } });
+  assert.equal(tB.status, 201);
+  // B no encuentra tickets de A
+  assert.equal((await api('GET', `/api/pos/tickets/${S.serial1}`, { token: posB.token })).status, 404);
+
+  const resA = (await api('GET', '/api/admin/results', { token: S.admin, body: undefined })).results.find((x) => x.id === 'abierta');
+  const r = await api('PUT', '/api/admin/results', { token: S.adminB, body: { date: S.today, lotteryId: 'abierta', b1: '77', b2: '01', b3: '02' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.plays, 1); // solo liquida la jugada de B
+  const resA2 = (await api('GET', '/api/admin/results', { token: S.admin })).results.find((x) => x.id === 'abierta');
+  assert.deepEqual([resA2.b1, resA2.b2, resA2.b3], [resA.b1, resA.b2, resA.b3]);
+  const tkB = (await api('GET', `/api/pos/tickets/${tB.ticket.serial}`, { token: posB.token })).ticket;
+  assert.equal(tkB.prizeTotal, 10 * 60);
+
+  // Desactivar el consorcio B corta a su administrador y a sus terminales
+  const off = await api('PUT', `/api/admin/consortiums/${S.kB}`, { token: S.admin, body: { active: false } });
+  assert.equal(off.status, 200);
+  assert.equal((await api('GET', '/api/admin/groups', { token: S.adminB })).status, 403);
+  assert.equal((await api('GET', '/api/pos/bootstrap', { token: posB.token })).status, 403);
+  // el superadmin no puede desactivar su propio consorcio
+  assert.equal((await api('PUT', '/api/admin/consortiums/1', { token: S.admin, body: { active: false } })).status, 400);
+
+  const list = await api('GET', '/api/admin/consortiums', { token: S.admin });
+  assert.equal(list.consortiums.length, 2);
+  assert.equal(list.consortiums.find((x) => x.slug === 'sur').bancas, 2);
 });

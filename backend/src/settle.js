@@ -36,10 +36,10 @@ export function computePrize(number, amount, res, pay) {
  * Recalcula los premios de todas las jugadas de una lotería en una fecha.
  * Si la pizarra está incompleta, deja los premios en 0 y sin liquidar.
  */
-export async function settleLottery(client, date, lotteryId) {
+export async function settleLottery(client, consortiumId, date, lotteryId) {
   const resRow = (await client.query(
-    'select b1, b2, b3 from daily_results where business_date=$1 and lottery_id=$2',
-    [date, lotteryId],
+    'select b1, b2, b3 from daily_results where consortium_id=$3 and business_date=$1 and lottery_id=$2',
+    [date, lotteryId, consortiumId],
   )).rows[0];
   const complete = !!(resRow && resRow.b1 && resRow.b2 && resRow.b3);
 
@@ -50,8 +50,9 @@ export async function settleLottery(client, date, lotteryId) {
        join tickets t on t.id = p.ticket_id
        join bancas b  on b.id = t.banca_id
        join groups g  on g.id = b.group_id
-      where t.business_date = $1 and p.lottery_id = $2 and t.status in ('valid','paid')`,
-    [date, lotteryId],
+      where t.business_date = $1 and p.lottery_id = $2 and t.status in ('valid','paid')
+        and b.consortium_id = $3`,
+    [date, lotteryId, consortiumId],
   )).rows;
 
   if (!plays.length) return { plays: 0, winners: 0 };

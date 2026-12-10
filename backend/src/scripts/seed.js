@@ -22,12 +22,14 @@ try {
   }
   const force = process.env.FORCE_ADMIN_RESET === '1';
   await pool.query(
-    `insert into admin_users (username, password_hash) values ($1,$2)
+    `insert into admin_users (username, password_hash, consortium_id, is_super) values ($1,$2,1,true)
      on conflict (username) do ${force
     ? 'update set password_hash = excluded.password_hash, failed_attempts = 0, locked_until = null'
     : 'nothing'}`,
     [user, await hash(pass)],
   );
+  // El administrador del .env es el dueño de la plataforma (superadministrador)
+  await pool.query('update admin_users set is_super = true where lower(username) = $1', [user]);
 
   let sort = 0;
   for (const [id, name, close] of LOTTERIES) {
