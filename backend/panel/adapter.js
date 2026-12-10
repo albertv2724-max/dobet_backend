@@ -153,7 +153,9 @@
         groups: snap.groups, routes: snap.routes, bancas: snap.bancas, terminals: snap.terminals,
         lotteries: snap.lotteries, tickets: snap.tickets, cobradores: snap.cobradores, cobradorMoves: snap.cobradorMoves,
         dailyResults: { ...db.dailyResults, ...snap.dailyResults }, employees: [],
+        limitProfiles: snap.limitProfiles || [], consortiumLimitProfileId: snap.consortiumLimitProfileId || '',
       };
+      fillLimitSelect();
       window.__serverToday = snap.today;
       window.renderAll();
       showConsortiumBadge();
@@ -223,6 +225,7 @@
     if (c) body.commission_pct = parseFloat(c[1]);
     const prof = PROFILES[p.payoutProfile];
     if (prof) { body.pay_q1 = prof[0]; body.pay_q2 = prof[1]; body.pay_q3 = prof[2]; body.pay_pale = prof[3]; }
+    body.limitProfileId = /^\d+$/.test(p.limitMode || '') ? Number(p.limitMode) : null;
     const cfg = { ...(base || {}), ...p };
     delete cfg.id;
     body.config = cfg;
@@ -521,6 +524,153 @@
     if (!confirm(msg)) return;
     await act(() => api(`/lotteries/${encodeURIComponent(id)}/emergency`, { method: 'POST', body: { closed } }),
       closed ? 'Lotería cerrada por emergencia.' : 'Lotería reabierta.');
+  };
+
+  // ------------------------------------------------------------------ límites de venta
+  const LM_TYPES = ['quiniela', 'pale', 'super_pale', 'tripleta'];
+  let lmValues = {};   // lmValues[tipo][loteríaId][día] = monto (texto)
+  let lmType = 'quiniela';
+
+  function fillLimitSelect() {
+    const sel = $('form-grp-limit-mode');
+    if (!sel) return;
+    const cur = sel.value;
+    const def = (db.limitProfiles || []).find((x) => x.id === db.consortiumLimitProfileId);
+    sel.innerHTML = `<option value="">Límites: del consorcio${def ? ` (${esc(def.name)})` : ''}</option>`
+      + (db.limitProfiles || []).map((x) => `<option value="${x.id}">Límites: ${esc(x.name)}</option>`).join('');
+    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : '';
+  }
+
+  async function loadLimitList() {
+    const body = $('limits-tbody');
+    if (!body) return;
+    try {
+      const { limits } = await api('/limits');
+      body.innerHTML = limits.length ? limits.map((l) => {
+        const parts = [];
+        if (l.consortiums) parts.push(`${l.consortiums} consorcio${l.consortiums > 1 ? 's' : ''}`);
+        if (l.groups) parts.push(`${l.groups} grupo${l.groups > 1 ? 's' : ''}`);
+        return `<tr>
+          <td class="p-2.5 font-bold text-[#0038A8]">${esc(l.name)}</td>
+          <td class="p-2.5 text-slate-600">${esc(l.comment || '')}</td>
+          <td class="p-2.5 text-center">${parts.join(', ') || '<span class="text-slate-400">Sin asignar</span>'}</td>
+          <td class="p-2.5 text-center"><button type="button" onclick="openLimitForm(${l.id})" class="px-2.5 py-1 rounded border border-[#0038A8] text-[#0038A8] font-bold hover:bg-blue-50">Editar</button></td>
+          <td class="p-2.5 text-center"><button type="button" onclick="deleteLimit(${l.id})" class="px-2.5 py-1 rounded bg-[#CE1126] text-white font-bold">Eliminar</button></td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="5" class="p-4 text-center text-slate-500">Todavía no hay registros. Toque "Crear Nuevo Registro".</td></tr>';
+    } catch (err) {
+      body.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-[#CE1126]">${esc(err.message)}</td></tr>`;
+    }
+  }
+
+  function lmCell(lot, d) {
+    const v = (((lmValues[lmType] || {})[lot] || {})[d]);
+    return v === undefined || v === null ? '' : v;
+  }
+
+  function lmRender() {
+    document.querySelectorAll('.lm-tab').forEach((b) => {
+      const on = b.dataset.type === lmType;
+      b.className = `lm-tab px-4 py-2 border border-b-0 rounded-t ${on ? 'bg-white text-[#0038A8] font-bold border-slate-300 -mb-px' : 'bg-slate-50 text-slate-500 border-slate-200'}`;
+    });
+    $('lm-tbody').innerHTML = db.lotteries.map((l) => `
+      <tr data-lot="${esc(l.id)}" class="lm-row align-top">
+        <td class="p-2 font-semibold">${esc(l.name)}</td>
+        ${[0, 1, 2, 3, 4, 5, 6].map((d) => `
+          <td class="p-1.5">
+            <input type="number" min="0" step="0.01" inputmode="decimal" data-day="${d}" value="${esc(lmCell(l.id, d))}"
+                   class="lm-in w-20 h-9 px-1.5 border border-slate-300 text-right font-mono" placeholder="—">
+            <button type="button" data-copy="${d}" class="lm-act hidden block mx-auto text-[11px] text-[#0038A8] font-bold hover:underline mt-0.5">Copiar</button>
+          </td>`).join('')}
+        <td class="p-2"><button type="button" data-fill="1" class="lm-act hidden text-xs text-[#0038A8] font-extrabold hover:underline">Completar</button></td>
+      </tr>`).join('');
+  }
+
+  function lmStore(lot, d, v) {
+    lmValues[lmType] = lmValues[lmType] || {};
+    lmValues[lmType][lot] = lmValues[lmType][lot] || {};
+    lmValues[lmType][lot][d] = v;
+  }
+
+  document.addEventListener('input', (e) => {
+    if (!e.target.classList || !e.target.classList.contains('lm-in')) return;
+    lmStore(e.target.closest('tr').dataset.lot, Number(e.target.dataset.day), e.target.value);
+  });
+  document.addEventListener('focusin', (e) => {
+    const row = e.target.closest && e.target.closest('.lm-row');
+    if (!row) return;
+    document.querySelectorAll('.lm-act').forEach((b) => b.classList.add('hidden'));
+    row.querySelectorAll('.lm-act').forEach((b) => b.classList.remove('hidden'));
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('.lm-act');
+    if (!b) return;
+    const row = b.closest('tr');
+    if (b.dataset.copy !== undefined) {
+      const d = Number(b.dataset.copy);
+      const v = row.querySelector(`.lm-in[data-day="${d}"]`).value;
+      db.lotteries.forEach((l) => lmStore(l.id, d, v));
+      lmRender();
+      toast('Valor copiado a toda la columna.', 'info');
+    } else if (b.dataset.fill) {
+      const ins = [...row.querySelectorAll('.lm-in')];
+      const first = ins.find((i) => i.value !== '');
+      if (!first) return toast('Escriba un monto en la fila primero.', 'warning');
+      ins.forEach((i) => { i.value = first.value; lmStore(row.dataset.lot, Number(i.dataset.day), first.value); });
+    }
+  });
+
+  window.limitTab = function (t) { lmType = t; lmRender(); };
+
+  window.openLimitForm = async function (id) {
+    lmValues = {}; lmType = 'quiniela';
+    $('lm-id').value = id || '';
+    $('lm-name').value = id ? '' : 'GLOBAL';
+    $('lm-comment').value = '';
+    if (id) {
+      try {
+        const data = await api(`/limits/${id}`);
+        $('lm-name').value = data.limit.name;
+        $('lm-comment').value = data.limit.comment || '';
+        for (const v of data.values) {
+          lmValues[v.type] = lmValues[v.type] || {};
+          lmValues[v.type][v.lotteryId] = lmValues[v.type][v.lotteryId] || {};
+          lmValues[v.type][v.lotteryId][v.dow] = Number(v.amount).toFixed(2);
+        }
+      } catch (err) { return toast(err.message, 'error'); }
+    }
+    window.openSubmenuPage('limite-form');
+    lmRender();
+    window.scrollTo(0, 0);
+  };
+
+  window.saveLimit = async function (e) {
+    e.preventDefault();
+    const values = [];
+    for (const t of LM_TYPES) {
+      for (const [lot, days] of Object.entries(lmValues[t] || {})) {
+        for (const [d, v] of Object.entries(days)) {
+          if (v !== '' && v !== null && v !== undefined) values.push({ type: t, lotteryId: lot, dow: Number(d), amount: Number(v) });
+        }
+      }
+    }
+    const id = val('lm-id');
+    const body = { name: val('lm-name').trim().toUpperCase(), comment: val('lm-comment').trim(), values };
+    const ok = await act(() => api(id ? `/limits/${id}` : '/limits', { method: id ? 'PUT' : 'POST', body }),
+      id ? 'Registro de límites actualizado.' : 'Registro de límites creado.');
+    if (ok) window.openSubmenuPage('limites');
+  };
+
+  window.deleteLimit = async function (id) {
+    if (!confirm('¿Eliminar este registro de límites? Los grupos y consorcios que lo usan quedarán sin tope (o con el del consorcio).')) return;
+    if (await act(() => api(`/limits/${id}`, { method: 'DELETE' }), 'Registro eliminado.')) loadLimitList();
+  };
+
+  // Al abrir la página Límites, cargar la lista
+  const origOpenSub = window.openSubmenuPage;
+  window.openSubmenuPage = function (key) {
+    origOpenSub(key);
+    if (key === 'limites') loadLimitList();
   };
 
   async function putResult(lotId, b1, b2, b3) {

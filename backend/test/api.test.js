@@ -446,3 +446,55 @@ test('loterías: no se repite el nombre', async () => {
   const r = await api('POST', '/api/admin/lotteries', { token: S.admin, body: { name: 'real t.', closeTime: '10:00' } });
   assert.equal(r.status, 400);
 });
+
+test('límites: registros, asignación a grupo/consorcio y tope por número', async () => {
+  const dow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santo_Domingo' })).getDay();
+  // banca y terminal nuevas en un grupo nuevo
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Límites' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '095', name: 'Banca Topes', groupId: g.group.id } });
+  const pos = (await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-LIM095', pairCode: nb.terminal.pairCode },
+  })).token;
+  const sell = (number, amount) => api('POST', '/api/pos/tickets', { token: pos, body: { plays: [{ lotteryId: 'abierta', number, amount }] } });
+
+  // solo el superadmin crea registros
+  assert.equal((await api('POST', '/api/admin/limits', { token: S.adminB, body: { name: 'X' } })).status, 403);
+  const values = [
+    { type: 'quiniela', lotteryId: 'abierta', dow, amount: 100 },
+    { type: 'pale', lotteryId: 'abierta', dow, amount: 50 },
+    { type: 'quiniela', lotteryId: 'abierta', dow: (dow + 1) % 7, amount: 1 }, // otro día: no aplica hoy
+  ];
+  const lim = await api('POST', '/api/admin/limits', { token: S.admin, body: { name: 'GLOBAL', comment: 'prueba', values } });
+  assert.equal(lim.status, 201);
+  assert.equal((await api('POST', '/api/admin/limits', { token: S.admin, body: { name: 'global' } })).status, 409);
+  const det = await api('GET', `/api/admin/limits/${lim.limit.id}`, { token: S.admin });
+  assert.equal(det.values.length, 3);
+
+  // sin registro asignado: no hay tope
+  assert.equal((await sell('33', 500)).status, 201);
+
+  // asignado al consorcio: aplica a los grupos sin registro propio
+  await api('PUT', '/api/admin/consortiums/1', { token: S.admin, body: { limitProfileId: lim.limit.id } });
+  assert.equal((await sell('44', 60)).status, 201);
+  const pasa = await sell('44', 50);
+  assert.equal(pasa.status, 400);
+  assert.match(pasa.error, /disponible RD\$ 40\.00/);
+  assert.equal((await sell('44', 40)).status, 201);
+
+  // palé: 12-34 y 34-12 cuentan como el mismo número
+  assert.equal((await sell('1234', 30)).status, 201);
+  assert.equal((await sell('3412', 30)).status, 400);
+
+  // el grupo puede tener su propio registro (sin topes) y gana sobre el del consorcio
+  const libre = await api('POST', '/api/admin/limits', { token: S.admin, body: { name: 'SIN TOPE', values: [] } });
+  const up = await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { limitProfileId: libre.limit.id } });
+  assert.equal(up.status, 200);
+  assert.equal((await sell('44', 1000)).status, 201);
+
+  // la lista muestra el uso; al borrar el registro, el grupo vuelve al del consorcio
+  const list = await api('GET', '/api/admin/limits', { token: S.admin });
+  assert.equal(list.limits.find((x) => x.name === 'GLOBAL').consortiums, 1);
+  assert.equal((await api('DELETE', `/api/admin/limits/${libre.limit.id}`, { token: S.admin })).status, 200);
+  assert.equal((await sell('44', 1)).status, 400);
+  await api('PUT', '/api/admin/consortiums/1', { token: S.admin, body: { limitProfileId: null } });
+});

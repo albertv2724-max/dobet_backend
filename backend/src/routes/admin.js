@@ -77,7 +77,12 @@ function groupPayload(b, partial = false) {
   }
   if (b.active !== undefined) out.active = bool(b.active);
   if (b.config !== undefined) out.config = cfgJson(b.config);
+  if (b.limitProfileId !== undefined) out.limit_profile_id = b.limitProfileId ? num(b.limitProfileId, 'límites', { min: 1 }) : null;
   return out;
+}
+
+async function checkLimitProfile(id) {
+  if (id && !(await q('select 1 from limit_profiles where id = $1', [id])).rows[0]) throw bad('Registro de límites no existe');
 }
 
 function cfgJson(v) {
@@ -109,14 +114,18 @@ r.get('/groups', h(async (req, res) => {
 }));
 
 r.post('/groups', h(async (req, res) => {
-  const s = insertSql('groups', { ...groupPayload(req.body), consortium_id: req.cid });
+  const gp = groupPayload(req.body);
+  await checkLimitProfile(gp.limit_profile_id);
+  const s = insertSql('groups', { ...gp, consortium_id: req.cid });
   const row = (await q(s.text, s.values)).rows[0];
   await audit(who(req), 'group.create', { id: row.id }, undefined, req.cid);
   res.status(201).json({ group: row });
 }));
 
 r.put('/groups/:id', h(async (req, res) => {
-  const s = updateSql('groups', await own('groups', req.params.id, req.cid), groupPayload(req.body, true));
+  const gp = groupPayload(req.body, true);
+  await checkLimitProfile(gp.limit_profile_id);
+  const s = updateSql('groups', await own('groups', req.params.id, req.cid), gp);
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
   await audit(who(req), 'group.update', { id: row.id }, undefined, req.cid);
@@ -793,8 +802,14 @@ r.get('/snapshot', h(async (req, res) => {
     return `TRM-${b ? b.code : t.banca_id}${t.terminal_no > 1 ? `-${t.terminal_no}` : ''}`;
   };
 
+  const [limitList, kRow] = await Promise.all([
+    q('select id, name from limit_profiles order by name'),
+    q('select limit_profile_id from consortiums where id = $1', [cid]),
+  ]);
   const out = {
     today: dates.today,
+    limitProfiles: limitList.rows.map((x) => ({ id: String(x.id), name: x.name })),
+    consortiumLimitProfileId: kRow.rows[0]?.limit_profile_id ? String(kRow.rows[0].limit_profile_id) : '',
     yesterday: dates.yesterday,
     groups: groups.rows.map((g) => {
       const c = g.config || {};
@@ -810,6 +825,7 @@ r.get('/snapshot', h(async (req, res) => {
         commRule: c.commRule || `${Number(g.commission_pct)}% COMISION`,
         payoutProfile: [g.pay_q1, g.pay_q2, g.pay_q3].every((v, i) => same(v, [60, 8, 4][i]) || same(v, [70, 10, 5][i])) ? profile : `${g.pay_q1}-${g.pay_q2}-${g.pay_q3} Pale ${Number(g.pay_pale).toLocaleString('en-US')}`,
         controlPago: g.pay_scope === 'banca' ? 'Dentro Banca' : 'Cualquier Banca',
+        limitProfileId: g.limit_profile_id ? String(g.limit_profile_id) : '',
         voidMinutes: g.void_minutes,
         payDays: g.pay_days,
         status: g.active ? 'Activo' : 'Inactivo',
@@ -897,12 +913,102 @@ r.get('/audit', h(async (req, res) => {
   )).rows });
 }));
 
+// ---------------------------------------------------------------- límites de venta
+const LIMIT_TYPES = ['quiniela', 'pale', 'super_pale', 'tripleta'];
+
+/** Lista de registros de límites (todos los administradores la ven para asignarla a sus grupos). */
+r.get('/limits', h(async (req, res) => {
+  res.json({ limits: (await q(
+    `select lp.id, lp.name, lp.comment,
+            (select count(*)::int from groups g where g.limit_profile_id = lp.id and g.consortium_id = $1) as groups,
+            (select count(*)::int from consortiums k where k.limit_profile_id = lp.id) as consortiums
+       from limit_profiles lp order by lp.name`,
+    [req.cid],
+  )).rows });
+}));
+
+r.get('/limits/:id', h(async (req, res) => {
+  const id = Number(req.params.id);
+  const p = (await q('select id, name, comment from limit_profiles where id = $1', [id])).rows[0];
+  if (!p) throw notFound();
+  const values = (await q(
+    'select play_type as type, lottery_id as "lotteryId", dow, amount from limit_values where profile_id = $1', [id],
+  )).rows;
+  res.json({ limit: p, values });
+}));
+
+function limitPayload(b) {
+  const name = str(b.name, 'descripción', { max: 80 });
+  const comment = b.comment ? String(b.comment).slice(0, 500) : '';
+  const values = [];
+  if (b.values !== undefined) {
+    if (!Array.isArray(b.values) || b.values.length > 20000) throw bad('Valores inválidos');
+    for (const v of b.values) {
+      if (!LIMIT_TYPES.includes(v?.type)) throw bad('Tipo de jugada inválido');
+      const dow = Number(v.dow);
+      if (!Number.isInteger(dow) || dow < 0 || dow > 6) throw bad('Día inválido');
+      if (v.amount === '' || v.amount === null || v.amount === undefined) continue; // vacío = sin límite
+      const amount = num(v.amount, 'monto', { min: 0, max: 1e9 });
+      values.push([v.type, str(v.lotteryId, 'lotería', { max: 40 }), dow, amount]);
+    }
+  }
+  return { name, comment, values: b.values === undefined ? null : values };
+}
+
+async function saveLimitValues(c, id, values) {
+  await c.query('delete from limit_values where profile_id = $1', [id]);
+  if (!values.length) return;
+  await c.query(
+    `insert into limit_values (profile_id, play_type, lottery_id, dow, amount)
+     select $1, x.t, x.l, x.d, x.a
+       from unnest($2::text[], $3::text[], $4::int[], $5::numeric[]) as x(t, l, d, a)
+      where exists (select 1 from lotteries where id = x.l)`,
+    [id, values.map((v) => v[0]), values.map((v) => v[1]), values.map((v) => v[2]), values.map((v) => v[3])],
+  );
+}
+
+r.post('/limits', requireSuper, h(async (req, res) => {
+  const d = limitPayload(req.body);
+  const out = await tx(async (c) => {
+    const row = (await c.query(
+      'insert into limit_profiles (name, comment) values ($1,$2) returning id, name, comment', [d.name, d.comment],
+    )).rows[0];
+    await saveLimitValues(c, row.id, d.values || []);
+    await audit(who(req), 'limits.create', { id: row.id, name: d.name }, c, req.cid);
+    return row;
+  });
+  res.status(201).json({ limit: out });
+}));
+
+r.put('/limits/:id', requireSuper, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const d = limitPayload(req.body);
+  const out = await tx(async (c) => {
+    const row = (await c.query(
+      'update limit_profiles set name = $2, comment = $3 where id = $1 returning id, name, comment', [id, d.name, d.comment],
+    )).rows[0];
+    if (!row) throw notFound();
+    if (d.values) await saveLimitValues(c, id, d.values);
+    await audit(who(req), 'limits.update', { id }, c, req.cid);
+    return row;
+  });
+  res.json({ limit: out });
+}));
+
+r.delete('/limits/:id', requireSuper, h(async (req, res) => {
+  const row = (await q('delete from limit_profiles where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'limits.delete', { id: row.id }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+
 // ---------------------------------------------------------------- consorcios (solo superadministrador)
 const SLUG_RE = /^[a-z0-9]{2,20}$/;
 
 r.get('/consortiums', requireSuper, h(async (_req, res) => {
   res.json({ consortiums: (await q(
-    `select k.id, k.slug, k.name, k.cashier_prefix, k.max_bancas, k.active, k.created_at,
+    `select k.id, k.slug, k.name, k.cashier_prefix, k.max_bancas, k.active, k.created_at, k.limit_profile_id,
+            (select name from limit_profiles lp where lp.id = k.limit_profile_id) as limit_profile_name,
             (select count(*)::int from bancas b where b.consortium_id = k.id) as bancas,
             (select count(*)::int from terminals t join bancas b on b.id = t.banca_id where b.consortium_id = k.id) as terminals,
             (select string_agg(a.username, ', ' order by a.id) from admin_users a where a.consortium_id = k.id) as admins
@@ -940,6 +1046,10 @@ r.put('/consortiums/:id', requireSuper, h(async (req, res) => {
   const data = {};
   if (req.body.name !== undefined) data.name = str(req.body.name, 'nombre', { max: 100 });
   if (req.body.maxBancas !== undefined) data.max_bancas = num(req.body.maxBancas, 'máx. bancas', { min: 0, max: 100000 });
+  if (req.body.limitProfileId !== undefined) {
+    data.limit_profile_id = req.body.limitProfileId ? num(req.body.limitProfileId, 'límites', { min: 1 }) : null;
+    await checkLimitProfile(data.limit_profile_id);
+  }
   if (req.body.active !== undefined) {
     data.active = bool(req.body.active);
     if (!data.active && id === req.cid) throw bad('No puede desactivar su propio consorcio');
