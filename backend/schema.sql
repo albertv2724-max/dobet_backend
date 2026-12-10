@@ -169,3 +169,56 @@ alter table terminals   add column if not exists config jsonb not null default '
 alter table routes      add column if not exists collector_name text;
 alter table collectors  add column if not exists token text;
 alter table collector_moves add column if not exists label text;
+
+-- =====================================================================
+-- MULTI-CONSORCIO (idempotente). Cada consorcio ve solo sus propios datos.
+-- Los datos que ya existían quedan en el consorcio "principal" (id 1).
+-- =====================================================================
+create table if not exists consortiums (
+  id             serial primary key,
+  slug           text not null unique check (slug ~ '^[a-z0-9]{2,20}$'),
+  name           text not null,
+  cashier_prefix text not null default '',   -- se antepone al usuario de las terminales nuevas
+  max_bancas     int  not null default 0,    -- 0 = sin límite
+  active         boolean not null default true,
+  created_at     timestamptz not null default now()
+);
+insert into consortiums (id, slug, name) values (1, 'principal', 'Consorcio Principal') on conflict (id) do nothing;
+select setval(pg_get_serial_sequence('consortiums','id'), greatest((select max(id) from consortiums), 1));
+
+alter table groups      add column if not exists consortium_id int references consortiums(id);
+alter table bancas      add column if not exists consortium_id int references consortiums(id);
+alter table collectors  add column if not exists consortium_id int references consortiums(id);
+alter table admin_users add column if not exists consortium_id int references consortiums(id);
+alter table admin_users add column if not exists is_super boolean not null default false;
+alter table audit_log   add column if not exists consortium_id int references consortiums(id);
+alter table daily_results add column if not exists consortium_id int references consortiums(id);
+
+update groups      set consortium_id = 1 where consortium_id is null;
+update bancas b    set consortium_id = g.consortium_id from groups g where g.id = b.group_id and b.consortium_id is null;
+update collectors  set consortium_id = 1 where consortium_id is null;
+update admin_users set consortium_id = 1 where consortium_id is null;
+update daily_results set consortium_id = 1 where consortium_id is null;
+
+alter table groups        alter column consortium_id set not null;
+alter table bancas        alter column consortium_id set not null;
+alter table collectors    alter column consortium_id set not null;
+alter table admin_users   alter column consortium_id set not null;
+alter table daily_results alter column consortium_id set not null;
+
+-- Nombres de grupo y códigos de banca: únicos dentro de cada consorcio (no en todo el sistema)
+alter table groups drop constraint if exists groups_name_key;
+create unique index if not exists groups_consortium_name on groups (consortium_id, name);
+alter table bancas drop constraint if exists bancas_code_key;
+create unique index if not exists bancas_consortium_code on bancas (consortium_id, code);
+create index if not exists collectors_consortium on collectors (consortium_id);
+
+-- Resultados: cada consorcio digita su propia pizarra
+do $$
+begin
+  if exists (select 1 from pg_constraint where conname = 'daily_results_pkey'
+              and array_length(conkey, 1) = 2) then
+    alter table daily_results drop constraint daily_results_pkey;
+    alter table daily_results add primary key (consortium_id, business_date, lottery_id);
+  end if;
+end $$;

@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
-import { sign, requireAdmin, guardedLogin } from '../auth.js';
+import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import {
-  h, bad, notFound, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
+  h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
 
 const r = Router();
@@ -20,13 +20,43 @@ const loginLimiter = rateLimit({
 r.post('/login', loginLimiter, h(async (req, res) => {
   const username = str(req.body.username, 'usuario', { max: 60 }).toLowerCase();
   const password = str(req.body.password, 'clave', { max: 100 });
-  const row = (await q('select * from admin_users where lower(username) = $1', [username])).rows[0];
+  const row = (await q(
+    `select a.*, k.active as consortium_active
+       from admin_users a join consortiums k on k.id = a.consortium_id where lower(a.username) = $1`,
+    [username],
+  )).rows[0];
   await guardedLogin('admin_users', row, () => verify(password, row.password_hash));
+  if (!row.consortium_active && !row.is_super) throw forbidden('Consorcio desactivado');
   res.json({ token: sign({ typ: 'admin', sub: row.id }, '8h') });
 }));
 
 r.use(requireAdmin);
 const who = (req) => `admin:${req.admin.username}`;
+
+// ---------------------------------------------------------------- aislamiento por consorcio
+// Toda referencia por id se comprueba contra el consorcio del administrador: un consorcio
+// nunca puede leer ni tocar datos de otro, aunque adivine un id.
+const OWN = {
+  groups: 'select 1 from groups where id = $1 and consortium_id = $2',
+  routes: 'select 1 from routes r join groups g on g.id = r.group_id where r.id = $1 and g.consortium_id = $2',
+  bancas: 'select 1 from bancas where id = $1 and consortium_id = $2',
+  terminals: 'select 1 from terminals t join bancas b on b.id = t.banca_id where t.id = $1 and b.consortium_id = $2',
+  collectors: 'select 1 from collectors where id = $1 and consortium_id = $2',
+  moves: 'select 1 from collector_moves m join collectors c on c.id = m.collector_id where m.id = $1 and c.consortium_id = $2',
+};
+async function own(kind, rawId, cid, c = { query: q }) {
+  const id = Number(rawId);
+  if (!Number.isInteger(id) || id < 1) throw notFound();
+  if (!(await c.query(OWN[kind], [id, cid])).rows[0]) throw notFound();
+  return id;
+}
+/** Igual que own(), pero acepta vacío (devuelve null). */
+const ownOpt = (kind, rawId, cid, c) => (rawId ? own(kind, rawId, cid, c) : null);
+
+r.get('/me', h(async (req, res) => {
+  const k = (await q('select id, slug, name, max_bancas, active from consortiums where id = $1', [req.cid])).rows[0];
+  res.json({ username: req.admin.username, isSuper: req.admin.is_super, consortium: k });
+}));
 
 // ---------------------------------------------------------------- grupos
 const GROUP_FIELDS = ['commission_pct', 'pay_q1', 'pay_q2', 'pay_q3', 'pay_pale', 'pay_pale23', 'pay_tripleta', 'pay_tripleta2'];
@@ -74,36 +104,36 @@ function updateSql(table, id, data) {
   };
 }
 
-r.get('/groups', h(async (_req, res) => {
-  res.json({ groups: (await q('select * from groups order by name')).rows });
+r.get('/groups', h(async (req, res) => {
+  res.json({ groups: (await q('select * from groups where consortium_id = $1 order by name', [req.cid])).rows });
 }));
 
 r.post('/groups', h(async (req, res) => {
-  const s = insertSql('groups', groupPayload(req.body));
+  const s = insertSql('groups', { ...groupPayload(req.body), consortium_id: req.cid });
   const row = (await q(s.text, s.values)).rows[0];
-  await audit(who(req), 'group.create', { id: row.id });
+  await audit(who(req), 'group.create', { id: row.id }, undefined, req.cid);
   res.status(201).json({ group: row });
 }));
 
 r.put('/groups/:id', h(async (req, res) => {
-  const s = updateSql('groups', Number(req.params.id), groupPayload(req.body, true));
+  const s = updateSql('groups', await own('groups', req.params.id, req.cid), groupPayload(req.body, true));
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'group.update', { id: row.id });
+  await audit(who(req), 'group.update', { id: row.id }, undefined, req.cid);
   res.json({ group: row });
 }));
 
 /** Activa/apaga todas las terminales de un grupo (equivale a "Grupos Admin"). */
 r.post('/groups/:id/terminals-state', h(async (req, res) => {
   const active = bool(req.body.active);
-  const id = Number(req.params.id);
+  const id = await own('groups', req.params.id, req.cid);
   const n = await tx(async (c) => {
     await c.query('update bancas set active = $2 where group_id = $1', [id, active]);
     const u = await c.query(
       'update terminals set active = $2 where banca_id in (select id from bancas where group_id = $1)',
       [id, active],
     );
-    await audit(who(req), 'group.terminals_state', { id, active }, c);
+    await audit(who(req), 'group.terminals_state', { id, active }, c, req.cid);
     return u.rowCount;
   });
   res.json({ ok: true, terminals: n });
@@ -115,9 +145,9 @@ r.get('/routes', h(async (req, res) => {
     `select r.*, g.name as group_name,
             (select count(*) from bancas b where b.route_id = r.id) as bancas
        from routes r join groups g on g.id = r.group_id
-      where ($1::int is null or r.group_id = $1)
+      where ($1::int is null or r.group_id = $1) and g.consortium_id = $2
       order by g.name, r.name`,
-    [req.query.groupId ? Number(req.query.groupId) : null],
+    [req.query.groupId ? Number(req.query.groupId) : null, req.cid],
   )).rows;
   res.json({ routes: rows });
 }));
@@ -125,32 +155,41 @@ r.get('/routes', h(async (req, res) => {
 r.post('/routes', h(async (req, res) => {
   const row = (await q(
     'insert into routes (name, group_id, days, collector_name) values ($1,$2,$3,$4) returning *',
-    [str(req.body.name, 'nombre', { max: 100 }), num(req.body.groupId, 'grupo', { min: 1 }), req.body.days ? str(req.body.days, 'días', { max: 60 }) : 'Lun-Dom',
+    [str(req.body.name, 'nombre', { max: 100 }), await own('groups', num(req.body.groupId, 'grupo', { min: 1 }), req.cid), req.body.days ? str(req.body.days, 'días', { max: 60 }) : 'Lun-Dom',
       req.body.collectorName ? String(req.body.collectorName).trim().slice(0, 100) : null],
   )).rows[0];
   res.status(201).json({ route: row });
 }));
 
 r.delete('/routes/:id', h(async (req, res) => {
-  await q('delete from routes where id = $1', [Number(req.params.id)]);
+  await q('delete from routes where id = $1', [await own('routes', req.params.id, req.cid)]);
   res.json({ ok: true });
 }));
 
 // ---------------------------------------------------------------- bancas y terminales
-async function createBancaWithTerminal(c, b) {
+async function createBancaWithTerminal(c, b, cid) {
   const code = String(b.code ?? '').replace(/\D/g, '');
   if (!code) throw bad('El código de banca debe ser numérico');
   const name = str(b.name, 'nombre', { max: 100 });
-  const groupId = num(b.groupId, 'grupo', { min: 1 });
+  const groupId = await own('groups', num(b.groupId, 'grupo', { min: 1 }), cid, c);
+  const routeId = await ownOpt('routes', b.routeId, cid, c);
+
+  // Límite de bancas del plan del consorcio (se bloquea la fila para contar sin carreras)
+  const k = (await c.query('select cashier_prefix, max_bancas from consortiums where id = $1 for update', [cid])).rows[0];
+  if (k.max_bancas > 0) {
+    const used = (await c.query('select count(*)::int as n from bancas where consortium_id = $1', [cid])).rows[0].n;
+    if (used >= k.max_bancas) throw bad(`Su plan permite hasta ${k.max_bancas} bancas`);
+  }
+
   const banca = (await c.query(
-    `insert into bancas (code, name, group_id, route_id, daily_limit, max_play, header1, header2, address, phone, footer, config)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,
+    `insert into bancas (code, name, group_id, route_id, daily_limit, max_play, header1, header2, address, phone, footer, config, consortium_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`,
     [
-      code, name, groupId, b.routeId ? Number(b.routeId) : null,
+      code, name, groupId, routeId,
       num(b.dailyLimit, 'límite diario', { min: 0, def: 0, required: false }),
       num(b.maxPlay, 'máx. jugada', { min: 0, def: 0, required: false }),
       b.header1 ?? null, b.header2 ?? null, b.address ?? null, b.phone ?? null, b.footer ?? null,
-      JSON.stringify(b.config && typeof b.config === 'object' ? b.config : {}),
+      JSON.stringify(b.config && typeof b.config === 'object' ? b.config : {}), cid,
     ],
   )).rows[0];
 
@@ -160,7 +199,7 @@ async function createBancaWithTerminal(c, b) {
   const term = (await c.query(
     `insert into terminals (banca_id, terminal_no, name, cashier, password_hash, pair_code, printer_type)
      values ($1, 1, $2, $3, $4, $5, $6) returning id, cashier`,
-    [banca.id, `${name} - POS 1`, code, await hash(password), pairCode, ['bt58', 'bt80', 'sunmi'].includes(b.printerType) ? b.printerType : 'bt58'],
+    [banca.id, `${name} - POS 1`, `${k.cashier_prefix}${code}`, await hash(password), pairCode, ['bt58', 'bt80', 'sunmi'].includes(b.printerType) ? b.printerType : 'bt58'],
   )).rows[0];
   return { banca, terminal: { id: term.id, cashier: term.cashier, initialPassword: password, pairCode } };
 }
@@ -172,19 +211,20 @@ r.get('/bancas', h(async (req, res) => {
       where ($1::int is null or b.group_id = $1)
         and ($2::int is null or b.route_id = $2)
         and ($3::text is null or b.code ilike $3 or b.name ilike $3)
+        and b.consortium_id = $4
       order by b.code`,
     [
       req.query.groupId ? Number(req.query.groupId) : null,
       req.query.routeId ? Number(req.query.routeId) : null,
-      req.query.q ? `%${String(req.query.q).slice(0, 60)}%` : null,
+      req.query.q ? `%${String(req.query.q).slice(0, 60)}%` : null, req.cid,
     ],
   )).rows;
   res.json({ bancas: rows });
 }));
 
 r.post('/bancas', h(async (req, res) => {
-  const out = await tx((c) => createBancaWithTerminal(c, req.body));
-  await audit(who(req), 'banca.create', { id: out.banca.id });
+  const out = await tx((c) => createBancaWithTerminal(c, req.body, req.cid));
+  await audit(who(req), 'banca.create', { id: out.banca.id }, undefined, req.cid);
   res.status(201).json(out);
 }));
 
@@ -198,11 +238,11 @@ r.post('/bancas/batch', h(async (req, res) => {
         list.push(await createBancaWithTerminal(c, {
           code: it.code, name: it.name, groupId: req.body.groupId, routeId: req.body.routeId || null,
           dailyLimit: it.dailyLimit ?? req.body.dailyLimit, printerType: req.body.printerType,
-        }));
+        }, req.cid));
       }
       return list;
     });
-    await audit(who(req), 'banca.batch', { qty: made.length });
+    await audit(who(req), 'banca.batch', { qty: made.length }, undefined, req.cid);
     return res.status(201).json({ created: made.map((x) => ({ code: x.banca.code, name: x.banca.name, ...x.terminal })) });
   }
   const qty = num(req.body.quantity, 'cantidad', { min: 1, max: 100 });
@@ -218,11 +258,11 @@ r.post('/bancas/batch', h(async (req, res) => {
       list.push(await createBancaWithTerminal(c, {
         code, name: `${prefix} #${code}`, groupId: req.body.groupId, routeId: req.body.routeId,
         dailyLimit: req.body.dailyLimit, printerType: req.body.printerType,
-      }));
+      }, req.cid));
     }
     return list;
   });
-  await audit(who(req), 'banca.batch', { qty, startCode: raw });
+  await audit(who(req), 'banca.batch', { qty, startCode: raw }, undefined, req.cid);
   res.status(201).json({ created: created.map((x) => ({ code: x.banca.code, name: x.banca.name, ...x.terminal })) });
 }));
 
@@ -230,8 +270,8 @@ r.put('/bancas/:id', h(async (req, res) => {
   const b = req.body;
   const data = {};
   if (b.name !== undefined) data.name = str(b.name, 'nombre', { max: 100 });
-  if (b.groupId !== undefined) data.group_id = num(b.groupId, 'grupo', { min: 1 });
-  if (b.routeId !== undefined) data.route_id = b.routeId ? Number(b.routeId) : null;
+  if (b.groupId !== undefined) data.group_id = await own('groups', num(b.groupId, 'grupo', { min: 1 }), req.cid);
+  if (b.routeId !== undefined) data.route_id = await ownOpt('routes', b.routeId, req.cid);
   if (b.dailyLimit !== undefined) data.daily_limit = num(b.dailyLimit, 'límite', { min: 0 });
   if (b.maxPlay !== undefined) data.max_play = num(b.maxPlay, 'máx. jugada', { min: 0 });
   for (const f of ['header1', 'header2', 'address', 'phone', 'footer']) {
@@ -239,10 +279,10 @@ r.put('/bancas/:id', h(async (req, res) => {
   }
   if (b.config !== undefined) data.config = JSON.stringify(b.config || {});
   if (b.active !== undefined) data.active = bool(b.active);
-  const s = updateSql('bancas', Number(req.params.id), data);
+  const s = updateSql('bancas', await own('bancas', req.params.id, req.cid), data);
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'banca.update', { id: row.id });
+  await audit(who(req), 'banca.update', { id: row.id }, undefined, req.cid);
   res.json({ banca: row });
 }));
 
@@ -255,11 +295,12 @@ r.get('/terminals', h(async (req, res) => {
       where ($1::int is null or g.id = $1)
         and ($2::int is null or b.id = $2)
         and ($3::text is null or b.code ilike $3 or b.name ilike $3 or t.pair_code ilike $3)
+        and b.consortium_id = $4
       order by b.code, t.terminal_no`,
     [
       req.query.groupId ? Number(req.query.groupId) : null,
       req.query.bancaId ? Number(req.query.bancaId) : null,
-      req.query.q ? `%${String(req.query.q).slice(0, 60)}%` : null,
+      req.query.q ? `%${String(req.query.q).slice(0, 60)}%` : null, req.cid,
     ],
   )).rows;
   const now = Date.now();
@@ -280,24 +321,24 @@ r.put('/terminals/:id', h(async (req, res) => {
   }
   if (b.password !== undefined) data.password_hash = await hash(str(b.password, 'clave', { min: 6, max: 100 }));
   if (b.config !== undefined) data.config = cfgJson(b.config);
-  const s = updateSql('terminals', Number(req.params.id), data);
+  const s = updateSql('terminals', await own('terminals', req.params.id, req.cid), data);
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'terminal.update', { id: row.id, fields: Object.keys(data) });
+  await audit(who(req), 'terminal.update', { id: row.id, fields: Object.keys(data) }, undefined, req.cid);
   res.json({ ok: true });
 }));
 
 r.delete('/terminals/:id', h(async (req, res) => {
-  const row = (await q('delete from terminals where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  const row = (await q('delete from terminals where id = $1 returning id', [await own('terminals', req.params.id, req.cid)])).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'terminal.delete', { id: row.id });
+  await audit(who(req), 'terminal.delete', { id: row.id }, undefined, req.cid);
   res.json({ ok: true });
 }));
 
 r.delete('/bancas/:id', h(async (req, res) => {
-  const row = (await q('delete from bancas where id = $1 returning id, code', [Number(req.params.id)])).rows[0];
+  const row = (await q('delete from bancas where id = $1 returning id, code', [await own('bancas', req.params.id, req.cid)])).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'banca.delete', { id: row.id, code: row.code });
+  await audit(who(req), 'banca.delete', { id: row.id, code: row.code }, undefined, req.cid);
   res.json({ ok: true });
 }));
 
@@ -307,20 +348,20 @@ r.post('/terminals/:id/pair-code', h(async (req, res) => {
   const row = (await q(
     `update terminals set pair_code = $2, device_id = null, device_bound_at = null
       where id = $1 returning id`,
-    [Number(req.params.id), code],
+    [await own('terminals', req.params.id, req.cid), code],
   )).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'terminal.pair_code', { id: row.id });
+  await audit(who(req), 'terminal.pair_code', { id: row.id }, undefined, req.cid);
   res.json({ pairCode: code });
 }));
 
 r.post('/terminals/:id/unbind', h(async (req, res) => {
   const row = (await q(
     'update terminals set device_id = null, device_bound_at = null where id = $1 returning id',
-    [Number(req.params.id)],
+    [await own('terminals', req.params.id, req.cid)],
   )).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'terminal.unbind', { id: row.id });
+  await audit(who(req), 'terminal.unbind', { id: row.id }, undefined, req.cid);
   res.json({ ok: true });
 }));
 
@@ -337,7 +378,7 @@ function closeTime(v) {
   return s;
 }
 
-r.post('/lotteries', h(async (req, res) => {
+r.post('/lotteries', requireSuper, h(async (req, res) => {
   const name = str(req.body.name, 'nombre', { max: 60 });
   const id = (req.body.id ? str(req.body.id, 'id', { max: 40 }) : name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   if (!id) throw bad('Identificador inválido');
@@ -348,7 +389,7 @@ r.post('/lotteries', h(async (req, res) => {
   res.status(201).json({ lottery: row });
 }));
 
-r.put('/lotteries/:id', h(async (req, res) => {
+r.put('/lotteries/:id', requireSuper, h(async (req, res) => {
   const data = {};
   if (req.body.name !== undefined) data.name = str(req.body.name, 'nombre', { max: 60 });
   if (req.body.closeTime !== undefined) data.close_time = closeTime(req.body.closeTime);
@@ -368,9 +409,9 @@ r.get('/results', h(async (req, res) => {
   const date = req.query.date ? isoDate(req.query.date) : await businessDate();
   const rows = (await q(
     `select l.id, l.name, to_char(l.close_time,'HH24:MI') as close_time, d.b1, d.b2, d.b3
-       from lotteries l left join daily_results d on d.lottery_id = l.id and d.business_date = $1
+       from lotteries l left join daily_results d on d.lottery_id = l.id and d.business_date = $1 and d.consortium_id = $2
       order by l.sort, l.close_time`,
-    [date],
+    [date, req.cid],
   )).rows;
   res.json({ date, results: rows });
 }));
@@ -389,20 +430,20 @@ r.put('/results', h(async (req, res) => {
     if (!lot) throw notFound('Lotería no encontrada');
 
     const paid = (await c.query(
-      `select 1 from tickets t join ticket_plays p on p.ticket_id = t.id
-        where t.business_date = $1 and p.lottery_id = $2 and t.status = 'paid' limit 1`,
-      [date, lotteryId],
+      `select 1 from tickets t join ticket_plays p on p.ticket_id = t.id join bancas b on b.id = t.banca_id
+        where t.business_date = $1 and p.lottery_id = $2 and t.status = 'paid' and b.consortium_id = $3 limit 1`,
+      [date, lotteryId, req.cid],
     )).rows[0];
     if (paid) throw bad('Ya hay tickets pagados con esta lotería: no se puede modificar el resultado');
 
     await c.query(
-      `insert into daily_results (business_date, lottery_id, b1, b2, b3) values ($1,$2,$3,$4,$5)
-       on conflict (business_date, lottery_id)
+      `insert into daily_results (consortium_id, business_date, lottery_id, b1, b2, b3) values ($6,$1,$2,$3,$4,$5)
+       on conflict (consortium_id, business_date, lottery_id)
        do update set b1 = excluded.b1, b2 = excluded.b2, b3 = excluded.b3, updated_at = now()`,
-      [date, lotteryId, b1, b2, b3],
+      [date, lotteryId, b1, b2, b3, req.cid],
     );
-    const settled = await settleLottery(c, date, lotteryId);
-    await audit(who(req), 'results.save', { date, lotteryId, b1, b2, b3, ...settled }, c);
+    const settled = await settleLottery(c, req.cid, date, lotteryId);
+    await audit(who(req), 'results.save', { date, lotteryId, b1, b2, b3, ...settled }, c, req.cid);
     return settled;
   });
   res.json({ ok: true, ...out });
@@ -420,10 +461,10 @@ r.get('/monitor', h(async (req, res) => {
        from bancas b
        join groups g on g.id = b.group_id
        left join tickets t on t.banca_id = b.id and t.business_date = $1
-      where ($2::int is null or g.id = $2)
+      where ($2::int is null or g.id = $2) and b.consortium_id = $3
       group by g.id, g.name, b.id, b.code, b.name
       order by g.name, b.code`,
-    [date, groupId],
+    [date, groupId, req.cid],
   )).rows;
   const totals = rows.reduce((a, x) => ({ sales: a.sales + x.sales, prizes: a.prizes + x.prizes, paid: a.paid + x.paid }), { sales: 0, prizes: 0, paid: 0 });
   res.json({ date, totals: { ...totals, balance: totals.sales - totals.prizes }, bancas: rows.map((x) => ({ ...x, balance: x.sales - x.prizes })) });
@@ -437,28 +478,31 @@ r.get('/tickets', h(async (req, res) => {
             to_char(t.created_at at time zone '${TZ}','DD-MM-YYYY HH12:MI AM') as printed_at
        from tickets t join bancas b on b.id = t.banca_id join terminals tm on tm.id = t.terminal_id
       where ($1::text is null or t.serial = $1) and ($1::text is not null or t.business_date = $2)
-        and ($3::int is null or t.banca_id = $3)
+        and ($3::int is null or t.banca_id = $3) and b.consortium_id = $4
       order by t.id desc limit 500`,
-    [serial, date, req.query.bancaId ? Number(req.query.bancaId) : null],
+    [serial, date, req.query.bancaId ? Number(req.query.bancaId) : null, req.cid],
   )).rows;
   res.json({ tickets: rows });
 }));
 
 r.post('/tickets/:serial/void', h(async (req, res) => {
   const row = (await q(
-    "update tickets set status = 'void', voided_at = now() where serial = $1 and status = 'valid' returning id",
-    [String(req.params.serial).slice(0, 40)],
+    `update tickets t set status = 'void', voided_at = now()
+       from bancas b
+      where b.id = t.banca_id and b.consortium_id = $2 and t.serial = $1 and t.status = 'valid' returning t.id`,
+    [String(req.params.serial).slice(0, 40), req.cid],
   )).rows[0];
   if (!row) throw bad('El ticket no existe o ya no está vigente');
-  await audit(who(req), 'ticket.void_admin', { serial: req.params.serial });
+  await audit(who(req), 'ticket.void_admin', { serial: req.params.serial }, undefined, req.cid);
   res.json({ ok: true });
 }));
 
 // ---------------------------------------------------------------- cobradores y movimientos
-r.get('/collectors', h(async (_req, res) => {
+r.get('/collectors', h(async (req, res) => {
   res.json({ collectors: (await q(
     `select c.id, c.name, c.phone, c.username, c.active, c.route_id, r.name as route_name
-       from collectors c left join routes r on r.id = c.route_id order by c.name`,
+       from collectors c left join routes r on r.id = c.route_id where c.consortium_id = $1 order by c.name`,
+    [req.cid],
   )).rows });
 }));
 
@@ -468,16 +512,16 @@ r.post('/collectors', h(async (req, res) => {
     ? str(req.body.username, 'usuario', { min: 3, max: 40 }).toLowerCase()
     : `cob${randomDigits(5)}`;
   const row = (await q(
-    `insert into collectors (name, phone, route_id, username, pin_hash, token) values ($1,$2,$3,$4,$5,$6)
+    `insert into collectors (name, phone, route_id, username, pin_hash, token, consortium_id) values ($1,$2,$3,$4,$5,$6,$7)
      returning id, name, username`,
     [
       str(req.body.name, 'nombre', { max: 100 }), req.body.phone ? str(req.body.phone, 'teléfono', { max: 40 }) : null,
-      req.body.routeId ? Number(req.body.routeId) : null,
+      await ownOpt('routes', req.body.routeId, req.cid),
       username, await hash(pin),
-      req.body.token ? String(req.body.token).replace(/\D/g, '').slice(0, 5) : null,
+      req.body.token ? String(req.body.token).replace(/\D/g, '').slice(0, 5) : null, req.cid,
     ],
   )).rows[0];
-  await audit(who(req), 'collector.create', { id: row.id });
+  await audit(who(req), 'collector.create', { id: row.id }, undefined, req.cid);
   res.status(201).json({ collector: row, initialPin: pin });
 }));
 
@@ -485,7 +529,7 @@ r.put('/collectors/:id', h(async (req, res) => {
   const data = {};
   if (req.body.name !== undefined) data.name = str(req.body.name, 'nombre', { max: 100 });
   if (req.body.phone !== undefined) data.phone = req.body.phone ? String(req.body.phone).slice(0, 40) : null;
-  if (req.body.routeId !== undefined) data.route_id = req.body.routeId ? Number(req.body.routeId) : null;
+  if (req.body.routeId !== undefined) data.route_id = await ownOpt('routes', req.body.routeId, req.cid);
   if (req.body.active !== undefined) data.active = bool(req.body.active);
   if (req.body.token !== undefined) data.token = String(req.body.token).replace(/\D/g, '').slice(0, 5) || null;
   let newPin = null;
@@ -495,10 +539,10 @@ r.put('/collectors/:id', h(async (req, res) => {
     data.failed_attempts = 0;
     data.locked_until = null;
   }
-  const s = updateSql('collectors', Number(req.params.id), data);
+  const s = updateSql('collectors', await own('collectors', req.params.id, req.cid), data);
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'collector.update', { id: row.id, fields: Object.keys(data) });
+  await audit(who(req), 'collector.update', { id: row.id, fields: Object.keys(data) }, undefined, req.cid);
   res.json({ ok: true, ...(newPin ? { newPin } : {}) });
 }));
 
@@ -510,9 +554,9 @@ r.get('/moves', h(async (req, res) => {
             b.code as banca_code, b.name as banca_name,
             to_char(m.created_at at time zone '${TZ}','HH12:MI AM') as at
        from collector_moves m join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
-      where m.business_date = $1 and ($2::text is null or m.status = $2)
+      where m.business_date = $1 and ($2::text is null or m.status = $2) and c.consortium_id = $3
       order by m.id desc`,
-    [date, status],
+    [date, status, req.cid],
   )).rows;
   res.json({ date, moves: rows });
 }));
@@ -521,10 +565,10 @@ async function decideMove(req, res, status) {
   const row = (await q(
     `update collector_moves set status = $2, decided_by = $3, decided_at = now()
       where id = $1 and status = 'pending' returning id`,
-    [Number(req.params.id), status, req.admin.username],
+    [await own('moves', req.params.id, req.cid), status, req.admin.username],
   )).rows[0];
   if (!row) throw bad('El movimiento no existe o ya fue resuelto');
-  await audit(who(req), `move.${status}`, { id: row.id });
+  await audit(who(req), `move.${status}`, { id: row.id }, undefined, req.cid);
   res.json({ ok: true });
 }
 r.post('/moves/:id/approve', h((req, res) => decideMove(req, res, 'approved')));
@@ -551,22 +595,22 @@ r.post('/moves', h(async (req, res) => {
       const row = (await c.query(
         `insert into collector_moves (business_date, collector_id, banca_id, action, amount, note, status, label, decided_by, decided_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8, $9, $10) returning id`,
-        [date, num(m.collectorId, 'cobrador', { min: 1 }), m.bancaId ? Number(m.bancaId) : null, action, amount,
+        [date, await own('collectors', num(m.collectorId, 'cobrador', { min: 1 }), req.cid, c), await ownOpt('bancas', m.bancaId, req.cid, c), action, amount,
           m.note ? String(m.note).slice(0, 200) : null, status, label,
           status === 'approved' ? req.admin.username : null, status === 'approved' ? new Date() : null],
       )).rows[0];
       out.push(row.id);
     }
-    await audit(who(req), 'move.admin_create', { ids: out }, c);
+    await audit(who(req), 'move.admin_create', { ids: out }, c, req.cid);
     return out;
   });
   res.status(201).json({ ids });
 }));
 
 r.delete('/moves/:id', h(async (req, res) => {
-  const row = (await q('delete from collector_moves where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  const row = (await q('delete from collector_moves where id = $1 returning id', [await own('moves', req.params.id, req.cid)])).rows[0];
   if (!row) throw notFound();
-  await audit(who(req), 'move.delete', { id: row.id });
+  await audit(who(req), 'move.delete', { id: row.id }, undefined, req.cid);
   res.json({ ok: true });
 }));
 
@@ -581,7 +625,8 @@ const hhmm12 = (t) => {
   return `${String(h24 % 12 || 12).padStart(2, '0')}:${String(m).padStart(2, '0')}${ap}`;
 };
 
-r.get('/snapshot', h(async (_req, res) => {
+r.get('/snapshot', h(async (req, res) => {
+  const cid = req.cid;
   const dates = (await q(
     `select (now() at time zone $1)::date as today, ((now() at time zone $1)::date - 1) as yesterday,
             ((now() at time zone $1)::date - 7) as week_ago, ((now() at time zone $1)::date - 30) as month_ago`,
@@ -589,23 +634,26 @@ r.get('/snapshot', h(async (_req, res) => {
   )).rows[0];
 
   const [groups, routes, bancas, terms, lots, results, plays, cols, moves] = await Promise.all([
-    q('select * from groups order by id desc'),
+    q('select * from groups where consortium_id = $1 order by id desc', [cid]),
     q(`select r.*, (select string_agg(c.name, ', ') from collectors c where c.route_id = r.id) as collectors
-         from routes r order by r.id desc`),
-    q('select * from bancas order by id desc'),
+         from routes r join groups g on g.id = r.group_id where g.consortium_id = $1 order by r.id desc`, [cid]),
+    q('select * from bancas where consortium_id = $1 order by id desc', [cid]),
     q(`select t.*, (t.last_login at time zone $1)::date = (now() at time zone $1)::date as logged_today,
               to_char(t.last_login at time zone $1, 'HH12:MI:SS AM') as login_str
-         from terminals t order by t.id desc`, [TZ]),
+         from terminals t join bancas b on b.id = t.banca_id where b.consortium_id = $2 order by t.id desc`, [TZ, cid]),
     q(`select id, name, to_char(close_time,'HH24:MI') as close_time, active from lotteries order by sort, close_time`),
-    q('select business_date::text as d, lottery_id, b1, b2, b3 from daily_results where business_date >= $1', [dates.week_ago]),
+    q('select business_date::text as d, lottery_id, b1, b2, b3 from daily_results where business_date >= $1 and consortium_id = $2', [dates.week_ago, cid]),
     q(`select t.serial, t.status, t.business_date::text as d, t.banca_id, t.terminal_id,
               to_char(t.created_at at time zone $3, 'HH12:MI AM') as at,
               p.lottery_id, p.number, p.play_type, p.amount, p.prize
-         from tickets t join ticket_plays p on p.ticket_id = t.id
-        where t.business_date in ($1, $2) order by t.id desc, p.id limit 20000`, [dates.today, dates.yesterday, TZ]),
-    q(`select c.*, r.name as route_name from collectors c left join routes r on r.id = c.route_id order by c.id desc`),
-    q(`select m.*, to_char(m.created_at at time zone $2,'HH12:MI AM') as at from collector_moves m
-        where m.business_date >= $1 order by m.id desc limit 3000`, [dates.month_ago, TZ]),
+         from tickets t join ticket_plays p on p.ticket_id = t.id join bancas b on b.id = t.banca_id
+        where t.business_date in ($1, $2) and b.consortium_id = $4
+        order by t.id desc, p.id limit 20000`, [dates.today, dates.yesterday, TZ, cid]),
+    q(`select c.*, r.name as route_name from collectors c left join routes r on r.id = c.route_id
+        where c.consortium_id = $1 order by c.id desc`, [cid]),
+    q(`select m.*, to_char(m.created_at at time zone $2,'HH12:MI AM') as at
+         from collector_moves m join collectors c on c.id = m.collector_id
+        where m.business_date >= $1 and c.consortium_id = $3 order by m.id desc limit 3000`, [dates.month_ago, TZ, cid]),
   ]);
 
   const bancaById = new Map(bancas.rows.map((b) => [b.id, b]));
@@ -709,8 +757,84 @@ r.get('/snapshot', h(async (_req, res) => {
   res.json(out);
 }));
 
-r.get('/audit', h(async (_req, res) => {
-  res.json({ log: (await q('select id, actor, action, detail, created_at from audit_log order by id desc limit 200')).rows });
+r.get('/audit', h(async (req, res) => {
+  res.json({ log: (await q(
+    'select id, actor, action, detail, created_at from audit_log where consortium_id = $1 order by id desc limit 200',
+    [req.cid],
+  )).rows });
+}));
+
+// ---------------------------------------------------------------- consorcios (solo superadministrador)
+const SLUG_RE = /^[a-z0-9]{2,20}$/;
+
+r.get('/consortiums', requireSuper, h(async (_req, res) => {
+  res.json({ consortiums: (await q(
+    `select k.id, k.slug, k.name, k.cashier_prefix, k.max_bancas, k.active, k.created_at,
+            (select count(*)::int from bancas b where b.consortium_id = k.id) as bancas,
+            (select count(*)::int from terminals t join bancas b on b.id = t.banca_id where b.consortium_id = k.id) as terminals,
+            (select string_agg(a.username, ', ' order by a.id) from admin_users a where a.consortium_id = k.id) as admins
+       from consortiums k order by k.id`,
+  )).rows });
+}));
+
+/** Crea un consorcio con su primer administrador. La clave se muestra una sola vez. */
+r.post('/consortiums', requireSuper, h(async (req, res) => {
+  const slug = str(req.body.slug, 'código', { max: 20 }).toLowerCase();
+  if (!SLUG_RE.test(slug)) throw bad('El código debe tener de 2 a 20 letras minúsculas o números, sin espacios');
+  const name = str(req.body.name, 'nombre', { max: 100 });
+  const maxBancas = num(req.body.maxBancas, 'máx. bancas', { min: 0, max: 100000, def: 0, required: false });
+  const adminUser = str(req.body.adminUser, 'usuario administrador', { min: 3, max: 40 }).toLowerCase();
+  const adminPassword = req.body.adminPassword
+    ? str(req.body.adminPassword, 'clave', { min: 10, max: 100 })
+    : `${randomDigits(5)}-${randomDigits(5)}`;
+  const out = await tx(async (c) => {
+    const k = (await c.query(
+      'insert into consortiums (slug, name, cashier_prefix, max_bancas) values ($1,$2,$3,$4) returning *',
+      [slug, name, slug, maxBancas],
+    )).rows[0];
+    await c.query(
+      'insert into admin_users (username, password_hash, consortium_id) values ($1,$2,$3)',
+      [adminUser, await hash(adminPassword), k.id],
+    );
+    await audit(who(req), 'consortium.create', { id: k.id, slug }, c, k.id);
+    return k;
+  });
+  res.status(201).json({ consortium: out, admin: { username: adminUser, initialPassword: adminPassword } });
+}));
+
+r.put('/consortiums/:id', requireSuper, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const data = {};
+  if (req.body.name !== undefined) data.name = str(req.body.name, 'nombre', { max: 100 });
+  if (req.body.maxBancas !== undefined) data.max_bancas = num(req.body.maxBancas, 'máx. bancas', { min: 0, max: 100000 });
+  if (req.body.active !== undefined) {
+    data.active = bool(req.body.active);
+    if (!data.active && id === req.cid) throw bad('No puede desactivar su propio consorcio');
+  }
+  const s = updateSql('consortiums', id, data);
+  const row = (await q(s.text, s.values)).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'consortium.update', { id, fields: Object.keys(data) }, undefined, id);
+  res.json({ consortium: row });
+}));
+
+/** Agrega otro administrador a un consorcio (o restablece la clave de uno existente). */
+r.post('/consortiums/:id/admins', requireSuper, h(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await q('select 1 from consortiums where id = $1', [id])).rows[0]) throw notFound();
+  const username = str(req.body.username, 'usuario', { min: 3, max: 40 }).toLowerCase();
+  const password = `${randomDigits(5)}-${randomDigits(5)}`;
+  const row = (await q(
+    `insert into admin_users (username, password_hash, consortium_id) values ($1,$2,$3)
+     on conflict (username) do update set password_hash = excluded.password_hash,
+            failed_attempts = 0, locked_until = null
+       where admin_users.consortium_id = excluded.consortium_id and not admin_users.is_super
+     returning id`,
+    [username, await hash(password), id],
+  )).rows[0];
+  if (!row) throw bad('Ese usuario ya existe en otro consorcio');
+  await audit(who(req), 'consortium.admin', { id, username }, undefined, id);
+  res.status(201).json({ username, initialPassword: password });
 }));
 
 export default r;

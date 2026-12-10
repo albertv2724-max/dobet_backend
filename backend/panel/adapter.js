@@ -130,6 +130,8 @@
 
   function logout(silent) {
     token = '';
+    badgeShown = false;
+    { const b = $('dobet-consortium-badge'); if (b) b.remove(); }
     try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignorar */ }
     buildLogin();
     if (!silent) toast('Sesión cerrada.', 'info');
@@ -154,12 +156,29 @@
       };
       window.__serverToday = snap.today;
       window.renderAll();
+      showConsortiumBadge();
     } catch (err) {
       if (force) toast(err.message, 'error');
     } finally {
       loading = false;
       if (again) { again = false; refresh(); }
     }
+  }
+
+  // ------------------------------------------------------------------ consorcio actual (y acceso del superadministrador)
+  let badgeShown = false;
+  async function showConsortiumBadge() {
+    if (badgeShown) return;
+    badgeShown = true;
+    try {
+      const me = await api('/me');
+      const el = document.createElement('div');
+      el.id = 'dobet-consortium-badge';
+      el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;background:#0038A8;color:#fff;font:800 12px Inter,sans-serif;padding:8px 12px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center';
+      el.innerHTML = `<span>🏢 ${esc(me.consortium.name)}</span>`
+        + (me.isSuper ? '<a href="/panel/consorcios.html" style="background:#fff;color:#0038A8;padding:3px 10px;border-radius:999px;text-decoration:none">Consorcios</a>' : '');
+      document.body.appendChild(el);
+    } catch (e) { badgeShown = false; }
   }
 
   // ------------------------------------------------------------------ anulamos el guardado local y la sincronización antigua

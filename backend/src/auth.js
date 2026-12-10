@@ -30,16 +30,17 @@ export async function requireTerminal(req, _res, next) {
     const r = await q(
       `select t.*, b.code as banca_code, b.name as banca_name, b.group_id, b.daily_limit, b.max_play,
               b.header1, b.header2, b.address, b.phone, b.footer,
-              b.active as banca_active, g.active as group_active,
+              b.active as banca_active, g.active as group_active, b.consortium_id, k.active as consortium_active,
               g.void_minutes, g.pay_days, g.pay_scope
          from terminals t
          join bancas b on b.id = t.banca_id
          join groups g on g.id = b.group_id
+         join consortiums k on k.id = b.consortium_id
         where t.id = $1`,
       [p.sub],
     );
     const t = r.rows[0];
-    if (!t || !t.active || !t.banca_active || !t.group_active) throw forbidden('Terminal desactivada');
+    if (!t || !t.active || !t.banca_active || !t.group_active || !t.consortium_active) throw forbidden('Terminal desactivada');
     if (!t.device_id || t.device_id !== p.did) throw forbidden('Terminal no enlazada a este dispositivo');
     req.terminal = t;
     next();
@@ -50,9 +51,13 @@ export async function requireCollector(req, _res, next) {
   try {
     const p = bearer(req);
     if (p.typ !== 'collector') throw unauthorized();
-    const r = await q('select * from collectors where id = $1', [p.sub]);
+    const r = await q(
+      `select c.*, k.active as consortium_active
+         from collectors c join consortiums k on k.id = c.consortium_id where c.id = $1`,
+      [p.sub],
+    );
     const c = r.rows[0];
-    if (!c || !c.active) throw forbidden('Cobrador desactivado');
+    if (!c || !c.active || !c.consortium_active) throw forbidden('Cobrador desactivado');
     req.collector = c;
     next();
   } catch (e) { next(e); }
@@ -62,11 +67,25 @@ export async function requireAdmin(req, _res, next) {
   try {
     const p = bearer(req);
     if (p.typ !== 'admin') throw unauthorized();
-    const r = await q('select id, username from admin_users where id = $1', [p.sub]);
-    if (!r.rows[0]) throw unauthorized();
-    req.admin = r.rows[0];
+    const r = await q(
+      `select a.id, a.username, a.consortium_id, a.is_super, k.active as consortium_active
+         from admin_users a join consortiums k on k.id = a.consortium_id where a.id = $1`,
+      [p.sub],
+    );
+    const a = r.rows[0];
+    if (!a) throw unauthorized();
+    // El superadministrador siempre puede entrar (para reactivar consorcios)
+    if (!a.consortium_active && !a.is_super) throw forbidden('Consorcio desactivado');
+    req.admin = a;
+    req.cid = a.consortium_id;
     next();
   } catch (e) { next(e); }
+}
+
+/** Solo el superadministrador (dueño de la plataforma). */
+export function requireSuper(req, _res, next) {
+  if (!req.admin?.is_super) return next(forbidden('Solo el superadministrador puede hacer esto'));
+  return next();
 }
 
 const MAX_FAILS = 8;

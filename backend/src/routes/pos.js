@@ -24,17 +24,18 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   const pairCode = req.body.pairCode ? String(req.body.pairCode).trim().toUpperCase() : null;
 
   const row = (await q(
-    `select t.*, b.active as banca_active, g.active as group_active
+    `select t.*, b.active as banca_active, g.active as group_active, k.active as consortium_active, b.consortium_id
        from terminals t
        join bancas b on b.id = t.banca_id
        join groups g on g.id = b.group_id
+       join consortiums k on k.id = b.consortium_id
       where lower(t.cashier) = $1`,
     [cashier],
   )).rows[0];
 
   await guardedLogin('terminals', row, () => verify(password, row.password_hash));
 
-  if (!row.active || !row.banca_active || !row.group_active) throw forbidden('Terminal desactivada');
+  if (!row.active || !row.banca_active || !row.group_active || !row.consortium_active) throw forbidden('Terminal desactivada');
 
   if (!row.device_id) {
     // Primer uso: se exige el Código de Validación generado por el administrador
@@ -45,7 +46,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
       'update terminals set device_id = $2, device_bound_at = now(), pair_code = null where id = $1',
       [row.id, deviceId],
     );
-    await audit(`terminal:${row.cashier}`, 'terminal.bind', { deviceId });
+    await audit(`terminal:${row.cashier}`, 'terminal.bind', { deviceId }, undefined, row.consortium_id);
   } else if (row.device_id !== deviceId) {
     throw forbidden('Esta terminal está enlazada a otro dispositivo. Pida al administrador que la desvincule.');
   }
@@ -230,14 +231,14 @@ r.post('/tickets/:serial/void', requireTerminal, h(async (req, res) => {
 
     const published = (await c.query(
       `select 1 from ticket_plays p
-         join daily_results d on d.lottery_id = p.lottery_id and d.business_date = $2
+         join daily_results d on d.lottery_id = p.lottery_id and d.business_date = $2 and d.consortium_id = $3
         where p.ticket_id = $1 and d.b1 is not null and d.b2 is not null and d.b3 is not null limit 1`,
-      [tk.id, tk.business_date],
+      [tk.id, tk.business_date, t.consortium_id],
     )).rows[0];
     if (published) throw bad('No se puede anular: ya hay resultados publicados');
 
     await c.query("update tickets set status = 'void', voided_at = now() where id = $1", [tk.id]);
-    await audit(`terminal:${t.cashier}`, 'ticket.void', { serial }, c);
+    await audit(`terminal:${t.cashier}`, 'ticket.void', { serial }, c, t.consortium_id);
   });
   res.json({ ok: true });
 }));
@@ -270,7 +271,7 @@ r.post('/tickets/:serial/pay', requireTerminal, h(async (req, res) => {
       "update tickets set status = 'paid', paid_at = now(), paid_terminal = $2 where id = $1",
       [tk.id, t.id],
     );
-    await audit(`terminal:${t.cashier}`, 'ticket.pay', { serial, amount: tk.prize_total }, c);
+    await audit(`terminal:${t.cashier}`, 'ticket.pay', { serial, amount: tk.prize_total }, c, t.consortium_id);
     return tk.prize_total;
   });
   res.json({ ok: true, paid: out });
@@ -282,9 +283,9 @@ r.get('/results', requireTerminal, h(async (req, res) => {
   const rows = (await q(
     `select l.id, l.name, to_char(l.close_time,'HH24:MI') as "closeTime", d.b1, d.b2, d.b3
        from lotteries l
-       left join daily_results d on d.lottery_id = l.id and d.business_date = $1
+       left join daily_results d on d.lottery_id = l.id and d.business_date = $1 and d.consortium_id = $2
       order by l.sort, l.close_time`,
-    [date],
+    [date, req.terminal.consortium_id],
   )).rows;
   res.json({ date, results: rows });
 }));

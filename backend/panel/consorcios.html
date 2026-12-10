@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DObet · Consorcios</title>
+<style>
+  :root { --blue:#0038A8; --red:#CE1126; --ink:#0f172a; --mute:#64748b; --line:#e2e8f0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Inter, system-ui, sans-serif; background:#f1f5f9; color:var(--ink); }
+  header { background:#fff; border-bottom:3px solid var(--blue); padding:14px 20px; display:flex; align-items:center; gap:12px; position:sticky; top:0; z-index:5; }
+  header h1 { margin:0; font-size:20px; font-weight:900; color:var(--blue); flex:1; }
+  a.back { color:var(--blue); font-weight:800; text-decoration:none; font-size:14px; }
+  main { max-width:1100px; margin:0 auto; padding:20px; display:grid; gap:20px; }
+  .card { background:#fff; border-radius:14px; padding:18px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin:0 0 12px; font-size:16px; font-weight:900; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; }
+  label { font-size:12px; font-weight:700; color:var(--mute); display:block; margin-bottom:4px; }
+  input { width:100%; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-weight:700; font-size:14px; }
+  button { cursor:pointer; border:0; border-radius:8px; padding:9px 14px; font-weight:800; font-size:13px; }
+  .primary { background:var(--blue); color:#fff; }
+  .ghost { background:#eef2ff; color:var(--blue); }
+  .danger { background:#fee2e2; color:var(--red); }
+  .ok { background:#dcfce7; color:#166534; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { font-size:11px; text-transform:uppercase; color:var(--mute); }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:800; font-size:11px; }
+  .on { background:#dcfce7; color:#166534; } .off { background:#fee2e2; color:var(--red); }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; }
+  .hint { color:var(--mute); font-size:12px; margin-top:8px; }
+  #msg { position:fixed; right:16px; bottom:16px; padding:12px 16px; border-radius:10px; font-weight:800; font-size:13px; display:none; z-index:20; max-width:360px; }
+  #secret { position:fixed; inset:0; background:rgba(15,23,42,.7); display:none; align-items:center; justify-content:center; z-index:30; padding:16px; }
+  #secret .box { background:#fff; border-radius:16px; padding:22px; max-width:420px; width:100%; }
+  #secret pre { background:#f1f5f9; padding:12px; border-radius:8px; font-size:14px; white-space:pre-wrap; user-select:all; }
+  .wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏢 Consorcios</h1>
+  <a class="back" href="/panel/">← Volver al panel</a>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Nuevo consorcio</h2>
+    <form id="newForm">
+      <div class="grid">
+        <div><label>Nombre del consorcio</label><input id="nName" required maxlength="100" placeholder="Consorcio del Sur"></div>
+        <div><label>Código (sin espacios)</label><input id="nSlug" required maxlength="20" pattern="[a-z0-9]{2,20}" placeholder="sur"></div>
+        <div><label>Usuario administrador</label><input id="nUser" required minlength="3" maxlength="40" placeholder="adminsur"></div>
+        <div><label>Máx. bancas (0 = sin límite)</label><input id="nMax" type="number" min="0" value="0"></div>
+      </div>
+      <p class="hint">El código se usa delante del usuario de cada terminal nueva (ejemplo: banca <b>001</b> del consorcio <b>sur</b> → usuario <b>sur001</b>). La clave del administrador se genera sola y se muestra una sola vez.</p>
+      <button class="primary" type="submit">Crear consorcio</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Consorcios</h2>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>#</th><th>Nombre</th><th>Código</th><th>Administradores</th><th>Bancas</th><th>Terminales</th><th>Límite</th><th>Estado</th><th></th></tr></thead>
+        <tbody id="rows"><tr><td colspan="9">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="msg"></div>
+<div id="secret"><div class="box">
+  <h2 style="margin-top:0" id="sTitle"></h2>
+  <pre id="sBody"></pre>
+  <p class="hint">⚠️ Copie estos datos ahora. La clave no se vuelve a mostrar.</p>
+  <button class="primary" id="sClose">Ya los copié</button>
+</div></div>
+
+<script>
+(function () {
+  'use strict';
+  let token = '';
+  try { token = sessionStorage.getItem('dobet_admin_token') || ''; } catch (e) { /* ignorar */ }
+  if (!token) { location.href = '/panel/'; return; }
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function api(path, opts = {}) {
+    const res = await fetch('/api/admin' + path, {
+      method: opts.method || 'GET',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      cache: 'no-store',
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
+    if (res.status === 401) { location.href = '/panel/'; throw new Error('Sesión vencida'); }
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    return data;
+  }
+
+  function toast(text, ok) {
+    const m = $('msg');
+    m.textContent = text;
+    m.style.background = ok ? '#dcfce7' : '#fee2e2';
+    m.style.color = ok ? '#166534' : '#CE1126';
+    m.style.display = 'block';
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => { m.style.display = 'none'; }, 4000);
+  }
+
+  function showSecret(title, text) {
+    $('sTitle').textContent = title;
+    $('sBody').textContent = text;
+    $('secret').style.display = 'flex';
+  }
+  $('sClose').onclick = () => { $('secret').style.display = 'none'; $('sBody').textContent = ''; };
+
+  let me = null;
+  async function load() {
+    try {
+      const { consortiums } = await api('/consortiums');
+      $('rows').innerHTML = consortiums.map((k) => `
+        <tr>
+          <td>${k.id}</td>
+          <td><b>${esc(k.name)}</b></td>
+          <td>${esc(k.slug)}</td>
+          <td>${esc(k.admins || '—')}</td>
+          <td>${k.bancas}</td>
+          <td>${k.terminals}</td>
+          <td>${k.max_bancas > 0 ? k.max_bancas : 'Sin límite'}</td>
+          <td><span class="pill ${k.active ? 'on' : 'off'}">${k.active ? 'Activo' : 'Desactivado'}</span></td>
+          <td><div class="actions">
+            <button class="ghost" data-act="limit" data-id="${k.id}" data-max="${k.max_bancas}">Límite</button>
+            <button class="ghost" data-act="admin" data-id="${k.id}">Admin / clave</button>
+            ${me && me.consortium.id === k.id ? '' : (k.active
+              ? `<button class="danger" data-act="off" data-id="${k.id}" data-name="${esc(k.name)}">Desactivar</button>`
+              : `<button class="ok" data-act="on" data-id="${k.id}">Activar</button>`)}
+          </div></td>
+        </tr>`).join('');
+    } catch (e) {
+      $('rows').innerHTML = `<tr><td colspan="9">${esc(e.message)}</td></tr>`;
+    }
+  }
+
+  $('rows').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const id = b.dataset.id;
+    try {
+      if (b.dataset.act === 'limit') {
+        const v = prompt('Máximo de bancas para este consorcio (0 = sin límite):', b.dataset.max);
+        if (v === null) return;
+        await api(`/consortiums/${id}`, { method: 'PUT', body: { maxBancas: Number(v) } });
+        toast('Límite actualizado', true);
+      } else if (b.dataset.act === 'admin') {
+        const u = prompt('Usuario administrador (si ya existe en este consorcio, se le genera una clave nueva):');
+        if (!u) return;
+        const out = await api(`/consortiums/${id}/admins`, { method: 'POST', body: { username: u.trim() } });
+        showSecret('Administrador', `Usuario: ${out.username}\nClave: ${out.initialPassword}\nEntrada: ${location.origin}/panel/`);
+      } else if (b.dataset.act === 'off') {
+        if (!confirm(`¿Desactivar "${b.dataset.name}"? Sus administradores, terminales y cobradores dejarán de funcionar hasta que lo active otra vez.`)) return;
+        await api(`/consortiums/${id}`, { method: 'PUT', body: { active: false } });
+        toast('Consorcio desactivado', true);
+      } else if (b.dataset.act === 'on') {
+        await api(`/consortiums/${id}`, { method: 'PUT', body: { active: true } });
+        toast('Consorcio activado', true);
+      }
+      await load();
+    } catch (err) { toast(err.message, false); }
+  });
+
+  $('newForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.submitter; if (btn) btn.disabled = true;
+    try {
+      const out = await api('/consortiums', {
+        method: 'POST',
+        body: {
+          name: $('nName').value, slug: $('nSlug').value.trim().toLowerCase(),
+          adminUser: $('nUser').value.trim(), maxBancas: Number($('nMax').value || 0),
+        },
+      });
+      e.target.reset();
+      showSecret(`Consorcio "${out.consortium.name}" creado`,
+        `Entrada: ${location.origin}/panel/\nUsuario: ${out.admin.username}\nClave: ${out.admin.initialPassword}`);
+      await load();
+    } catch (err) { toast(err.message, false); } finally { if (btn) btn.disabled = false; }
+  });
+
+  (async () => {
+    try {
+      me = await api('/me');
+      if (!me.isSuper) { document.querySelector('main').innerHTML = '<section class="card">Solo el superadministrador puede ver esta página.</section>'; return; }
+    } catch (e) { toast(e.message, false); return; }
+    load();
+  })();
+})();
+</script>
+</body>
+</html>
