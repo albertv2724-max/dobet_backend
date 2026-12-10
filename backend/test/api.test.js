@@ -554,3 +554,67 @@ test('límites: grupo con "Límite por Banca: Aplicar" = cada banca su tope', as
   assert.equal((await sells[1]('55', 100)).status, 201); // la otra banca tiene sus 100 aparte
   assert.equal((await sells[1]('55', 1)).status, 400);
 });
+
+test('pagos y comisiones: registros, asignar, ver grupos/bancas y premios con el registro', async () => {
+  await api('POST', '/api/admin/lotteries', { token: S.admin, body: { id: 'pagos-lot', name: 'Pagos Lot', closeTime: '23:59' } });
+  // comisiones
+  assert.equal((await api('POST', '/api/admin/commissions', { token: S.adminB, body: { name: 'X' } })).status, 403);
+  const com = await api('POST', '/api/admin/commissions', {
+    token: S.admin, body: { name: '5%', values: [{ type: 'quiniela', lotteryId: 'pagos-lot', pct: 5 }, { type: 'pale', lotteryId: 'pagos-lot', pct: '' }] },
+  });
+  assert.equal(com.status, 201);
+  assert.equal((await api('GET', `/api/admin/commissions/${com.commission.id}`, { token: S.admin })).values.length, 1);
+
+  // pagos
+  const pay = await api('POST', '/api/admin/payouts', {
+    token: S.admin,
+    body: {
+      name: '70-10-5 Pale 1500', commissionProfileId: com.commission.id,
+      values: [
+        { type: 'quiniela', lotteryId: 'pagos-lot', v1: 70, v2: 10, v3: 5, v4: 90 },
+        { type: 'pale', lotteryId: 'pagos-lot', v1: 1500, v2: 1200, v3: 200 },
+        { type: 'tripleta', lotteryId: 'pagos-lot', v1: 20000, v2: 100 },
+      ],
+    },
+  });
+  assert.equal(pay.status, 201);
+  const det = await api('GET', `/api/admin/payouts/${pay.payout.id}`, { token: S.admin });
+  assert.equal(det.payout.commissionProfileId, com.commission.id);
+  assert.equal(det.values.length, 3);
+
+  // grupo y banca nuevos; asignar el registro al grupo
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Pagos' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '401', name: 'Banca Pagos', groupId: g.group.id } });
+  const tok = (await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-401ZZ', pairCode: nb.terminal.pairCode },
+  })).token;
+  const asg = await api('PUT', `/api/admin/payouts/${pay.payout.id}/assign`, { token: S.admin, body: { groupIds: [g.group.id], bancaIds: [] } });
+  assert.equal(asg.status, 200);
+  const use = await api('GET', `/api/admin/payouts/${pay.payout.id}/usage`, { token: S.admin });
+  assert.deepEqual(use.groups.map((x) => x.name), ['Grupo Pagos']);
+  // otro consorcio no ve ni toca esas asignaciones
+  assert.equal((await api('GET', `/api/admin/payouts/${pay.payout.id}/usage`, { token: S.adminB })).groups.length, 0);
+  await api('PUT', `/api/admin/payouts/${pay.payout.id}/assign`, { token: S.adminB, body: { groupIds: [g.group.id] } });
+  assert.equal((await api('GET', `/api/admin/payouts/${pay.payout.id}/usage`, { token: S.admin })).groups.length, 1);
+
+  const sell = (number, amount) => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'pagos-lot', number, amount }] } });
+  const t1 = await sell('22', 1);     // doble en 1ra → dobles 90
+  const t2 = await sell('35', 1);     // 2da → 10
+  const t3 = await sell('2247', 1);   // palé 1ra-3ra → 1200
+  const t4 = await sell('3547', 1);   // palé 2da-3ra → 200
+  const t5 = await sell('223547', 1); // tripleta 3 → 20000
+  const r = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: S.today, lotteryId: 'pagos-lot', b1: '22', b2: '35', b3: '47' } });
+  assert.equal(r.status, 200, r.error);
+  const prize = async (t) => (await api('GET', `/api/pos/tickets/${t.ticket.serial}`, { token: tok })).ticket.prizeTotal;
+  assert.equal(await prize(t1), 90);
+  assert.equal(await prize(t2), 10);
+  assert.equal(await prize(t3), 1200);
+  assert.equal(await prize(t4), 200);
+  assert.equal(await prize(t5), 20000);
+
+  // la banca puede tener su propio registro; quitarlo del grupo deja los pagos del grupo
+  await api('PUT', `/api/admin/payouts/${pay.payout.id}/assign`, { token: S.admin, body: { groupIds: [], bancaIds: [nb.banca.id] } });
+  const u2 = await api('GET', `/api/admin/payouts/${pay.payout.id}/usage`, { token: S.admin });
+  assert.equal(u2.groups.length, 0);
+  assert.equal(u2.bancas[0].code, '401');
+});

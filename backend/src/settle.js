@@ -1,14 +1,18 @@
 /**
- * Cálculo de premios. Los factores de pago vienen de la tabla `groups`
- * (cada grupo puede tener su propio perfil de pago).
+ * Cálculo de premios. `pay` trae cuánto se paga por cada peso:
+ *   q1, q2, q3 (quiniela 1er/2do/3er), dobles (quiniela doble: 00, 11 … 99 que sale en 1ra),
+ *   p12, p13, p23 (palé 1ra-2da, 1ra-3ra, 2da-3ra), t3, t2 (tripleta 3 y 2 números).
+ * Vienen del registro de Pagos de la banca o del grupo; si no hay, de los pagos del grupo.
  */
-
 export function computePrize(number, amount, res, pay) {
   const wins = [res.b1, res.b2, res.b3];
   if (number.length === 2) {
-    if (number === res.b1) return amount * pay.pay_q1;
-    if (number === res.b2) return amount * pay.pay_q2;
-    if (number === res.b3) return amount * pay.pay_q3;
+    if (number === res.b1) {
+      if (pay.dobles > 0 && number[0] === number[1]) return amount * pay.dobles;
+      return amount * pay.q1;
+    }
+    if (number === res.b2) return amount * pay.q2;
+    if (number === res.b3) return amount * pay.q3;
     return 0;
   }
   if (number.length === 4) {
@@ -18,18 +22,32 @@ export function computePrize(number, amount, res, pay) {
     const posA = wins.indexOf(a);
     const posB = wins.indexOf(b);
     if (posA < 0 || posB < 0) return 0;
-    // combinaciones con el 1er premio pagan pay_pale; 2do-3ro paga pay_pale23
-    return amount * ((posA === 0 || posB === 0) ? pay.pay_pale : pay.pay_pale23);
+    const pair = [posA, posB].sort().join('');
+    if (pair === '01') return amount * pay.p12;
+    if (pair === '02') return amount * pay.p13;
+    return amount * pay.p23;
   }
   if (number.length === 6) {
     const nums = [number.slice(0, 2), number.slice(2, 4), number.slice(4, 6)];
     if (new Set(nums).size < 3) return 0;
     const hits = nums.filter((n) => wins.includes(n)).length;
-    if (hits === 3) return amount * pay.pay_tripleta;
-    if (hits === 2) return amount * pay.pay_tripleta2;
+    if (hits === 3) return amount * pay.t3;
+    if (hits === 2) return amount * pay.t2;
     return 0;
   }
   return 0;
+}
+
+/** Factores de pago de una jugada: registro de Pagos (si tiene valores para esa lotería) o el grupo. */
+export function payFor(row) {
+  const n = (v) => Number(v || 0);
+  const q = row.q_has ? { q1: n(row.q1), q2: n(row.q2), q3: n(row.q3), dobles: n(row.qd) }
+    : { q1: n(row.pay_q1), q2: n(row.pay_q2), q3: n(row.pay_q3), dobles: 0 };
+  const p = row.p_has ? { p12: n(row.p12), p13: n(row.p13), p23: n(row.p23) }
+    : { p12: n(row.pay_pale), p13: n(row.pay_pale), p23: n(row.pay_pale23) };
+  const t = row.t_has ? { t3: n(row.t3), t2: n(row.t2) }
+    : { t3: n(row.pay_tripleta), t2: n(row.pay_tripleta2) };
+  return { ...q, ...p, ...t };
 }
 
 /**
@@ -45,11 +63,20 @@ export async function settleLottery(client, consortiumId, date, lotteryId) {
 
   const plays = (await client.query(
     `select p.id, p.ticket_id, p.number, p.amount,
-            g.pay_q1, g.pay_q2, g.pay_q3, g.pay_pale, g.pay_pale23, g.pay_tripleta, g.pay_tripleta2
+            g.pay_q1, g.pay_q2, g.pay_q3, g.pay_pale, g.pay_pale23, g.pay_tripleta, g.pay_tripleta2,
+            pq.profile_id is not null as q_has, pq.v1 as q1, pq.v2 as q2, pq.v3 as q3, pq.v4 as qd,
+            pp.profile_id is not null as p_has, pp.v1 as p12, pp.v2 as p13, pp.v3 as p23,
+            pt.profile_id is not null as t_has, pt.v1 as t3, pt.v2 as t2
        from ticket_plays p
        join tickets t on t.id = p.ticket_id
        join bancas b  on b.id = t.banca_id
        join groups g  on g.id = b.group_id
+       left join payout_values pq on pq.profile_id = coalesce(b.payout_profile_id, g.payout_profile_id)
+                                 and pq.lottery_id = p.lottery_id and pq.play_type = 'quiniela'
+       left join payout_values pp on pp.profile_id = coalesce(b.payout_profile_id, g.payout_profile_id)
+                                 and pp.lottery_id = p.lottery_id and pp.play_type = 'pale'
+       left join payout_values pt on pt.profile_id = coalesce(b.payout_profile_id, g.payout_profile_id)
+                                 and pt.lottery_id = p.lottery_id and pt.play_type = 'tripleta'
       where t.business_date = $1 and p.lottery_id = $2 and t.status in ('valid','paid')
         and b.consortium_id = $3`,
     [date, lotteryId, consortiumId],
@@ -62,7 +89,7 @@ export async function settleLottery(client, consortiumId, date, lotteryId) {
   const ticketIds = new Set();
   let winners = 0;
   for (const p of plays) {
-    const prize = complete ? computePrize(p.number, p.amount, resRow, p) : 0;
+    const prize = complete ? computePrize(p.number, Number(p.amount), resRow, payFor(p)) : 0;
     ids.push(p.id);
     prizes.push(Math.round(prize * 100) / 100);
     ticketIds.add(p.ticket_id);

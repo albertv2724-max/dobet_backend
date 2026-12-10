@@ -288,3 +288,55 @@ alter table consortiums add column if not exists limit_profile_id int references
 alter table groups      add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
 -- Límite propio de una banca (tiene prioridad sobre el del grupo y el del consorcio)
 alter table bancas add column if not exists limit_profile_id int references limit_profiles(id) on delete set null;
+
+-- =====================================================================
+-- COMISIONES: registros con el % por lotería y tipo de jugada.
+-- =====================================================================
+create table if not exists commission_profiles (
+  id         serial primary key,
+  name       text not null,
+  comment    text not null default '',
+  created_at timestamptz not null default now()
+);
+create unique index if not exists commission_profiles_name on commission_profiles (lower(name));
+create table if not exists commission_values (
+  profile_id int  not null references commission_profiles(id) on delete cascade,
+  play_type  text not null check (play_type in ('quiniela','pale','super_pale','tripleta')),
+  lottery_id text not null references lotteries(id) on delete cascade,
+  pct        numeric(6,2) not null check (pct >= 0 and pct <= 100),
+  primary key (profile_id, play_type, lottery_id)
+);
+
+-- =====================================================================
+-- PAGOS: registros con cuánto se paga por cada peso, por lotería y tipo de jugada.
+--   quiniela   v1 = 1er premio, v2 = 2do, v3 = 3er, v4 = dobles
+--   pale       v1 = 1ra y 2da,  v2 = 1ra y 3ra, v3 = 2da y 3ra
+--   super_pale v1 = pago
+--   tripleta   v1 = 3 números,  v2 = 2 números
+-- Si una lotería no tiene valores en el registro, se usan los pagos del grupo.
+-- =====================================================================
+create table if not exists payout_profiles (
+  id                        serial primary key,
+  name                      text not null,
+  comment                   text not null default '',
+  commission_profile_id     int references commission_profiles(id) on delete set null,
+  sup_commission_profile_id int references commission_profiles(id) on delete set null,
+  created_at                timestamptz not null default now()
+);
+create unique index if not exists payout_profiles_name on payout_profiles (lower(name));
+create table if not exists payout_values (
+  profile_id int  not null references payout_profiles(id) on delete cascade,
+  play_type  text not null check (play_type in ('quiniela','pale','super_pale','tripleta')),
+  lottery_id text not null references lotteries(id) on delete cascade,
+  v1 numeric(12,2) not null default 0,
+  v2 numeric(12,2) not null default 0,
+  v3 numeric(12,2) not null default 0,
+  v4 numeric(12,2) not null default 0,
+  primary key (profile_id, play_type, lottery_id)
+);
+
+-- Asignación (la banca manda sobre el grupo)
+alter table groups add column if not exists commission_profile_id int references commission_profiles(id) on delete set null;
+alter table groups add column if not exists payout_profile_id     int references payout_profiles(id) on delete set null;
+alter table bancas add column if not exists commission_profile_id int references commission_profiles(id) on delete set null;
+alter table bancas add column if not exists payout_profile_id     int references payout_profiles(id) on delete set null;

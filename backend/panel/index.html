@@ -488,10 +488,10 @@
                         <input type="number" step="0.01" id="form-grp-peso" value="1.00" title="Valor del Peso" class="px-2.5 py-1.5 rounded border font-mono">
                         <select id="form-grp-limit-mode" title="Registro de límites" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="">Límites: del consorcio</option></select>
                         <select id="form-grp-limit-banca" title="Límite por Banca" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="No aplicar">Lím. por banca: No (compartido)</option><option value="Aplicar">Lím. por banca: Sí (cada banca)</option></select>
-                        <select id="form-grp-comm" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="15% COMISION">15% COMISION</option><option value="10% COMISION">10% COMISION</option><option value="20% COMISION">20% COMISION</option></select>
+                        <select id="form-grp-comm" title="Comisión" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="">Comisión: ninguna</option></select>
                         <select id="form-grp-comm-ext" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="">Com. Externa...</option><option value="10% EXTERNA">10% EXTERNA</option></select>
                         <select id="form-grp-comm-sup" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="0% COMISION">Sup 0%</option><option value="5% SUPERVISOR">Sup 5%</option></select>
-                        <select id="form-grp-payout" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="60-8-4 Pale 1,000">60-8-4 Pale 1,000</option><option value="70-10-5 Pale 1,000">70-10-5 Pale 1,000</option></select>
+                        <select id="form-grp-payout" title="Pagos" class="px-2.5 py-1.5 rounded border bg-slate-50 font-bold"><option value="">Pago: del grupo (60-8-4)</option></select>
                         <select id="form-grp-control-pago" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="Dentro Banca">Dentro Banca</option><option value="Cualquier Banca">Cualquier Banca</option></select>
                         <select id="form-grp-imp-anular" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="Si">Imp. Anular: Si</option><option value="No">No</option></select>
                         <select id="form-grp-imp-pagar" class="px-2.5 py-1.5 rounded border bg-slate-50"><option value="Si">Imp. Pagar: Si</option><option value="No">No</option></select>
@@ -1548,16 +1548,51 @@
         </section>
 
 
-        <!-- COMISIONES (parámetros pendientes) -->
         <section id="sec-comisiones" class="subpage-view hidden">
-            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
-                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Comisiones</div>
-                <div class="p-8 text-center">
-                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
-                    <p class="font-bold text-slate-800">Sección en preparación</p>
-                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de comisiones.</p>
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-4xl mx-auto">
+                <h2 class="text-2xl font-semibold text-[#CE1126]">Comisiones</h2>
+                <button type="button" onclick="openCommissionForm()" class="mt-3 inline-flex items-center gap-2 text-[#0038A8] font-extrabold text-base hover:underline">
+                    <i class="fa-solid fa-plus text-[#CE1126]"></i> Crear Nuevo Registro
+                </button>
+                <div class="mt-4 overflow-x-auto border border-slate-200 rounded-xl">
+                    <table class="w-full text-left text-sm border-collapse">
+                        <thead class="bg-[#0038A8] text-white text-xs uppercase font-extrabold"><tr><th class="p-2.5">Descripción</th><th class="p-2.5">Comentario</th><th class="p-2.5 text-center">Asignado a</th><th class="p-2.5 text-center">Editar</th><th class="p-2.5 text-center">Eliminar</th></tr></thead>
+                        <tbody id="commissions-tbody" class="divide-y"><tr><td colspan="6" class="p-4 text-center text-slate-500">Cargando…</td></tr></tbody>
+                    </table>
                 </div>
             </div>
+        </section>
+
+        <!-- FORMULARIO DE COMISIONES -->
+        <section id="sec-comision-form" class="subpage-view hidden">
+            <form onsubmit="saveCommission(event)" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 max-w-3xl mx-auto text-sm">
+                <h2 class="text-2xl font-semibold text-[#CE1126] mb-4">Comisiones</h2>
+                <input type="hidden" id="cm-id">
+                <div class="grid grid-cols-[110px_1fr] gap-x-3 gap-y-3 items-start">
+                    <label for="cm-name" class="pt-2">Descripción</label>
+                    <input id="cm-name" required maxlength="80" class="h-10 px-3 border border-slate-300 font-semibold w-full min-w-0">
+                    <label for="cm-comment" class="pt-2">Comentario</label>
+                    <textarea id="cm-comment" maxlength="500" rows="2" class="px-3 py-2 border border-slate-300 w-full min-w-0"></textarea>
+                </div>
+                <h3 class="mt-5 mb-2 font-bold text-[#CE1126]">Comisiones</h3>
+                <div class="flex flex-wrap gap-1 border-b border-slate-300" id="cm-tabs">
+                    <button type="button" data-type="quiniela" onclick="commissionTab('quiniela')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Quiniela</button>
+                    <button type="button" data-type="pale" onclick="commissionTab('pale')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Palé</button>
+                    <button type="button" data-type="super_pale" onclick="commissionTab('super_pale')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Súper Palé</button>
+                    <button type="button" data-type="tripleta" onclick="commissionTab('tripleta')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Tripleta</button>
+                    </div>
+                <p class="text-[11px] text-slate-500 my-2">Porcentaje de comisión por lotería. Toque una fila para ver <b>Copiar</b> (copia ese % a todas las loterías).</p>
+                <div class="overflow-x-auto border border-slate-200">
+                    <table class="w-full text-sm border-collapse">
+                        <thead class="bg-slate-100 text-left"><tr><th class="p-2">Lotería</th><th class="p-2">%</th></tr></thead>
+                        <tbody id="cm-tbody" class="divide-y"></tbody>
+                    </table>
+                </div>
+                <div class="mt-6 grid grid-cols-2 gap-2 max-w-sm mx-auto">
+                    <button type="submit" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="openSubmenuPage('comisiones')" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
+            </form>
         </section>
 
         <!-- LÍMITES (parámetros pendientes) -->
@@ -1619,17 +1654,76 @@
             </form>
         </section>
 
-        <!-- PAGOS (parámetros pendientes) -->
         <section id="sec-pagos" class="subpage-view hidden">
-            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden max-w-3xl mx-auto">
-                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Pagos</div>
-                <div class="p-8 text-center">
-                    <div class="text-[#CE1126] text-3xl mb-2"><i class="fa-solid fa-sliders"></i></div>
-                    <p class="font-bold text-slate-800">Sección en preparación</p>
-                    <p class="text-xs text-slate-500 mt-1">Aquí se configurarán los parámetros de pagos.</p>
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 max-w-4xl mx-auto">
+                <h2 class="text-2xl font-semibold text-[#CE1126]">Pagos</h2>
+                <button type="button" onclick="openPayoutForm()" class="mt-3 inline-flex items-center gap-2 text-[#0038A8] font-extrabold text-base hover:underline">
+                    <i class="fa-solid fa-plus text-[#CE1126]"></i> Crear Nuevo Registro
+                </button>
+                <div class="mt-4 overflow-x-auto border border-slate-200 rounded-xl">
+                    <table class="w-full text-left text-sm border-collapse">
+                        <thead class="bg-[#0038A8] text-white text-xs uppercase font-extrabold"><tr><th class="p-2.5">Descripción</th><th class="p-2.5 text-center">Editar</th><th class="p-2.5 text-center">Asignar</th><th class="p-2.5 text-center">Eliminar</th></tr></thead>
+                        <tbody id="payouts-tbody" class="divide-y"><tr><td colspan="6" class="p-4 text-center text-slate-500">Cargando…</td></tr></tbody>
+                    </table>
                 </div>
             </div>
         </section>
+
+        <!-- FORMULARIO DE PAGOS -->
+        <section id="sec-pago-form" class="subpage-view hidden">
+            <form onsubmit="savePayout(event)" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 max-w-5xl mx-auto text-sm">
+                <h2 class="text-2xl font-semibold text-[#CE1126] mb-3">Pagos</h2>
+                <button type="button" id="py-usage-btn" onclick="showPayoutUsage()" class="mb-4 px-4 py-2 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Ver Grupos/Bancas</button>
+                <input type="hidden" id="py-id">
+                <div class="grid grid-cols-[120px_1fr] sm:grid-cols-[160px_1fr] gap-x-3 gap-y-3 items-center">
+                    <label for="py-name">Descripción</label>
+                    <input id="py-name" required maxlength="80" class="h-10 px-3 border border-slate-300 font-semibold w-full min-w-0">
+                    <label for="py-comm">Comisión</label>
+                    <select id="py-comm" class="h-10 px-2 border border-slate-300 bg-white w-full max-w-xs"></select>
+                    <label for="py-sup">Comisión Supervisor</label>
+                    <select id="py-sup" class="h-10 px-2 border border-slate-300 bg-white w-full max-w-xs"></select>
+                    <label for="py-comment" class="self-start pt-2">Comentario</label>
+                    <textarea id="py-comment" maxlength="500" rows="2" class="px-3 py-2 border border-slate-300 w-full min-w-0"></textarea>
+                </div>
+                <h3 class="mt-5 mb-2 font-bold text-[#CE1126]">Pagos</h3>
+                <div class="flex flex-wrap gap-1 border-b border-slate-300" id="py-tabs">
+                    <button type="button" data-type="quiniela" onclick="payoutTab('quiniela')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Quiniela</button>
+                    <button type="button" data-type="pale" onclick="payoutTab('pale')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Palé</button>
+                    <button type="button" data-type="super_pale" onclick="payoutTab('super_pale')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Súper Palé</button>
+                    <button type="button" data-type="tripleta" onclick="payoutTab('tripleta')" class="pf-tab px-4 py-2 border border-b-0 rounded-t">Tripleta</button>
+                    </div>
+                <p class="text-[11px] text-slate-500 my-2">Cuánto se paga por cada peso jugado. Toque una fila para ver <b>Copiar</b> (copia esa fila a todas las loterías). Una lotería con todo en 0 usa los pagos del grupo.</p>
+                <div class="overflow-x-auto border border-slate-200">
+                    <table class="w-full text-sm border-collapse min-w-[560px]">
+                        <thead class="bg-slate-100 text-left"><tr id="py-head"></tr></thead>
+                        <tbody id="py-tbody" class="divide-y"></tbody>
+                    </table>
+                </div>
+                <div class="mt-6 grid grid-cols-2 gap-2 max-w-sm mx-auto">
+                    <button type="submit" class="h-11 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="openSubmenuPage('pagos')" class="h-11 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
+            </form>
+        </section>
+
+        <!-- VENTANA GRUPOS/BANCAS (ver y asignar) -->
+        <div id="gb-modal" class="hidden fixed inset-0 z-[9500] bg-slate-900/60 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col">
+                <div class="px-5 pt-5">
+                    <h2 id="gb-title" class="text-2xl font-semibold text-slate-800">Grupos/Bancas</h2>
+                    <p id="gb-sub" class="text-xs text-slate-500 mt-1"></p>
+                    <div class="flex gap-1 border-b border-slate-300 mt-4">
+                        <button type="button" data-gb="groups" onclick="gbTab('groups')" class="gb-tab px-5 py-2 border border-b-0 rounded-t">Grupo</button>
+                        <button type="button" data-gb="bancas" onclick="gbTab('bancas')" class="gb-tab px-5 py-2 border border-b-0 rounded-t">Banca</button>
+                    </div>
+                </div>
+                <div id="gb-body" class="px-5 py-4 overflow-y-auto text-sm"></div>
+                <div class="px-5 pb-5 flex gap-2 justify-end">
+                    <button type="button" id="gb-save" onclick="gbSave()" class="hidden px-5 py-2 bg-[#0038A8] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="gbClose()" class="px-5 py-2 bg-[#CE1126] text-white font-semibold">Cerrar</button>
+                </div>
+            </div>
+        </div>
 
 
         <!-- CONTROLES (parámetros pendientes) -->
@@ -2580,6 +2674,8 @@
                 'limites': ['Lotería', 'Límites'],
                 'limite-form': ['Límites', 'Registro de Límites'],
                 'pagos': ['Lotería', 'Pagos'],
+                'pago-form': ['Pagos', 'Registro de Pagos'],
+                'comision-form': ['Comisiones', 'Registro de Comisiones'],
                 'controles': ['Lotería', 'Controles'],
                 'monitor': ['Monitoreo', 'Monitor (Ventas Brutas)'],
                 'monitorear-sucursales': ['Monitoreo', 'Monitorear Sucursales'],
@@ -2892,6 +2988,8 @@
             document.getElementById('form-grp-manager').value = '';
             document.getElementById('form-grp-phone').value = '';
             document.getElementById('form-grp-limit-mode').value = '';
+            document.getElementById('form-grp-comm').value = '';
+            document.getElementById('form-grp-payout').value = '';
         }
 
         function editGrupoConsorcio(id) {
@@ -2905,6 +3003,8 @@
             document.getElementById('form-grp-phone').value = g.phone || '';
             document.getElementById('form-grp-limit-mode').value = g.limitProfileId || '';
             document.getElementById('form-grp-limit-banca').value = g.limitBanca === 'Aplicar' ? 'Aplicar' : 'No aplicar';
+            document.getElementById('form-grp-comm').value = g.commissionProfileId || '';
+            document.getElementById('form-grp-payout').value = g.payoutProfileId || '';
         }
 
         function renderGrupoBancaSection() {
@@ -3058,9 +3158,9 @@
                 document.getElementById('form-banca-imp-ganador').value = cfg.impGanador || 'Si';
                 document.getElementById('form-banca-limit-mode').value = b.limitProfileId || '';
                 document.getElementById('form-banca-limit-banca').value = cfg.limitBanca || 'Utilizar el del grupo';
-                document.getElementById('form-banca-comm').value = cfg.commRule || '0% COMISION';
+                document.getElementById('form-banca-comm').value = b.commissionProfileId || '';
                 document.getElementById('form-banca-comm-ext').value = cfg.commExt || 'Utilizar el del grupo';
-                document.getElementById('form-banca-payout').value = cfg.payoutProfile || '70-8-4 Pale 1,000';
+                document.getElementById('form-banca-payout').value = b.payoutProfileId || '';
                 document.getElementById('form-banca-lot-especial').value = cfg.lotEspecial || 'Utilizar el del grupo';
                 document.getElementById('form-banca-rep-cliente').value = cfg.repCliente || 'Si';
                 document.getElementById('form-banca-val-balance').value = cfg.valBalance || 'Utilizar el del grupo';

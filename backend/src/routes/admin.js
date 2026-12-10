@@ -78,7 +78,19 @@ function groupPayload(b, partial = false) {
   if (b.active !== undefined) out.active = bool(b.active);
   if (b.config !== undefined) out.config = cfgJson(b.config);
   if (b.limitProfileId !== undefined) out.limit_profile_id = b.limitProfileId ? num(b.limitProfileId, 'límites', { min: 1 }) : null;
+  if (b.commissionProfileId !== undefined) out.commission_profile_id = b.commissionProfileId ? num(b.commissionProfileId, 'comisión', { min: 1 }) : null;
+  if (b.payoutProfileId !== undefined) out.payout_profile_id = b.payoutProfileId ? num(b.payoutProfileId, 'pago', { min: 1 }) : null;
   return out;
+}
+
+/** Comprueba que los registros de comisión / pago existan. */
+async function checkProfiles(d, c = { query: q }) {
+  if (d.commission_profile_id && !(await c.query('select 1 from commission_profiles where id = $1', [d.commission_profile_id])).rows[0]) {
+    throw bad('Registro de comisión no existe');
+  }
+  if (d.payout_profile_id && !(await c.query('select 1 from payout_profiles where id = $1', [d.payout_profile_id])).rows[0]) {
+    throw bad('Registro de pagos no existe');
+  }
 }
 
 async function checkLimitProfile(id) {
@@ -116,6 +128,7 @@ r.get('/groups', h(async (req, res) => {
 r.post('/groups', h(async (req, res) => {
   const gp = groupPayload(req.body);
   await checkLimitProfile(gp.limit_profile_id);
+  await checkProfiles(gp);
   const s = insertSql('groups', { ...gp, consortium_id: req.cid });
   const row = (await q(s.text, s.values)).rows[0];
   await audit(who(req), 'group.create', { id: row.id }, undefined, req.cid);
@@ -125,6 +138,7 @@ r.post('/groups', h(async (req, res) => {
 r.put('/groups/:id', h(async (req, res) => {
   const gp = groupPayload(req.body, true);
   await checkLimitProfile(gp.limit_profile_id);
+  await checkProfiles(gp);
   const s = updateSql('groups', await own('groups', req.params.id, req.cid), gp);
   const row = (await q(s.text, s.values)).rows[0];
   if (!row) throw notFound();
@@ -183,6 +197,11 @@ async function createBancaWithTerminal(c, b, cid) {
   const groupId = await own('groups', num(b.groupId, 'grupo', { min: 1 }), cid, c);
   const routeId = await ownOpt('routes', b.routeId, cid, c);
   const limitProfileId = b.limitProfileId ? num(b.limitProfileId, 'límites', { min: 1 }) : null;
+  const prof = {
+    commission_profile_id: b.commissionProfileId ? num(b.commissionProfileId, 'comisión', { min: 1 }) : null,
+    payout_profile_id: b.payoutProfileId ? num(b.payoutProfileId, 'pago', { min: 1 }) : null,
+  };
+  await checkProfiles(prof, c);
   if (limitProfileId && !(await c.query('select 1 from limit_profiles where id = $1', [limitProfileId])).rows[0]) {
     throw bad('Registro de límites no existe');
   }
@@ -195,14 +214,16 @@ async function createBancaWithTerminal(c, b, cid) {
   }
 
   const banca = (await c.query(
-    `insert into bancas (code, name, group_id, route_id, daily_limit, max_play, header1, header2, address, phone, footer, config, consortium_id, limit_profile_id)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
+    `insert into bancas (code, name, group_id, route_id, daily_limit, max_play, header1, header2, address, phone, footer, config,
+                         consortium_id, limit_profile_id, commission_profile_id, payout_profile_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning *`,
     [
       code, name, groupId, routeId,
       num(b.dailyLimit, 'límite diario', { min: 0, def: 0, required: false }),
       num(b.maxPlay, 'máx. jugada', { min: 0, def: 0, required: false }),
       b.header1 ?? null, b.header2 ?? null, b.address ?? null, b.phone ?? null, b.footer ?? null,
       JSON.stringify(b.config && typeof b.config === 'object' ? b.config : {}), cid, limitProfileId,
+      prof.commission_profile_id, prof.payout_profile_id,
     ],
   )).rows[0];
 
@@ -289,6 +310,9 @@ r.put('/bancas/:id', h(async (req, res) => {
     data.limit_profile_id = b.limitProfileId ? num(b.limitProfileId, 'límites', { min: 1 }) : null;
     await checkLimitProfile(data.limit_profile_id);
   }
+  if (b.commissionProfileId !== undefined) data.commission_profile_id = b.commissionProfileId ? num(b.commissionProfileId, 'comisión', { min: 1 }) : null;
+  if (b.payoutProfileId !== undefined) data.payout_profile_id = b.payoutProfileId ? num(b.payoutProfileId, 'pago', { min: 1 }) : null;
+  await checkProfiles(data);
   if (b.dailyLimit !== undefined) data.daily_limit = num(b.dailyLimit, 'límite', { min: 0 });
   if (b.maxPlay !== undefined) data.max_play = num(b.maxPlay, 'máx. jugada', { min: 0 });
   for (const f of ['header1', 'header2', 'address', 'phone', 'footer']) {
@@ -817,6 +841,8 @@ r.get('/snapshot', h(async (req, res) => {
   const out = {
     today: dates.today,
     limitProfiles: limitList.rows.map((x) => ({ id: String(x.id), name: x.name })),
+    commissionProfiles: (await q('select id, name from commission_profiles order by name')).rows.map((x) => ({ id: String(x.id), name: x.name })),
+    payoutProfiles: (await q('select id, name from payout_profiles order by name')).rows.map((x) => ({ id: String(x.id), name: x.name })),
     consortiumLimitProfileId: kRow.rows[0]?.limit_profile_id ? String(kRow.rows[0].limit_profile_id) : '',
     yesterday: dates.yesterday,
     groups: groups.rows.map((g) => {
@@ -834,6 +860,8 @@ r.get('/snapshot', h(async (req, res) => {
         payoutProfile: [g.pay_q1, g.pay_q2, g.pay_q3].every((v, i) => same(v, [60, 8, 4][i]) || same(v, [70, 10, 5][i])) ? profile : `${g.pay_q1}-${g.pay_q2}-${g.pay_q3} Pale ${Number(g.pay_pale).toLocaleString('en-US')}`,
         controlPago: g.pay_scope === 'banca' ? 'Dentro Banca' : 'Cualquier Banca',
         limitProfileId: g.limit_profile_id ? String(g.limit_profile_id) : '',
+        commissionProfileId: g.commission_profile_id ? String(g.commission_profile_id) : '',
+        payoutProfileId: g.payout_profile_id ? String(g.payout_profile_id) : '',
         voidMinutes: g.void_minutes,
         payDays: g.pay_days,
         status: g.active ? 'Activo' : 'Inactivo',
@@ -852,6 +880,8 @@ r.get('/snapshot', h(async (req, res) => {
         posUser: t1 ? t1.cashier : b.code, posPass: '••••••', active: b.active,
         extraConfig: b.config || {},
         limitProfileId: b.limit_profile_id ? String(b.limit_profile_id) : '',
+        commissionProfileId: b.commission_profile_id ? String(b.commission_profile_id) : '',
+        payoutProfileId: b.payout_profile_id ? String(b.payout_profile_id) : '',
       };
     }),
     terminals: terms.rows.map((t) => {
@@ -1009,6 +1039,174 @@ r.delete('/limits/:id', requireSuper, h(async (req, res) => {
   const row = (await q('delete from limit_profiles where id = $1 returning id', [Number(req.params.id)])).rows[0];
   if (!row) throw notFound();
   await audit(who(req), 'limits.delete', { id: row.id }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------- comisiones y pagos (registros)
+const PLAY_TYPES = ['quiniela', 'pale', 'super_pale', 'tripleta'];
+
+function profileHeader(b) {
+  return {
+    name: str(b.name, 'descripción', { max: 80 }),
+    comment: b.comment ? String(b.comment).slice(0, 500) : '',
+  };
+}
+function valuesList(b, map) {
+  if (b.values === undefined) return null;
+  if (!Array.isArray(b.values) || b.values.length > 5000) throw bad('Valores inválidos');
+  return b.values.map((v) => {
+    if (!PLAY_TYPES.includes(v?.type)) throw bad('Tipo de jugada inválido');
+    return map(v, str(v.lotteryId, 'lotería', { max: 40 }));
+  }).filter(Boolean);
+}
+
+// ---- Comisiones
+r.get('/commissions', h(async (req, res) => {
+  res.json({ commissions: (await q(
+    `select cp.id, cp.name, cp.comment,
+            (select count(*)::int from groups g where g.commission_profile_id = cp.id and g.consortium_id = $1) as groups,
+            (select count(*)::int from bancas b where b.commission_profile_id = cp.id and b.consortium_id = $1) as bancas
+       from commission_profiles cp order by cp.name`, [req.cid],
+  )).rows });
+}));
+r.get('/commissions/:id', h(async (req, res) => {
+  const p = (await q('select id, name, comment from commission_profiles where id = $1', [Number(req.params.id)])).rows[0];
+  if (!p) throw notFound();
+  const values = (await q('select play_type as type, lottery_id as "lotteryId", pct from commission_values where profile_id = $1', [p.id])).rows;
+  res.json({ commission: p, values });
+}));
+async function saveCommission(req, id) {
+  const hd = profileHeader(req.body);
+  const vals = valuesList(req.body, (v, lot) => {
+    if (v.pct === '' || v.pct === null || v.pct === undefined) return null;
+    return [v.type, lot, num(v.pct, 'porcentaje', { min: 0, max: 100 })];
+  });
+  return tx(async (c) => {
+    const row = id
+      ? (await c.query('update commission_profiles set name = $2, comment = $3 where id = $1 returning id, name, comment', [id, hd.name, hd.comment])).rows[0]
+      : (await c.query('insert into commission_profiles (name, comment) values ($1,$2) returning id, name, comment', [hd.name, hd.comment])).rows[0];
+    if (!row) throw notFound();
+    if (vals) {
+      await c.query('delete from commission_values where profile_id = $1', [row.id]);
+      if (vals.length) {
+        await c.query(
+          `insert into commission_values (profile_id, play_type, lottery_id, pct)
+           select $1, x.t, x.l, x.p from unnest($2::text[], $3::text[], $4::numeric[]) as x(t, l, p)
+            where exists (select 1 from lotteries where id = x.l)`,
+          [row.id, vals.map((v) => v[0]), vals.map((v) => v[1]), vals.map((v) => v[2])],
+        );
+      }
+    }
+    await audit(who(req), id ? 'commission.update' : 'commission.create', { id: row.id }, c, req.cid);
+    return row;
+  });
+}
+r.post('/commissions', requireSuper, h(async (req, res) => res.status(201).json({ commission: await saveCommission(req) })));
+r.put('/commissions/:id', requireSuper, h(async (req, res) => res.json({ commission: await saveCommission(req, Number(req.params.id)) })));
+r.delete('/commissions/:id', requireSuper, h(async (req, res) => {
+  const row = (await q('delete from commission_profiles where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'commission.delete', { id: row.id }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+
+// ---- Pagos
+r.get('/payouts', h(async (req, res) => {
+  res.json({ payouts: (await q(
+    `select pp.id, pp.name, pp.comment,
+            (select count(*)::int from groups g where g.payout_profile_id = pp.id and g.consortium_id = $1) as groups,
+            (select count(*)::int from bancas b where b.payout_profile_id = pp.id and b.consortium_id = $1) as bancas
+       from payout_profiles pp order by pp.name`, [req.cid],
+  )).rows });
+}));
+r.get('/payouts/:id', h(async (req, res) => {
+  const p = (await q(
+    `select id, name, comment, commission_profile_id as "commissionProfileId",
+            sup_commission_profile_id as "supCommissionProfileId"
+       from payout_profiles where id = $1`, [Number(req.params.id)],
+  )).rows[0];
+  if (!p) throw notFound();
+  const values = (await q(
+    'select play_type as type, lottery_id as "lotteryId", v1, v2, v3, v4 from payout_values where profile_id = $1', [p.id],
+  )).rows;
+  res.json({ payout: p, values });
+}));
+async function savePayout(req, id) {
+  const hd = profileHeader(req.body);
+  const ref = async (v) => {
+    if (!v) return null;
+    const n = num(v, 'comisión', { min: 1 });
+    if (!(await q('select 1 from commission_profiles where id = $1', [n])).rows[0]) throw bad('Registro de comisión no existe');
+    return n;
+  };
+  const comm = await ref(req.body.commissionProfileId);
+  const sup = await ref(req.body.supCommissionProfileId);
+  const vals = valuesList(req.body, (v, lot) => {
+    const f = (x, name) => num(x === '' || x === null || x === undefined ? 0 : x, name, { min: 0, max: 1e7 });
+    return [v.type, lot, f(v.v1, 'pago'), f(v.v2, 'pago'), f(v.v3, 'pago'), f(v.v4, 'pago')];
+  });
+  return tx(async (c) => {
+    const row = id
+      ? (await c.query(
+        `update payout_profiles set name = $2, comment = $3, commission_profile_id = $4, sup_commission_profile_id = $5
+          where id = $1 returning id, name, comment`, [id, hd.name, hd.comment, comm, sup])).rows[0]
+      : (await c.query(
+        `insert into payout_profiles (name, comment, commission_profile_id, sup_commission_profile_id)
+         values ($1,$2,$3,$4) returning id, name, comment`, [hd.name, hd.comment, comm, sup])).rows[0];
+    if (!row) throw notFound();
+    if (vals) {
+      await c.query('delete from payout_values where profile_id = $1', [row.id]);
+      if (vals.length) {
+        await c.query(
+          `insert into payout_values (profile_id, play_type, lottery_id, v1, v2, v3, v4)
+           select $1, x.t, x.l, x.a, x.b, x.c, x.d
+             from unnest($2::text[], $3::text[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[]) as x(t, l, a, b, c, d)
+            where exists (select 1 from lotteries where id = x.l)`,
+          [row.id, ...[0, 1, 2, 3, 4, 5].map((i) => vals.map((v) => v[i]))],
+        );
+      }
+    }
+    await audit(who(req), id ? 'payout.update' : 'payout.create', { id: row.id }, c, req.cid);
+    return row;
+  });
+}
+r.post('/payouts', requireSuper, h(async (req, res) => res.status(201).json({ payout: await savePayout(req) })));
+r.put('/payouts/:id', requireSuper, h(async (req, res) => res.json({ payout: await savePayout(req, Number(req.params.id)) })));
+r.delete('/payouts/:id', requireSuper, h(async (req, res) => {
+  const row = (await q('delete from payout_profiles where id = $1 returning id', [Number(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'payout.delete', { id: row.id }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+
+/** Grupos y bancas (del consorcio) que usan este registro de pagos. */
+r.get('/payouts/:id/usage', h(async (req, res) => {
+  const id = Number(req.params.id);
+  const [groups, bancas] = await Promise.all([
+    q('select id, name from groups where payout_profile_id = $1 and consortium_id = $2 order by name', [id, req.cid]),
+    q('select id, code, name from bancas where payout_profile_id = $1 and consortium_id = $2 order by code', [id, req.cid]),
+  ]);
+  res.json({ groups: groups.rows, bancas: bancas.rows });
+}));
+
+/** Asignar: deja este registro exactamente en los grupos y bancas indicados (del consorcio). */
+r.put('/payouts/:id/assign', h(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await q('select 1 from payout_profiles where id = $1', [id])).rows[0]) throw notFound();
+  const ids = (v) => (Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []);
+  const groupIds = ids(req.body.groupIds);
+  const bancaIds = ids(req.body.bancaIds);
+  await tx(async (c) => {
+    await c.query(
+      `update groups set payout_profile_id = case when id = any($2::int[]) then $1 else null end
+        where consortium_id = $3 and (payout_profile_id = $1 or id = any($2::int[]))`, [id, groupIds, req.cid],
+    );
+    await c.query(
+      `update bancas set payout_profile_id = case when id = any($2::int[]) then $1 else null end
+        where consortium_id = $3 and (payout_profile_id = $1 or id = any($2::int[]))`, [id, bancaIds, req.cid],
+    );
+    await audit(who(req), 'payout.assign', { id, groups: groupIds.length, bancas: bancaIds.length }, c, req.cid);
+  });
   res.json({ ok: true });
 }));
 
