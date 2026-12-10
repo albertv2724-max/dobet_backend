@@ -1,0 +1,582 @@
+/* DObet - adaptador: conecta la página del panel con el servidor (API).
+   Se carga DESPUÉS del script principal de la página y reemplaza sus funciones
+   de guardado local por llamadas al servidor. */
+(function () {
+  'use strict';
+  const TOKEN_KEY = 'dobet_admin_token';
+  const API = '/api/admin';
+  let token = '';
+  try { token = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { /* ignorar */ }
+
+  // ------------------------------------------------------------------ utilidades
+  const $ = (id) => document.getElementById(id);
+  const val = (id) => { const el = $(id); return el ? el.value : ''; };
+  const toast = (m, t) => window.showToast(m, t || 'info');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function api(path, opts = {}) {
+    const res = await fetch(API + path, {
+      method: opts.method || 'GET',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      cache: 'no-store',
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
+    if (res.status === 401 && path !== '/login') { logout(true); throw new Error('Sesión vencida. Entre otra vez.'); }
+    if (!res.ok) throw new Error(res.status === 409 && opts.method === 'DELETE' ? 'No se puede eliminar: ya tiene tickets o movimientos. Desactívela en su lugar.' : (data.error || `Error ${res.status}`));
+    return data;
+  }
+
+  /** Ejecuta una acción, muestra el error si falla y vuelve a cargar los datos. */
+  async function act(fn, okMsg) {
+    try {
+      const out = await fn();
+      await refresh();
+      if (okMsg) toast(okMsg, 'success');
+      return out === undefined ? true : out;
+    } catch (err) {
+      toast(err.message || 'Error', 'error');
+      return false;
+    }
+  }
+
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const dmyToIso = (s) => { const [d, m, y] = String(s).split('-'); return `${y}-${m}-${d}`; };
+
+  function to24(t) {
+    const m = String(t || '').trim().toUpperCase().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/);
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    if (m[3] === 'PM' && h < 12) h += 12;
+    if (m[3] === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${m[2]}`;
+  }
+
+  // ------------------------------------------------------------------ ventana de claves (se muestran UNA sola vez)
+  function showSecrets(title, rows, note) {
+    const old = $('dobet-secrets'); if (old) old.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'dobet-secrets';
+    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.75);z-index:99998;display:flex;align-items:center;justify-content:center;padding:12px';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#fff;border-radius:14px;max-width:760px;width:100%;max-height:90vh;overflow:auto;padding:18px;font-size:13px';
+    const h = document.createElement('div');
+    h.style.cssText = 'font-weight:800;font-size:16px;color:#0038A8;margin-bottom:6px';
+    h.textContent = title;
+    const p = document.createElement('div');
+    p.style.cssText = 'background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:8px;margin-bottom:10px;font-weight:700';
+    p.textContent = note || 'Copie o fotografíe estos datos AHORA. Por seguridad no se vuelven a mostrar.';
+    const table = document.createElement('table');
+    table.style.cssText = 'width:100%;border-collapse:collapse;font-family:monospace';
+    const keys = Object.keys(rows[0] || {});
+    const thead = document.createElement('tr');
+    keys.forEach((k) => { const th = document.createElement('th'); th.textContent = k; th.style.cssText = 'text-align:left;border-bottom:2px solid #0038A8;padding:4px'; thead.appendChild(th); });
+    table.appendChild(thead);
+    rows.forEach((r) => {
+      const tr = document.createElement('tr');
+      keys.forEach((k) => { const td = document.createElement('td'); td.textContent = r[k]; td.style.cssText = 'border-bottom:1px solid #e2e8f0;padding:4px;font-weight:700'; tr.appendChild(td); });
+      table.appendChild(tr);
+    });
+    const bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap';
+    const mk = (txt, bg, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.style.cssText = `background:${bg};color:#fff;font-weight:800;border-radius:8px;padding:8px 14px`; b.addEventListener('click', fn); return b; };
+    bar.appendChild(mk('Copiar', '#2c7bc0', () => {
+      const txt = [keys.join('\t'), ...rows.map((r) => keys.map((k) => r[k]).join('\t'))].join('\n');
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast('Copiado.', 'success'), () => toast('No se pudo copiar.', 'warning'));
+    }));
+    bar.appendChild(mk('Imprimir', '#475569', () => window.print()));
+    bar.appendChild(mk('Ya lo guardé, cerrar', '#0038A8', () => wrap.remove()));
+    box.append(h, p, table, bar);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+  }
+
+  // ------------------------------------------------------------------ inicio de sesión
+  function buildLogin() {
+    if ($('dobet-login')) return;
+    const wrap = document.createElement('div');
+    wrap.id = 'dobet-login';
+    wrap.style.cssText = 'position:fixed;inset:0;background:#0f172a;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+    wrap.innerHTML = `
+      <form id="dobet-login-form" style="background:#fff;border-radius:16px;padding:24px;width:100%;max-width:360px;font-family:Inter,sans-serif">
+        <div style="font-weight:900;font-size:24px;color:#0038A8;text-align:center">DObet</div>
+        <div style="text-align:center;color:#64748b;font-size:12px;margin-bottom:14px">Panel de administración</div>
+        <input id="dobet-user" autocomplete="username" placeholder="Usuario" style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px;font-weight:700">
+        <input id="dobet-pass" type="password" autocomplete="current-password" placeholder="Clave" style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px;font-weight:700">
+        <div id="dobet-login-msg" style="min-height:18px;color:#CE1126;font-size:12px;font-weight:700;margin-bottom:6px"></div>
+        <button id="dobet-login-btn" type="submit" style="width:100%;background:#0038A8;color:#fff;font-weight:800;padding:10px;border-radius:8px">Entrar</button>
+      </form>`;
+    document.body.appendChild(wrap);
+    $('dobet-login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('dobet-login-btn'); const msg = $('dobet-login-msg');
+      btn.disabled = true; btn.textContent = 'Conectando… (puede tardar hasta 1 minuto)'; msg.textContent = '';
+      try {
+        const out = await api('/login', { method: 'POST', body: { username: $('dobet-user').value, password: $('dobet-pass').value } });
+        token = out.token;
+        try { sessionStorage.setItem(TOKEN_KEY, token); } catch (err) { /* ignorar */ }
+        $('dobet-pass').value = '';
+        wrap.remove();
+        await refresh(true);
+      } catch (err) {
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false; btn.textContent = 'Entrar';
+      }
+    });
+    setTimeout(() => { const u = $('dobet-user'); if (u) u.focus(); }, 50);
+  }
+
+  function logout(silent) {
+    token = '';
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignorar */ }
+    buildLogin();
+    if (!silent) toast('Sesión cerrada.', 'info');
+  }
+
+  // ------------------------------------------------------------------ cargar datos del servidor
+  let loading = false;
+  let again = false;
+  async function refresh(force) {
+    if (!token) return;
+    if (loading) { again = true; return; }
+    loading = true;
+    try {
+      const snap = await api('/snapshot');
+      const keep = { currentPage: db.currentPage };
+      db = {
+        ...db, ...keep,
+        clockMode: 'AUTO',
+        groups: snap.groups, routes: snap.routes, bancas: snap.bancas, terminals: snap.terminals,
+        lotteries: snap.lotteries, tickets: snap.tickets, cobradores: snap.cobradores, cobradorMoves: snap.cobradorMoves,
+        dailyResults: { ...db.dailyResults, ...snap.dailyResults }, employees: [],
+      };
+      window.__serverToday = snap.today;
+      window.renderAll();
+    } catch (err) {
+      if (force) toast(err.message, 'error');
+    } finally {
+      loading = false;
+      if (again) { again = false; refresh(); }
+    }
+  }
+
+  // ------------------------------------------------------------------ anulamos el guardado local y la sincronización antigua
+  window.loadFromStorage = function () {};
+  window.seedInitialData = function () {};
+  window.saveToStorage = function () {};
+  window.scheduleBackendPush = function () {};
+  window.pushStateToBackend = async function () {};
+  window.pullStateFromBackend = async function () {};
+  try { localStorage.removeItem('dobet_unified_spa_v1'); localStorage.removeItem('dobet_central_cloud_db_v1'); } catch (e) { /* ignorar */ }
+
+  // ------------------------------------------------------------------ grupos
+  const PROFILES = { '60-8-4 Pale 1,000': [60, 8, 4, 1000], '70-10-5 Pale 1,000': [70, 10, 5, 1000] };
+
+  function readGroupForm() {
+    const p = {
+      name: val('form-grp-name').trim(), user: val('form-grp-user').trim().toLowerCase(),
+      manager: val('form-grp-manager').trim(), phone: val('form-grp-phone').trim(),
+      pesoValue: parseFloat(val('form-grp-peso')) || 1, limitMode: val('form-grp-limit-mode'), limitBanca: val('form-grp-limit-banca'),
+      commRule: val('form-grp-comm'), commExt: val('form-grp-comm-ext'), commSup: val('form-grp-comm-sup'),
+      payoutProfile: val('form-grp-payout'), controlPago: val('form-grp-control-pago'),
+      printVoid: val('form-grp-imp-anular'), printPay: val('form-grp-imp-pagar'),
+      sellClosedRecharge: val('form-grp-recarga-cerrada'), clientReport: val('form-grp-rep-cliente'),
+      validatePayBalance: val('form-grp-val-balance'), validatePrintCheck: val('form-grp-val-check'),
+      singleLotteryTicket: val('form-grp-una-lot'), specialLottery: val('form-grp-lot-especial'),
+      voidMinutes: parseInt(val('form-grp-void-min'), 10) || 25, payDays: parseInt(val('form-grp-pay-days'), 10) || 0,
+      voidPerDay: parseInt(val('form-grp-void-day'), 10) || 0, printOrder: val('form-grp-print-order'),
+      summaryReportDays: parseInt(val('form-grp-rep-res'), 10) || 0, pendingTicketDays: parseInt(val('form-grp-rep-pend'), 10) || 0,
+      status: val('form-grp-status'),
+    };
+    return p;
+  }
+
+  function groupBody(p, base) {
+    const body = {
+      name: p.name, manager: p.manager || null, phone: p.phone || null,
+      void_minutes: p.voidMinutes, pay_days: p.payDays,
+      pay_scope: p.controlPago === 'Dentro Banca' ? 'banca' : 'group', active: p.status !== 'Inactivo',
+    };
+    const c = String(p.commRule || '').match(/^(\d+(?:\.\d+)?)\s*%/);
+    if (c) body.commission_pct = parseFloat(c[1]);
+    const prof = PROFILES[p.payoutProfile];
+    if (prof) { body.pay_q1 = prof[0]; body.pay_q2 = prof[1]; body.pay_q3 = prof[2]; body.pay_pale = prof[3]; }
+    const cfg = { ...(base || {}), ...p };
+    delete cfg.id;
+    body.config = cfg;
+    return body;
+  }
+
+  window.handleSaveGrupoConsorcio = async function (e) {
+    e.preventDefault();
+    const editId = val('form-grp-edit-id');
+    const p = readGroupForm();
+    if (!p.name) return toast('Escriba el nombre del grupo.', 'error');
+    let ok;
+    if (editId) {
+      const g = db.groups.find((x) => x.id === editId) || {};
+      ok = await act(() => api(`/groups/${editId}`, { method: 'PUT', body: groupBody(p, g) }), 'Grupo actualizado.');
+    } else {
+      const base = {
+        adminSucursalesEnabled: true,
+        adminConfig: { pendingDays: '00', account: '', validateDayCuadre: 'No', validatePrePay: 'No', allowDisbursement: 'No', benefitProfile: '', status: p.status, externalCode: '', receiveInCuadre: 'No', externalCompanyNo: 0, cuadreFlow: '' },
+      };
+      ok = await act(() => api('/groups', { method: 'POST', body: groupBody(p, base) }), 'Grupo creado.');
+    }
+    if (ok) window.resetGrupoForm();
+  };
+
+  async function saveGroupConfig(g, patch, okMsg) {
+    const cfg = { ...g, ...patch };
+    delete cfg.id;
+    return act(() => api(`/groups/${g.id}`, { method: 'PUT', body: { config: cfg } }), okMsg);
+  }
+
+  window.handleSaveGrupoAdminConfig = async function (e) {
+    e.preventDefault();
+    const g = db.groups.find((x) => x.id === val('adm-grp-select'));
+    if (!g) return;
+    const adminConfig = {
+      pendingDays: val('adm-grp-pend-days'), account: val('adm-grp-account'), validateDayCuadre: val('adm-grp-val-cuadre'),
+      validatePrePay: val('adm-grp-val-prepago'), allowDisbursement: val('adm-grp-desembolso'), benefitProfile: val('adm-grp-benefit'),
+      status: val('adm-grp-status'), externalCode: val('adm-grp-ext-code').trim(), receiveInCuadre: val('adm-grp-rec-cuadre'),
+      externalCompanyNo: parseInt(val('adm-grp-ext-comp'), 10) || 0, cuadreFlow: val('adm-grp-flujo'),
+    };
+    saveGroupConfig(g, { adminConfig }, `Configuración administrativa guardada para ${g.name}.`);
+  };
+
+  window.setGroupTerminalsState = async function (groupId, activeState) {
+    const g = db.groups.find((x) => x.id === groupId);
+    if (!g) return;
+    await act(async () => {
+      await api(`/groups/${groupId}/terminals-state`, { method: 'POST', body: { active: activeState } });
+      const cfg = { ...g, adminSucursalesEnabled: activeState }; delete cfg.id;
+      await api(`/groups/${groupId}`, { method: 'PUT', body: { config: cfg } });
+    }, activeState ? `Terminales activadas en "${g.name}".` : `Terminales apagadas en "${g.name}".`);
+  };
+
+  // ------------------------------------------------------------------ rutas
+  window.handleCreateRoute = async function (e) {
+    e.preventDefault();
+    const name = val('form-route-name').trim();
+    if (!name) return;
+    await act(() => api('/routes', { method: 'POST', body: { name, groupId: val('form-route-group'), collectorName: val('form-route-collector').trim(), days: val('form-route-days').trim() || 'Lun-Dom' } }), 'Ruta creada.');
+  };
+  window.deleteRoute = async function (id) {
+    if (!confirm('¿Eliminar esta ruta?')) return;
+    await act(() => api(`/routes/${id}`, { method: 'DELETE' }), 'Ruta eliminada.');
+  };
+
+  // ------------------------------------------------------------------ bancas
+  const secretsFor = (c) => ({ Banca: c.code, Nombre: c.name || '', Usuario: c.cashier, Clave: c.initialPassword, 'Código de Validación': c.pairCode });
+
+  window.handleSaveBancaSingle = async function (e) {
+    e.preventDefault();
+    const editId = val('form-banca-edit-id');
+    const code = val('form-banca-code').replace(/\D/g, '');
+    if (!code) return;
+    const name = val('form-banca-name').trim();
+    const groupId = val('form-banca-group');
+    const routeId = val('form-banca-route') || null;
+    const passRaw = val('form-banca-pos-pass').trim();
+    const pass = /^\d{6,}$/.test(passRaw) && passRaw !== code ? passRaw : null;
+    const active = val('form-banca-active') === 'true';
+    const dailyLimit = parseFloat(val('form-banca-limit')) || 0;
+    const config = window.collectBancaExtraConfigFromForm();
+
+    if (editId) {
+      const b = db.bancas.find((x) => x.id === editId);
+      if (!b) return;
+      if (b.code !== code) return toast('El código de una banca no se puede cambiar. Cree una banca nueva.', 'error');
+      const t = db.terminals.find((x) => x.bancaId === editId);
+      const ok = await act(async () => {
+        await api(`/bancas/${editId}`, { method: 'PUT', body: { name, groupId, routeId, dailyLimit, active, config } });
+        if (t) await api(`/terminals/${t.sid}`, { method: 'PUT', body: { name: `${name} - POS 1`, active, ...(pass ? { password: pass } : {}) } });
+      }, `Banca #${code} y su terminal actualizadas.`);
+      if (ok) window.openSubmenuPage('bancas');
+      return;
+    }
+    try {
+      const out = await api('/bancas', { method: 'POST', body: { code, name, groupId, routeId, dailyLimit, config, ...(pass ? { password: pass } : {}) } });
+      if (!active) await api(`/bancas/${out.banca.id}`, { method: 'PUT', body: { active: false } });
+      await refresh();
+      window.openSubmenuPage('bancas');
+      showSecrets(`Banca #${code} creada`, [secretsFor({ code, name, ...out.terminal })]);
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  window.deleteBancaFromEditor = async function () {
+    const id = val('form-banca-edit-id');
+    if (!id) return;
+    if (!confirm('¿Eliminar esta banca y su terminal? Si ya tiene tickets no se podrá: en ese caso desactívela.')) return;
+    const ok = await act(() => api(`/bancas/${id}`, { method: 'DELETE' }), 'Banca eliminada.');
+    if (ok) window.openSubmenuPage('bancas');
+  };
+
+  // Lote: las claves las crea el servidor
+  const origPreview = window.renderAutoBancaDraftPreview;
+  window.renderAutoBancaDraftPreview = function () {
+    origPreview();
+    const rows = document.querySelectorAll('#auto-banca-preview-tbody tr');
+    rows.forEach((tr, i) => {
+      const it = generatedBancasDraft[i];
+      if (it && tr.children[2]) tr.children[2].textContent = `${it.code} / (clave automática)`;
+    });
+  };
+
+  window.saveGeneratedBancasToDatabase = async function () {
+    const draft = generatedBancasDraft;
+    if (!draft || !draft.length) return toast('Primero pulse "Generar Lote".', 'warning');
+    const btn = $('btn-save-auto-bancas-db');
+    if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
+    try {
+      const out = await api('/bancas/batch', {
+        method: 'POST',
+        body: { groupId: draft[0].groupId, routeId: draft[0].routeId || null, items: draft.map((d) => ({ code: d.code, name: d.name, dailyLimit: d.dailyLimit })) },
+      });
+      generatedBancasDraft.length = 0;
+      window.renderAutoBancaDraftPreview();
+      await refresh();
+      window.openSubmenuPage('bancas');
+      showSecrets(`${out.created.length} bancas creadas`, out.created.map(secretsFor));
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Guardar en Base de Datos'; }
+    }
+  };
+
+  // ------------------------------------------------------------------ terminales
+  const PRINTER_CODE = { 'Térmica Bluetooth 58mm': 'bt58', 'Térmica Bluetooth 80mm': 'bt80', 'Sunmi InnerPrinter': 'sunmi' };
+
+  const origSelectTerm = window.selectTerminalToModify;
+  window.selectTerminalToModify = function (id) {
+    origSelectTerm(id);
+    const t = db.terminals.find((x) => x.id === id);
+    if (!t) return;
+    $('edit-term-paircode').value = t.rawPair || '';
+    $('edit-term-paircode').readOnly = true;
+    $('edit-term-pass').value = '';
+    $('edit-term-pass').placeholder = 'Vacío = no cambiar (mínimo 6 caracteres)';
+    $('edit-term-banca-code').readOnly = true;
+    $('edit-term-cashier').readOnly = true;
+    const lbl = $('dobet-bound-note') || (() => { const d = document.createElement('div'); d.id = 'dobet-bound-note'; d.style.cssText = 'font-size:11px;font-weight:700;margin-top:4px;color:#475569'; $('edit-term-paircode').parentElement.appendChild(d); return d; })();
+    lbl.textContent = t.bound ? 'Este terminal ya está enlazado a un teléfono. Para cambiar de teléfono genere un código nuevo.' : (t.rawPair ? 'Código pendiente: se usa una sola vez al iniciar sesión en el teléfono.' : 'Sin código: genere uno para enlazar un teléfono.');
+  };
+
+  window.detectApkImeiValidationCode = async function () {
+    const id = val('edit-term-id');
+    const t = db.terminals.find((x) => x.id === id);
+    if (!t) return;
+    if (t.bound && !confirm('Esto desvincula el teléfono actual de esta terminal. ¿Continuar?')) return;
+    try {
+      const out = await api(`/terminals/${t.sid}/pair-code`, { method: 'POST' });
+      await refresh();
+      window.selectTerminalToModify(id);
+      showSecrets('Nuevo Código de Validación', [{ Terminal: t.id, Usuario: t.cashier, 'Código de Validación': out.pairCode }], 'Entregue este código al dueño del teléfono. Sirve una sola vez.');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  window.handleUpdateExistingTerminal = async function (e) {
+    e.preventDefault();
+    const t = db.terminals.find((x) => x.id === val('edit-term-id'));
+    if (!t) return;
+    const b = db.bancas.find((x) => x.id === t.bancaId);
+    if (!b) return;
+    const pass = val('edit-term-pass').trim();
+    if (pass && pass.length < 6) return toast('La clave debe tener al menos 6 caracteres.', 'error');
+    const active = val('edit-term-online') === 'true';
+    const perms = {
+      voidPos: $('edit-term-perm-void').checked, payPrize: $('edit-term-perm-pay').checked, superPale: $('edit-term-perm-sp').checked,
+      recargas: $('edit-term-perm-recargas').checked, instantanea: $('edit-term-perm-inst').checked,
+    };
+    // Todo lo que no tiene columna propia se guarda tal cual en "config".
+    const cfg = {};
+    ['edit-term-show-logo:showLogo', 'edit-term-val-devuelta:valDevuelta', 'edit-term-hab-loteria:habLoteria', 'edit-term-hab-recarga:habRecarga',
+      'edit-term-hab-seguros:habSeguros', 'edit-term-hab-bingo:habBingo', 'edit-term-hab-pend-pago:habPendPago', 'edit-term-jug-dup:jugDup',
+      'edit-term-barcode:barcode', 'edit-term-banca-movil:bancaMovil', 'edit-term-printer-cmd:printerCmd', 'edit-term-type:termType',
+      'edit-term-val-bt:valBt', 'edit-term-val-emp:valEmp', 'edit-term-no-tk-recarga:noTkRecarga', 'edit-term-no-vis-tk:noVisTk',
+      'edit-term-footer-recargas:footerRecargas', 'edit-term-movil:movil', 'edit-term-mobile-printer-type:mobilePrinterType',
+      'edit-term-mobile-printer-cmd:mobilePrinterCmd', 'edit-term-screen-code:screenCode', 'edit-term-scanner-type:scannerType',
+      'edit-term-logo-type:logoType', 'edit-term-vende-boleto:vendeBoleto', 'edit-term-board-profile:boardProfile', 'edit-term-comment:comment',
+    ].forEach((pair) => { const [id, key] = pair.split(':'); cfg[key] = val(id); });
+    cfg.refreshSec = parseInt(val('edit-term-refresh-sec'), 10) || 60;
+    cfg.inactMin = parseInt(val('edit-term-inact-min'), 10) || 0;
+    cfg.maxInactMin = parseInt(val('edit-term-max-inact-min'), 10) || 0;
+    cfg.perms = perms;
+
+    const printer = PRINTER_CODE[val('edit-term-printer-type')];
+    const ok = await act(async () => {
+      await api(`/bancas/${b.id}`, { method: 'PUT', body: {
+        name: val('edit-term-banca-name').trim() || b.name, groupId: val('edit-term-banca-group'), routeId: val('edit-term-banca-route') || null,
+        dailyLimit: parseFloat(val('edit-term-limit')) || 0, active,
+        header1: val('edit-term-hdr1').trim(), header2: val('edit-term-hdr2').trim(), address: val('edit-term-address').trim(),
+        phone: val('edit-term-phone').trim(), footer: val('edit-term-footer').trim(),
+      } });
+      await api(`/terminals/${t.sid}`, { method: 'PUT', body: {
+        name: val('edit-term-name').trim() || t.name, active, perms: { void: perms.voidPos, pay: perms.payPrize }, config: cfg,
+        ...(printer ? { printerType: printer } : {}), ...(pass ? { password: pass } : {}),
+      } });
+    }, `Terminal ${t.id} guardada.`);
+    if (ok) window.openSubmenuPage('terminales');
+  };
+
+  window.deleteTerminalFromEditor = async function () {
+    const t = db.terminals.find((x) => x.id === val('edit-term-id'));
+    if (!t) return;
+    if (!confirm('¿Eliminar esta terminal? Si ya vendió tickets no se podrá: en ese caso desactívela.')) return;
+    const ok = await act(() => api(`/terminals/${t.sid}`, { method: 'DELETE' }), 'Terminal eliminada.');
+    if (ok) window.openSubmenuPage('terminales');
+  };
+
+  // ------------------------------------------------------------------ loterías y pizarra
+  window.handleCreateLottery = async function (e) {
+    e.preventDefault();
+    const closeTime = to24(val('new-lotto-close'));
+    if (!closeTime) return toast('Hora de cierre inválida. Ejemplo: 08:50PM', 'error');
+    const ok = await act(() => api('/lotteries', { method: 'POST', body: { name: val('new-lotto-name').trim(), closeTime, active: val('new-lotto-open') === 'true' } }), 'Lotería agregada.');
+    if (ok) { $('new-lotto-name').value = ''; $('new-lotto-close').value = ''; }
+  };
+  window.toggleLotteryOpen = async function (id) {
+    const l = db.lotteries.find((x) => x.id === id);
+    if (l) await act(() => api(`/lotteries/${encodeURIComponent(id)}`, { method: 'PUT', body: { active: !l.open } }));
+  };
+
+  async function putResult(lotId, b1, b2, b3) {
+    const date = selectedBoardDateIso || iso(window.getMasterDateObject());
+    await act(() => api('/results', { method: 'PUT', body: { date, lotteryId: lotId, b1, b2, b3 } }));
+  }
+  window.saveBoardPrizeDigit = async function (lotId, pos, rawVal) {
+    const dmy = window.formatIsoToDmy(selectedBoardDateIso || window.getSystemDateIso());
+    const cur = { b1: '', b2: '', b3: '', ...((db.dailyResults[dmy] || {})[lotId] || {}) };
+    const clean = String(rawVal).replace(/\D/g, '').slice(0, 2);
+    cur[pos] = clean ? clean.padStart(2, '0') : '';
+    await putResult(lotId, cur.b1, cur.b2, cur.b3);
+    window.renderPremiosBoards();
+  };
+  window.clearBoardPrizeRow = async function (lotId) { await putResult(lotId, '', '', ''); window.renderPremiosBoards(); };
+
+  async function loadResultsFor(isoDate) {
+    try {
+      const out = await api(`/results?date=${isoDate}`);
+      const dmy = window.formatIsoToDmy(isoDate);
+      db.dailyResults[dmy] = {};
+      out.results.forEach((r) => { if (r.b1 || r.b2 || r.b3) db.dailyResults[dmy][r.id] = { b1: r.b1 || '', b2: r.b2 || '', b3: r.b3 || '' }; });
+      window.renderPremiosBoards();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  const origPicker = window.onBoardDatePickerChange;
+  window.onBoardDatePickerChange = function (v) { origPicker(v); if (v) loadResultsFor(v); };
+  const origToday = window.resetBoardDateToToday;
+  window.resetBoardDateToToday = function () { origToday(); loadResultsFor(selectedBoardDateIso); };
+
+  // ------------------------------------------------------------------ tickets y monitoreo
+  window.tVoid = async function (serial) {
+    if (!confirm(`¿Anular el ticket ${serial}?`)) return;
+    await act(() => api(`/tickets/${encodeURIComponent(serial)}/void`, { method: 'POST' }), 'Ticket anulado.');
+  };
+  window.verifyAllTickets = async function () { await refresh(true); toast('Datos actualizados desde el servidor.', 'success'); };
+  window.pingTerminalNow = async function () { await refresh(true); toast('Estado actualizado.', 'info'); };
+  const origForce = window.forceRefreshSucursalesNow;
+  window.forceRefreshSucursalesNow = async function () { await refresh(true); origForce(); };
+
+  // ------------------------------------------------------------------ cobradores y movimientos
+  window.handleCreateCobrador = async function (e) {
+    e.preventDefault();
+    const manual = val('cob-token-manual').replace(/\D/g, '');
+    if (manual && (manual.length < 2 || manual.length > 5)) return toast('El token debe tener entre 2 y 5 dígitos.', 'error');
+    const token = manual || window.generateNumericCobradorToken();
+    const name = val('cob-name').trim();
+    try {
+      const out = await api('/collectors', { method: 'POST', body: { name, phone: val('cob-phone').trim(), routeId: val('cob-route') || null, token } });
+      $('cob-name').value = ''; $('cob-phone').value = ''; $('cob-token-manual').value = '';
+      await refresh();
+      showSecrets(`Cobrador creado: ${name}`, [{ Nombre: name, 'Usuario (app)': out.collector.username, 'PIN (app)': out.initialPin, 'Token (panel)': token }]);
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.regenCobradorToken = async function (id) {
+    const t = window.generateNumericCobradorToken();
+    await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
+  };
+  const origRenderCob = window.renderCobradorSection;
+  window.renderCobradorSection = function () {
+    origRenderCob();
+    document.querySelectorAll('#cobradores-grid > div').forEach((card, i) => {
+      const c = db.cobradores[i];
+      const span = card.querySelector('span.block');
+      if (c && span) span.append(` • Usuario app: ${c.username}`);
+    });
+  };
+
+  async function postMoves(moves, okMsg) {
+    return act(() => api('/moves', { method: 'POST', body: { moves } }), okMsg);
+  }
+
+  window.confirmCustodioSettlement = async function (e) {
+    e.preventDefault();
+    const mode = val('settle-mode'); const gId = val('settle-origin-group'); const bId = val('settle-origin-banca');
+    const c = db.cobradores.find((x) => x.id === val('settle-custodio-select'));
+    const label = val('settle-op-type'); const transNo = val('settle-trans-no');
+    const amt = parseFloat(val('settle-amount-input')) || 0;
+    if (!c) return toast('Seleccione una Caja / Custodio.', 'error');
+    if (amt <= 0) return toast('Ingrese un monto mayor a 0.', 'error');
+    const d = window.getMasterDateObject(); d.setDate(d.getDate() - 1);
+    const date = iso(d);
+    let moves;
+    if (mode === 'group') {
+      const gb = db.bancas.filter((b) => b.groupId === gId);
+      if (!gb.length) return toast('Este grupo no tiene bancas.', 'error');
+      const each = Math.floor((amt / gb.length) * 100) / 100;
+      moves = gb.map((b) => ({ collectorId: c.id, bancaId: b.id, label, amount: each, date, status: 'approved', note: `#${transNo}` })).filter((m) => m.amount > 0);
+    } else {
+      if (!bId) return;
+      moves = [{ collectorId: c.id, bancaId: bId, label, amount: amt, date, status: 'approved', note: `#${transNo}` }];
+    }
+    const ok = await postMoves(moves, `Transacción #${transNo} procesada.`);
+    if (ok) window.closeCustodioSettleModal();
+  };
+
+  window.handleRegisterCobradorMove = async function (e) {
+    e.preventDefault();
+    const tk = val('mov-token').replace(/\D/g, '');
+    const cob = db.cobradores.find((c) => String(c.dailyToken) === tk);
+    if (!cob) return toast('Token de cobrador no válido.', 'error');
+    const label = val('mov-type'); const amount = parseFloat(val('mov-amount')) || 0;
+    if (amount <= 0) return toast('Ingrese un monto mayor a 0.', 'error');
+    await postMoves([{ collectorId: cob.id, bancaId: val('mov-banca-select') || null, label, amount, status: label === 'Gasto' ? 'pending' : 'approved' }], `Movimiento "${label}" registrado.`);
+  };
+
+  window.approveExpense = async function (id) {
+    const m = db.cobradorMoves.find((x) => x.id === id);
+    if (m && m.status !== 'Pendiente') return toast('Este gasto ya fue resuelto.', 'info');
+    await act(() => api(`/moves/${id}/approve`, { method: 'POST' }), 'Gasto autorizado.');
+  };
+  window.deleteMove = async function (id) {
+    if (!confirm('¿Eliminar este movimiento?')) return;
+    await act(() => api(`/moves/${id}`, { method: 'DELETE' }), 'Movimiento eliminado.');
+  };
+
+  // ------------------------------------------------------------------ cosas del simulador que ya no aplican
+  window.emitPosTicket = function () { toast('Las ventas se hacen desde la app Android (POS).', 'warning'); };
+  window.handleSaveMasterDateTime = function (e) { if (e) e.preventDefault(); toast('La fecha y hora las controla el servidor.', 'info'); };
+
+  // ------------------------------------------------------------------ arranque
+  document.addEventListener('DOMContentLoaded', () => {
+    const posBtn = document.querySelector("button[onclick=\"openSubmenuPage('pos-venta')\"]");
+    if (posBtn) {
+      posBtn.innerHTML = '<i class="fa-solid fa-right-from-bracket"></i> <span>Salir</span>';
+      posBtn.setAttribute('onclick', '');
+      posBtn.addEventListener('click', () => logout(false));
+    }
+    if (token) refresh(true).then(() => { if (!db.groups.length && !db.lotteries.length) { /* sesión vencida ya mostró login */ } });
+    else buildLogin();
+    // Actualización automática cada 30 s, sin molestar si el usuario está escribiendo.
+    setInterval(() => {
+      const a = document.activeElement;
+      if (document.hidden || !token || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
+      refresh();
+    }, 30000);
+  });
+})();

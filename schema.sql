@@ -1,0 +1,171 @@
+-- DObet - esquema PostgreSQL (idempotente: se puede ejecutar varias veces)
+
+create table if not exists groups (
+  id             serial primary key,
+  name           text not null unique,
+  manager        text,
+  phone          text,
+  commission_pct numeric(5,2)  not null default 15,
+  -- Pagos por cada peso apostado (ajustar a las reglas reales del consorcio)
+  pay_q1         numeric(12,2) not null default 60,     -- quiniela 1er premio
+  pay_q2         numeric(12,2) not null default 8,      -- quiniela 2do premio
+  pay_q3         numeric(12,2) not null default 4,      -- quiniela 3er premio
+  pay_pale       numeric(12,2) not null default 1000,   -- palé con el 1er premio (1ro-2do / 1ro-3ro)
+  pay_pale23     numeric(12,2) not null default 100,    -- palé 2do-3ro
+  pay_tripleta   numeric(12,2) not null default 10000,  -- tripleta: 3 aciertos
+  pay_tripleta2  numeric(12,2) not null default 10,     -- tripleta: 2 aciertos
+  void_minutes   int           not null default 25,     -- minutos para anular un ticket
+  pay_days       int           not null default 30,     -- días para cobrar un ticket ganador
+  pay_scope      text          not null default 'group' check (pay_scope in ('banca','group')),
+  active         boolean       not null default true,
+  created_at     timestamptz   not null default now()
+);
+
+create table if not exists routes (
+  id       serial primary key,
+  name     text not null,
+  group_id int  not null references groups(id) on delete cascade,
+  days     text not null default 'Lun-Dom',
+  unique (group_id, name)
+);
+
+create table if not exists bancas (
+  id          serial primary key,
+  code        text not null unique,
+  name        text not null,
+  group_id    int  not null references groups(id),
+  route_id    int  references routes(id) on delete set null,
+  daily_limit numeric(14,2) not null default 0,   -- 0 = sin límite
+  max_play    numeric(14,2) not null default 0,   -- monto máximo por jugada, 0 = sin límite
+  header1     text,
+  header2     text,
+  address     text,
+  phone       text,
+  footer      text,
+  config      jsonb not null default '{}'::jsonb, -- resto de la configuración de la banca
+  active      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists terminals (
+  id              serial primary key,
+  banca_id        int  not null references bancas(id) on delete cascade,
+  terminal_no     int  not null default 1,
+  name            text not null,
+  cashier         text not null unique,
+  password_hash   text not null,
+  pair_code       text unique,          -- código de validación de un solo uso (lo genera el admin)
+  device_id       text,                 -- ID del dispositivo Android enlazado
+  device_bound_at timestamptz,
+  active          boolean not null default true,
+  perms           jsonb not null default '{"void":true,"pay":true}'::jsonb,
+  printer_type    text not null default 'bt58' check (printer_type in ('bt58','bt80','sunmi')),
+  last_login      timestamptz,
+  last_ping       timestamptz,
+  failed_attempts int not null default 0,
+  locked_until    timestamptz,
+  created_at      timestamptz not null default now(),
+  unique (banca_id, terminal_no)
+);
+
+create table if not exists lotteries (
+  id         text primary key,
+  name       text not null,
+  close_time time not null,
+  active     boolean not null default true,
+  sort       int not null default 0
+);
+
+create table if not exists daily_results (
+  business_date date not null,
+  lottery_id    text not null references lotteries(id) on delete cascade,
+  b1            char(2),
+  b2            char(2),
+  b3            char(2),
+  updated_at    timestamptz not null default now(),
+  primary key (business_date, lottery_id)
+);
+
+create sequence if not exists ticket_seq;
+
+create table if not exists tickets (
+  id            bigserial primary key,
+  serial        text not null unique,
+  business_date date not null,
+  terminal_id   int  not null references terminals(id),
+  banca_id      int  not null references bancas(id),
+  total         numeric(14,2) not null,
+  prize_total   numeric(14,2) not null default 0,
+  status        text not null default 'valid' check (status in ('valid','void','paid')),
+  created_at    timestamptz not null default now(),
+  voided_at     timestamptz,
+  paid_at       timestamptz,
+  paid_terminal int references terminals(id),
+  client_ref    text                 -- evita duplicar tickets si el teléfono reintenta la petición
+);
+create unique index if not exists tickets_client_ref on tickets (terminal_id, client_ref) where client_ref is not null;
+create index if not exists tickets_date_banca on tickets (business_date, banca_id);
+create index if not exists tickets_terminal_date on tickets (terminal_id, business_date);
+
+create table if not exists ticket_plays (
+  id         bigserial primary key,
+  ticket_id  bigint not null references tickets(id) on delete cascade,
+  lottery_id text   not null references lotteries(id),
+  number     text   not null,
+  play_type  text   not null check (play_type in ('quiniela','pale','tripleta')),
+  amount     numeric(14,2) not null,
+  prize      numeric(14,2) not null default 0,
+  settled    boolean not null default false
+);
+create index if not exists plays_ticket on ticket_plays (ticket_id);
+create index if not exists plays_lottery on ticket_plays (lottery_id);
+
+create table if not exists collectors (
+  id              serial primary key,
+  name            text not null,
+  phone           text,
+  route_id        int references routes(id) on delete set null,
+  username        text not null unique,
+  pin_hash        text not null,
+  active          boolean not null default true,
+  failed_attempts int not null default 0,
+  locked_until    timestamptz
+);
+
+create table if not exists collector_moves (
+  id            bigserial primary key,
+  business_date date not null,
+  collector_id  int not null references collectors(id),
+  banca_id      int references bancas(id),
+  action        text not null check (action in ('cobro','entrega','gasto')),
+  amount        numeric(14,2) not null check (amount > 0),
+  note          text,
+  status        text not null default 'approved' check (status in ('pending','approved','rejected')),
+  created_at    timestamptz not null default now(),
+  decided_by    text,
+  decided_at    timestamptz
+);
+create index if not exists moves_date on collector_moves (business_date);
+
+create table if not exists admin_users (
+  id              serial primary key,
+  username        text not null unique,
+  password_hash   text not null,
+  failed_attempts int not null default 0,
+  locked_until    timestamptz
+);
+
+create table if not exists audit_log (
+  id         bigserial primary key,
+  actor      text not null,
+  action     text not null,
+  detail     jsonb,
+  created_at timestamptz not null default now()
+);
+
+-- ---- Ampliaciones para el panel de administración (idempotentes) ----
+alter table groups      add column if not exists config jsonb not null default '{}'::jsonb;
+alter table terminals   add column if not exists config jsonb not null default '{}'::jsonb;
+alter table routes      add column if not exists collector_name text;
+alter table collectors  add column if not exists token text;
+alter table collector_moves add column if not exists label text;
