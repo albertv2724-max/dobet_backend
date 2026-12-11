@@ -520,3 +520,12 @@ create index if not exists result_fetch_log_day on result_fetch_log (business_da
 alter table result_suggestions add column if not exists status     text not null default 'pending';
 alter table result_suggestions add column if not exists wa_sent_at timestamptz;
 alter table result_suggestions add column if not exists decided_by text;
+-- Asistente de IA por WhatsApp: últimos mensajes de la conversación (solo para dar contexto)
+create table if not exists assistant_messages (
+  id      bigserial primary key,
+  phone   text not null,
+  role    text not null check (role in ('user','assistant')),
+  content text not null,
+  at      timestamptz not null default now()
+);
+create index if not exists assistant_messages_phone on assistant_messages (phone, at);

@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { q } from './db.js';
 import { approveSuggestionAll, rejectSuggestion } from './results-approve.js';
+import { askAssistant } from './assistant.js';
+import { getSettings as getAutoSettings } from './results-reader.js';
 
 export const WA_DEFAULTS = { enabled: false, to: '', template: 'dobet_resultado', lang: 'es' };
 const digits = (s) => String(s || '').replace(/\D/g, '');
@@ -86,7 +88,7 @@ export async function waNotifyPending(fetchFn) {
 }
 
 /** Procesa lo que el superadministrador toca en WhatsApp. */
-export async function waHandle(body, fetchFn) {
+export async function waHandle(body, fetchFn, opts = {}) {
   const st = await waSettings();
   const out = [];
   for (const entry of body?.entry || []) {
@@ -95,7 +97,15 @@ export async function waHandle(body, fetchFn) {
         if (digits(m.from) !== digits(st.to)) { out.push({ ignored: m.from }); continue; } // solo el número autorizado
         const id = m.interactive?.button_reply?.id || m.button?.payload || '';
         const mm = /^(ap|rj):(\d+)$/.exec(id);
-        if (!mm) { await waText(st.to, 'Use los botones Aprobar o Rechazar del mensaje del resultado.', fetchFn).catch(() => {}); continue; }
+        if (!mm) {
+          // un mensaje de texto es una pregunta para el asistente de IA (solo consultas)
+          const text = m.type === 'text' ? String(m.text?.body || '').trim() : '';
+          if (!text) { await waText(st.to, 'Escríbame su pregunta o use los botones Aprobar / Rechazar.', fetchFn).catch(() => {}); continue; }
+          const reply = await waAsk(st.to, text, fetchFn, opts);
+          await waText(st.to, reply, fetchFn).catch(() => {});
+          out.push({ asked: text });
+          continue;
+        }
         try {
           if (mm[1] === 'ap') {
             const r = await approveSuggestionAll(Number(mm[2]), 'whatsapp:superadmin');
@@ -115,6 +125,24 @@ export async function waHandle(body, fetchFn) {
     }
   }
   return out;
+}
+
+/** Pregunta del superadministrador por WhatsApp: guarda una conversación corta (2 horas) para dar contexto. */
+async function waAsk(phone, text, fetchFn, opts) {
+  const p = digits(phone);
+  await q("delete from assistant_messages where phone = $1 and at < now() - interval '2 hours'", [p]);
+  await q("insert into assistant_messages (phone, role, content) values ($1, 'user', $2)", [p, text.slice(0, 2000)]);
+  const hist = (await q('select role, content from assistant_messages where phone = $1 order by id desc limit 10', [p])).rows.reverse();
+  while (hist.length && hist[0].role !== 'user') hist.shift();
+  let reply;
+  try {
+    const sup = (await q('select consortium_id from admin_users where is_super order by id limit 1')).rows[0];
+    const { branchBalances } = await import('./routes/admin.js');
+    const st = await getAutoSettings();
+    reply = await (opts.askFn || askAssistant)(hist, { cid: sup?.consortium_id || 1, isSuper: true, branchBalances }, { model: st.aiModel });
+  } catch (e) { reply = `⚠️ ${e.message}`; }
+  await q("insert into assistant_messages (phone, role, content) values ($1, 'assistant', $2)", [p, reply.slice(0, 4000)]);
+  return reply;
 }
 
 export function verifySignature(raw, header) {
