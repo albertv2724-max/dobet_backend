@@ -4,6 +4,7 @@ import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
+import { runReader, getSettings as getAutoSettings, SOURCE_URLS } from '../results-reader.js';
 import { providerNames } from '../recharge-provider.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
@@ -552,16 +553,10 @@ r.get('/results', h(async (req, res) => {
   res.json({ date, results: rows });
 }));
 
-/** Digita/corrige la pizarra de una lotería y liquida todos los tickets de esa fecha. */
-r.put('/results', h(async (req, res) => {
-  const date = isoDate(req.body.date);
-  const lotteryId = str(req.body.lotteryId, 'lotería', { max: 40 });
-  const b1 = twoDigits(req.body.b1, '1er premio');
-  const b2 = twoDigits(req.body.b2, '2do premio');
-  const b3 = twoDigits(req.body.b3, '3er premio');
+/** Guarda el resultado de una lotería para un consorcio y liquida los tickets de esa fecha. */
+async function saveResult(req, date, lotteryId, b1, b2, b3, extra = {}) {
   if (b1 && b2 && b3 && new Set([b1, b2, b3]).size < 3) throw bad('Los tres números no pueden repetirse');
-
-  const out = await tx(async (c) => {
+  return tx(async (c) => {
     const lot = (await c.query('select 1 from lotteries where id = $1', [lotteryId])).rows[0];
     if (!lot) throw notFound('Lotería no encontrada');
 
@@ -579,10 +574,95 @@ r.put('/results', h(async (req, res) => {
       [date, lotteryId, b1, b2, b3, req.cid],
     );
     const settled = await settleLottery(c, req.cid, date, lotteryId);
-    await audit(who(req), 'results.save', { date, lotteryId, b1, b2, b3, ...settled }, c, req.cid);
+    await audit(who(req), 'results.save', { date, lotteryId, b1, b2, b3, ...extra, ...settled }, c, req.cid);
     return settled;
   });
+}
+
+/** Digita/corrige la pizarra de una lotería y liquida todos los tickets de esa fecha. */
+r.put('/results', h(async (req, res) => {
+  const date = isoDate(req.body.date);
+  const lotteryId = str(req.body.lotteryId, 'lotería', { max: 40 });
+  const b1 = twoDigits(req.body.b1, '1er premio');
+  const b2 = twoDigits(req.body.b2, '2do premio');
+  const b3 = twoDigits(req.body.b3, '3er premio');
+  const out = await saveResult(req, date, lotteryId, b1, b2, b3);
   res.json({ ok: true, ...out });
+}));
+
+// ---------------------------------------------------------------- pizarra automática
+const sugRow = (x) => ({ id: Number(x.id), lotteryId: x.lottery_id, b1: x.b1, b2: x.b2, b3: x.b3, method: x.method,
+  agree: x.agree, sources: x.sources, sourceUrl: x.source_url, note: x.note, at: x.at });
+/** Sugerencias del programa o de la IA que este consorcio todavía no ha aprobado. */
+r.get('/results/suggestions', h(async (req, res) => {
+  const date = req.query.date ? isoDate(req.query.date) : await businessDate();
+  const rows = (await q(
+    `select s.*, to_char(s.created_at at time zone $3, 'HH12:MI AM') as at from result_suggestions s
+      where s.business_date = $1
+        and not exists (select 1 from daily_results d where d.consortium_id = $2 and d.business_date = s.business_date
+                          and d.lottery_id = s.lottery_id and d.b1 is not null)
+      order by s.lottery_id, s.method desc`, [date, req.cid, TZ],
+  )).rows;
+  res.json({ date, suggestions: rows.map(sugRow) });
+}));
+r.post('/results/suggestions/:id/approve', h(async (req, res) => {
+  const sg = (await q('select * from result_suggestions where id = $1', [Number(req.params.id)])).rows[0];
+  if (!sg) throw notFound('Sugerencia no encontrada');
+  const date = sg.business_date.toISOString ? sg.business_date.toISOString().slice(0, 10) : String(sg.business_date);
+  const out = await saveResult(req, date, sg.lottery_id, sg.b1, sg.b2, sg.b3, { approvedSuggestion: Number(sg.id), method: sg.method });
+  res.json({ ok: true, ...out });
+}));
+
+r.get('/auto-results', requireSuper, h(async (_req, res) => {
+  const [settings, lots, logs] = await Promise.all([
+    getAutoSettings(),
+    q(`select id, name, auto_prize, source_name, source2, to_char(lottery_close_today(l, $1),'HH24:MI') as close_today
+         from lotteries l where l.active order by l.sort, l.close_time`, [TZ]),
+    q(`select g.*, to_char(g.at at time zone $1, 'DD-MM HH12:MI AM') as at_str, l.name as lottery
+         from result_fetch_log g left join lotteries l on l.id = g.lottery_id order by g.id desc limit 80`, [TZ]),
+  ]);
+  res.json({
+    settings, hasAiKey: !!process.env.ANTHROPIC_API_KEY, sources: Object.keys(SOURCE_URLS),
+    lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, auto: l.auto_prize, sourceName: l.source_name || '', source2: l.source2 || '', closeTime: l.close_today })),
+    log: logs.rows.map((g) => ({ at: g.at_str, lottery: g.lottery || '', method: g.method, ok: g.ok, message: g.message })),
+  });
+}));
+r.put('/auto-results', requireSuper, h(async (req, res) => {
+  const b = req.body || {};
+  if (b.settings) {
+    const s = b.settings; const cur = await getAutoSettings();
+    const n = (v, name, min, max, def) => (v === undefined ? def : num(v, name, { min, max }));
+    const next = {
+      programEnabled: s.programEnabled === undefined ? cur.programEnabled : yesNo(s.programEnabled, true),
+      aiEnabled: s.aiEnabled === undefined ? cur.aiEnabled : yesNo(s.aiEnabled, false),
+      aiModel: ['claude-haiku-5-5', 'claude-sonnet-5-5'].includes(s.aiModel) ? s.aiModel : cur.aiModel,
+      waitMin: n(s.waitMin, 'espera', 1, 120, cur.waitMin), retryMin: n(s.retryMin, 'reintento', 2, 60, cur.retryMin),
+      aiAfterMin: n(s.aiAfterMin, 'minutos para la IA', 10, 240, cur.aiAfterMin), giveUpMin: n(s.giveUpMin, 'tiempo máximo', 30, 600, cur.giveUpMin),
+      aiMaxPerDay: n(s.aiMaxPerDay, 'intentos de IA', 1, 10, cur.aiMaxPerDay),
+    };
+    await q(`insert into app_settings (key, value) values ('auto_results', $1)
+             on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
+  }
+  if (Array.isArray(b.lotteries)) {
+    for (const l of b.lotteries) {
+      const src2 = l.source2 ? String(l.source2).slice(0, 80) : null;
+      if (src2 && !SOURCE_URLS[src2.split(':')[0]]) throw bad(`Segunda fuente inválida: ${src2}`);
+      const u = await q('update lotteries set auto_prize = $2, source_name = $3, source2 = $4 where id = $1',
+        [String(l.id), yesNo(l.auto, false), l.sourceName ? String(l.sourceName).slice(0, 80) : null, src2]);
+      if (!u.rowCount) throw notFound(`Lotería ${l.id} no encontrada`);
+    }
+  }
+  await audit(who(req), 'auto_results.config', { settings: !!b.settings, lotteries: (b.lotteries || []).length }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+/** "Probar ahora": lee las páginas y dice qué encontraría, sin guardar nada. */
+r.post('/auto-results/test', requireSuper, h(async (req, res) => {
+  const only = Array.isArray(req.body?.only) && req.body.only.length ? req.body.only.map(String) : null;
+  res.json(await runReader({ dryRun: true, only }));
+}));
+/** "Buscar ahora": hace una vuelta real (guarda sugerencias de las loterías que ya cerraron). */
+r.post('/auto-results/run', requireSuper, h(async (_req, res) => {
+  res.json(await runReader());
 }));
 
 // ---------------------------------------------------------------- monitor
@@ -960,6 +1040,12 @@ r.get('/snapshot', h(async (req, res) => {
       };
     }),
   };
+  const sug = (await q(
+    `select s.*, to_char(s.created_at at time zone $3, 'HH12:MI AM') as at from result_suggestions s
+      where s.business_date = $1 and not exists (select 1 from daily_results d where d.consortium_id = $2
+            and d.business_date = s.business_date and d.lottery_id = s.lottery_id and d.b1 is not null)`, [dates.today, cid, TZ],
+  )).rows;
+  out.resultSuggestions = sug.map(sugRow);
   for (const d of results.rows) {
     const k = dmy(d.d);
     (out.dailyResults[k] ||= {})[d.lottery_id] = { b1: d.b1 || '', b2: d.b2 || '', b3: d.b3 || '' };

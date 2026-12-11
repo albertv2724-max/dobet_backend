@@ -9,6 +9,7 @@ import { HttpError } from './util.js';
 import posRoutes from './routes/pos.js';
 import collectorRoutes from './routes/collector.js';
 import adminRoutes from './routes/admin.js';
+import { startResultsWorker } from './results-reader.js';
 
 export function buildApp() {
   const app = express();
@@ -89,4 +90,5 @@ if (isMain) {
   }
   const port = Number(process.env.PORT) || 3000;
   buildApp().listen(port, () => console.log(`DObet API escuchando en el puerto ${port}`));
+  startResultsWorker();
 }

@@ -155,6 +155,7 @@
         dailyResults: { ...db.dailyResults, ...snap.dailyResults }, employees: [],
         limitProfiles: snap.limitProfiles || [], consortiumLimitProfileId: snap.consortiumLimitProfileId || '',
         commissionProfiles: snap.commissionProfiles || [], payoutProfiles: snap.payoutProfiles || [],
+        resultSuggestions: snap.resultSuggestions || [],
       };
       fillLimitSelect();
       fillProfileSelects();
@@ -695,6 +696,7 @@
     if (key === 'cuentas-contables') { window.accReset(); accLoad(); }
     if (key === 'supervisores') window.supBack();
     if (key === 'recargas') rcLoad();
+    if (key === 'pizarra-auto') arLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1465,13 +1467,23 @@
     tb.innerHTML = db.lotteries.filter((l) => l.active !== false).map((l, i) => {
       const r = dayMap[l.id];
       const has = r && (r.b1 || r.b2 || r.b3);
+      const sg = !has && isToday ? sugFor(l.id) : null;
       let txt; let red = false;
       if (has) txt = `${esc(r.b1 || '--')} &nbsp; ${esc(r.b2 || '--')} &nbsp; ${esc(r.b3 || '--')}`;
+      else if (sg) {
+        const badge = sg.method === 'ia' ? `Sugerido por IA · ${esc(sg.sources)}`
+          : sg.agree === true ? 'Programa · 2 fuentes coinciden' : sg.agree === false ? `Fuentes no coinciden${sg.note ? ` (${esc(sg.note)})` : ''}` : 'Programa · 1 fuente';
+        const warn = sg.method === 'ia' || sg.agree === false;
+        txt = `<div class="flex flex-wrap items-center gap-2"><span class="font-mono font-extrabold text-base text-[#0038A8]">${esc(sg.b1)} &nbsp; ${esc(sg.b2)} &nbsp; ${esc(sg.b3)}</span>
+          <span class="text-[10px] font-bold px-1.5 py-0.5 ${warn ? 'bg-[#fbe7e9] text-[#CE1126]' : 'bg-[#e6ecf8] text-[#0038A8]'}">Pendiente · ${badge}</span>
+          <button type="button" onclick="approveSuggestion(${sg.id})" class="px-2 py-1 text-[11px] bg-[#0038A8] text-white font-bold">Aprobar</button>
+          <button type="button" onclick="openSubmenuPage('premios')" class="px-2 py-1 text-[11px] border border-[#CE1126] text-[#CE1126] font-bold">Corregir</button></div>`;
+      }
       else if (!isToday) { txt = 'Sin resultado'; red = true; }
       else if (l.playsToday === false) { txt = 'No juega hoy'; red = true; }
       else if (l.open) txt = 'Abierta';
       else { const o = mins(l.openTime); red = true; txt = o !== null && hm < o ? 'No ha abierto' : 'Cerrada'; }
-      const c = red ? 'text-[#CE1126]' : 'text-[#0038A8]';
+      const c = red && !sg ? 'text-[#CE1126]' : 'text-[#0038A8]';
       return `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'}">
           <td class="py-2.5 px-3 border-r border-slate-200 ${c} font-bold">${esc(l.name)}</td>
           <td class="py-2.5 px-3 border-r border-slate-200 ${c} ${has ? 'font-mono font-extrabold text-base' : 'font-semibold'}">${txt}</td>
@@ -1491,6 +1503,104 @@
     lastBoardDay = today;
     window.renderPremiosBoards();
   }, 60000);
+
+  // sugerencias de la pizarra automática (programa o IA) pendientes de aprobar
+  function sugFor(lotId) {
+    const list = (db.resultSuggestions || []).filter((x) => x.lotteryId === lotId);
+    return list.find((x) => x.method === 'programa') || list[0] || null;
+  }
+  window.approveSuggestion = async function (id) {
+    const sg = (db.resultSuggestions || []).find((x) => x.id === id);
+    if (!sg) return;
+    const lot = db.lotteries.find((l) => l.id === sg.lotteryId);
+    const warn = sg.method === 'ia' || sg.agree === false ? '\n\nOjo: este resultado NO está confirmado por dos fuentes. Verifíquelo antes de aprobar.' : '';
+    if (!confirm(`¿Aprobar ${lot ? lot.name : sg.lotteryId}: ${sg.b1} - ${sg.b2} - ${sg.b3}?\nSe calcularán los premios de esta lotería.${warn}`)) return;
+    try {
+      await api(`/results/suggestions/${id}/approve`, { method: 'POST' });
+      toast('Resultado aprobado.', 'success');
+      await refresh(true);
+      loadResultsFor(window.getSystemDateIso());
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  // ------------------------------------------------------------------ configuración de la pizarra automática
+  let arData = null;
+  async function arLoad() {
+    try { arData = await api('/auto-results'); } catch (err) {
+      $('ar-body').innerHTML = `<p class="py-6 text-center text-[#CE1126] font-bold">${esc(err.message)}</p>`; return;
+    }
+    const s = arData.settings;
+    const sel = (id, v) => `<select id="${id}" class="h-9 px-2 border border-slate-300 bg-white"><option value="Si" ${v ? 'selected' : ''}>Si</option><option value="No" ${v ? '' : 'selected'}>No</option></select>`;
+    const numIn = (id, v) => `<input type="number" id="${id}" value="${v}" class="w-20 h-9 px-2 border border-slate-300 font-mono">`;
+    $('ar-body').innerHTML = `
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="border border-slate-200 p-3 space-y-2">
+          <h4 class="font-extrabold text-[#0038A8]">Programa (lee enloteria.com)</h4>
+          <div class="flex items-center gap-2"><span class="w-48">Activo</span>${sel('ar-prog', s.programEnabled)}</div>
+          <div class="flex items-center gap-2"><span class="w-48">Esperar después del cierre (min)</span>${numIn('ar-wait', s.waitMin)}</div>
+          <div class="flex items-center gap-2"><span class="w-48">Reintentar cada (min)</span>${numIn('ar-retry', s.retryMin)}</div>
+          <div class="flex items-center gap-2"><span class="w-48">Dejar de buscar a los (min)</span>${numIn('ar-giveup', s.giveUpMin)}</div>
+        </div>
+        <div class="border border-slate-200 p-3 space-y-2">
+          <h4 class="font-extrabold text-[#0038A8]">Agente de IA (solo rescate)</h4>
+          ${arData.hasAiKey ? '' : '<p class="text-[#CE1126] font-bold">Falta la clave ANTHROPIC_API_KEY en Render: la IA no funcionará hasta agregarla.</p>'}
+          <div class="flex items-center gap-2"><span class="w-48">Activo</span>${sel('ar-ai', s.aiEnabled)}</div>
+          <div class="flex items-center gap-2"><span class="w-48">Modelo</span><select id="ar-model" class="h-9 px-2 border border-slate-300 bg-white">
+            <option value="claude-haiku-5-5" ${s.aiModel === 'claude-haiku-5-5' ? 'selected' : ''}>Haiku (más barato)</option>
+            <option value="claude-sonnet-5-5" ${s.aiModel === 'claude-sonnet-5-5' ? 'selected' : ''}>Sonnet (más preciso)</option></select></div>
+          <div class="flex items-center gap-2"><span class="w-48">Entra si no hay resultado a los (min)</span>${numIn('ar-aiafter', s.aiAfterMin)}</div>
+          <div class="flex items-center gap-2"><span class="w-48">Máximo de intentos por lotería al día</span>${numIn('ar-aimax', s.aiMaxPerDay)}</div>
+        </div>
+      </div>
+      <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Loterías</h4>
+      <p class="text-slate-500 mb-2">"Nombre en enloteria.com" debe ser igual al título que sale en esa página (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día).</p>
+      <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
+        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-14 text-center">Auto</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-20">Cierre</th>
+          <th class="py-2 px-2">Nombre en enloteria.com</th><th class="py-2 px-2">Segunda fuente</th><th class="py-2 px-2">Probar ahora</th></tr></thead>
+        <tbody>${arData.lotteries.map((l, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}">
+          <td class="py-1.5 px-2 text-center"><input type="checkbox" id="ar-auto-${esc(l.id)}" ${l.auto ? 'checked' : ''} class="accent-[#0038A8] w-4 h-4"></td>
+          <td class="py-1.5 px-2 font-semibold">${esc(l.name)}</td><td class="py-1.5 px-2 font-mono">${esc(l.closeTime || '')}</td>
+          <td class="py-1.5 px-2"><input type="text" id="ar-src-${esc(l.id)}" value="${esc(l.sourceName)}" placeholder="${esc(l.name)}" class="w-full h-8 px-2 border border-slate-300"></td>
+          <td class="py-1.5 px-2"><select id="ar-src2-${esc(l.id)}" class="h-8 px-2 border border-slate-300 bg-white">
+            <option value="">Ninguna</option><option value="loteka:Quiniela" ${l.source2 === 'loteka:Quiniela' ? 'selected' : ''}>Loteka (Quiniela)</option></select></td>
+          <td class="py-1.5 px-2 text-xs" id="ar-test-${esc(l.id)}"></td></tr>`).join('')}</tbody></table></div>
+      <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Registro (últimos intentos)</h4>
+      <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
+        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-32">Hora</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-24">Quién</th><th class="py-2 px-2">Resultado</th></tr></thead>
+        <tbody>${arData.log.map((g, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-1.5 px-2 font-mono text-xs">${esc(g.at)}</td>
+          <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'ia' ? 'IA' : 'Programa'}</td>
+          <td class="py-1.5 px-2 ${g.ok ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${esc(g.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">Todavía no hay intentos.</td></tr>'}</tbody></table></div>`;
+  }
+  function arBody() {
+    return {
+      settings: { programEnabled: val('ar-prog'), aiEnabled: val('ar-ai'), aiModel: val('ar-model'), waitMin: Number(val('ar-wait')),
+        retryMin: Number(val('ar-retry')), giveUpMin: Number(val('ar-giveup')), aiAfterMin: Number(val('ar-aiafter')), aiMaxPerDay: Number(val('ar-aimax')) },
+      lotteries: arData.lotteries.map((l) => ({ id: l.id, auto: $(`ar-auto-${l.id}`).checked ? 'Si' : 'No', sourceName: val(`ar-src-${l.id}`).trim(), source2: val(`ar-src2-${l.id}`) })),
+    };
+  }
+  window.arSave = async function () {
+    if (!arData) return;
+    try { await api('/auto-results', { method: 'PUT', body: arBody() }); toast('Pizarra automática guardada.', 'success'); arLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
+  window.arTest = async function () {
+    if (!arData) return;
+    try {
+      await api('/auto-results', { method: 'PUT', body: arBody() });
+      toast('Leyendo las páginas…', 'info');
+      const out = await api('/auto-results/test', { method: 'POST', body: {} });
+      arData.lotteries.forEach((l) => { const c = $(`ar-test-${l.id}`); if (c) c.innerHTML = '<span class="text-slate-400">Sin Auto</span>'; });
+      out.lotteries.forEach((x) => {
+        const c = $(`ar-test-${x.id}`); if (!c) return;
+        c.innerHTML = x.found
+          ? `<span class="font-mono font-bold ${x.found.agree === false ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${x.found.nums.join(' - ')}</span>${x.found.agree === true ? ' · 2 fuentes' : x.found.agree === false ? ` · no coinciden (${esc(x.found.note || '')})` : ''}`
+          : `<span class="text-[#CE1126]">${esc(x.message || x.status || 'Sin resultado')}</span>`;
+      });
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.arRun = async function () {
+    if (!confirm('¿Buscar ahora los resultados de las loterías que ya cerraron? Quedarán pendientes de aprobar.')) return;
+    try { await api('/auto-results/run', { method: 'POST', body: {} }); toast('Búsqueda hecha. Revise la pizarra.', 'success'); await refresh(true); arLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
 
   // ------------------------------------------------------------------ monitor por fecha
   const monCache = { date: null, list: [] };

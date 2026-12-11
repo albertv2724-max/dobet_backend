@@ -482,3 +482,37 @@ create table if not exists recharges (
 );
 create unique index if not exists recharges_client_ref on recharges (terminal_id, client_ref) where client_ref is not null;
 create index if not exists recharges_date_banca on recharges (business_date, banca_id);
+-- =====================================================================
+-- PIZARRA AUTOMÁTICA: un programa lee los resultados en páginas públicas y,
+-- si no puede, un agente de IA los busca. Todo queda "pendiente" hasta que
+-- el administrador de cada consorcio lo aprueba.
+-- =====================================================================
+alter table lotteries add column if not exists source_name text;   -- nombre en enloteria.com
+alter table lotteries add column if not exists source2     text;   -- segunda fuente, p. ej. 'loteka:Quiniela'
+create table if not exists app_settings (
+  key   text primary key,
+  value jsonb not null default '{}'::jsonb
+);
+create table if not exists result_suggestions (
+  id            bigserial primary key,
+  business_date date not null,
+  lottery_id    text not null references lotteries(id) on delete cascade,
+  b1 char(2) not null, b2 char(2) not null, b3 char(2) not null,
+  method        text not null check (method in ('programa','ia')),
+  agree         boolean,                 -- true: 2 fuentes iguales; false: no coinciden; null: una sola fuente
+  sources       text not null default '',
+  source_url    text,
+  note          text,
+  created_at    timestamptz not null default now(),
+  unique (business_date, lottery_id, method)
+);
+create table if not exists result_fetch_log (
+  id            bigserial primary key,
+  at            timestamptz not null default now(),
+  business_date date not null,
+  lottery_id    text references lotteries(id) on delete cascade,
+  method        text not null,
+  ok            boolean not null,
+  message       text not null
+);
+create index if not exists result_fetch_log_day on result_fetch_log (business_date, lottery_id);
