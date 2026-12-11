@@ -1,0 +1,263 @@
+// Reportes genéricos: cada reporte devuelve columnas, filas y totales.
+// Filtros comunes: $1 consorcio, $2 desde, $3 hasta, $4 grupo, $5 banca, $6 ruta.
+const TZ = 'America/Santo_Domingo';
+
+// Jugadas con su comisión (misma regla que el Reporte de Resumen de Ventas)
+const PLAYS = `
+  select t.id as ticket_id, t.banca_id, t.business_date, p.amount, coalesce(p.prize, 0) as prize,
+         p.amount * coalesce(cv.pct, 0) / 100 as commission
+    from tickets t
+    join ticket_plays p on p.ticket_id = t.id
+    join bancas b on b.id = t.banca_id
+    join groups g on g.id = b.group_id
+    left join payout_profiles pp on pp.id = coalesce(b.payout_profile_id, g.payout_profile_id)
+    left join commission_values cv
+           on cv.profile_id = coalesce(b.commission_profile_id, g.commission_profile_id, pp.commission_profile_id)
+          and cv.lottery_id = p.lottery_id and cv.play_type = p.play_type
+   where b.consortium_id = $1 and t.status <> 'void' and t.business_date between $2 and $3`;
+
+const BANCA_FILTER = (b = 'b', g = 'g') => `and ($4::int is null or ${g}.id = $4) and ($5::int is null or ${b}.id = $5) and ($6::int is null or ${b}.route_id = $6)`;
+const STATUS = { valid: 'Vigente', void: 'Anulado', paid: 'Pagado' };
+const money = (label, key) => ({ key, label, type: 'money' });
+const text = (label, key) => ({ key, label });
+
+const SALES_COLS = [money('Venta', 'sales'), money('Comisión', 'commission'), money('Neto', 'net'), money('Premios', 'prizes'), money('Resultado', 'result')];
+const salesRow = (x) => {
+  const o = { sales: +x.sales, commission: +x.commission, prizes: +x.prizes };
+  o.net = o.sales - o.commission; o.result = o.net - o.prizes;
+  return o;
+};
+
+export const REPORTS = {
+  'tickets': {
+    title: 'Reporte de Tickets', filters: ['range', 'group', 'banca', 'status'],
+    columns: [text('Ticket', 'serial'), text('Fecha', 'date'), text('Hora', 'time'), text('Sucursal', 'banca'), text('Terminal', 'terminal'), money('Monto', 'total'), money('Premio', 'prize'), text('Estatus', 'status')],
+    totals: ['total', 'prize'],
+    sql: `select t.serial, to_char(t.business_date, 'DD-MM-YYYY') as date, to_char(t.created_at at time zone '${TZ}', 'HH12:MI AM') as time,
+                 b.code || ' - ' || b.name as banca, tm.name as terminal, t.total, t.prize_total as prize, t.status
+            from tickets t join bancas b on b.id = t.banca_id join groups g on g.id = b.group_id join terminals tm on tm.id = t.terminal_id
+           where b.consortium_id = $1 and t.business_date between $2 and $3 ${BANCA_FILTER()}
+             and ($7::text is null or t.status = $7)
+           order by t.created_at desc limit 5000`,
+    map: (x) => ({ ...x, status: STATUS[x.status] || x.status }),
+  },
+  'tickets-pagados': {
+    title: 'Reporte de Tickets Pagados', filters: ['range', 'group', 'banca'],
+    columns: [text('Ticket', 'serial'), text('Fecha Venta', 'date'), text('Fecha Pago', 'paidAt'), text('Sucursal', 'banca'), text('Pagado en', 'paidBy'), money('Monto', 'total'), money('Premio', 'prize')],
+    totals: ['total', 'prize'],
+    sql: `select t.serial, to_char(t.business_date, 'DD-MM-YYYY') as date, to_char(t.paid_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "paidAt",
+                 b.code || ' - ' || b.name as banca, coalesce(pb.code || ' - ' || pt.name, '') as "paidBy", t.total, t.prize_total as prize
+            from tickets t join bancas b on b.id = t.banca_id join groups g on g.id = b.group_id
+            left join terminals pt on pt.id = t.paid_terminal left join bancas pb on pb.id = pt.banca_id
+           where b.consortium_id = $1 and t.status = 'paid' and (t.paid_at at time zone '${TZ}')::date between $2 and $3 ${BANCA_FILTER()}
+           order by t.paid_at desc limit 5000`,
+  },
+  'tickets-otra-sucursal': {
+    title: 'Reporte de Tickets Pagados en Otra Sucursal', filters: ['range', 'group', 'banca'],
+    columns: [text('Ticket', 'serial'), text('Fecha Venta', 'date'), text('Vendido en', 'banca'), text('Pagado en', 'paidBy'), text('Fecha Pago', 'paidAt'), money('Premio', 'prize')],
+    totals: ['prize'],
+    sql: `select t.serial, to_char(t.business_date, 'DD-MM-YYYY') as date, b.code || ' - ' || b.name as banca,
+                 pb.code || ' - ' || pb.name as "paidBy", to_char(t.paid_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "paidAt", t.prize_total as prize
+            from tickets t join bancas b on b.id = t.banca_id join groups g on g.id = b.group_id
+            join terminals pt on pt.id = t.paid_terminal join bancas pb on pb.id = pt.banca_id
+           where b.consortium_id = $1 and t.status = 'paid' and pb.id <> b.id
+             and (t.paid_at at time zone '${TZ}')::date between $2 and $3 ${BANCA_FILTER()}
+           order by t.paid_at desc limit 5000`,
+  },
+  'tickets-pendientes': {
+    title: 'Reporte de Tickets Pendientes de Pago', filters: ['range', 'group', 'banca'],
+    columns: [text('Ticket', 'serial'), text('Fecha', 'date'), text('Sucursal', 'banca'), text('Terminal', 'terminal'), money('Monto', 'total'), money('Premio', 'prize'), { key: 'days', label: 'Días', type: 'int' }],
+    totals: ['total', 'prize'],
+    sql: `select t.serial, to_char(t.business_date, 'DD-MM-YYYY') as date, b.code || ' - ' || b.name as banca, tm.name as terminal,
+                 t.total, t.prize_total as prize, (current_date - t.business_date) as days
+            from tickets t join bancas b on b.id = t.banca_id join groups g on g.id = b.group_id join terminals tm on tm.id = t.terminal_id
+           where b.consortium_id = $1 and t.status = 'valid' and t.prize_total > 0 and t.business_date between $2 and $3 ${BANCA_FILTER()}
+           order by t.business_date, t.serial limit 5000`,
+  },
+  'sucursales-perdidas': {
+    title: 'Reporte de Sucursales con Pérdidas', filters: ['range', 'group', 'route'],
+    columns: [text('Sucursal', 'banca'), text('Grupo', 'group'), ...SALES_COLS],
+    totals: ['sales', 'commission', 'net', 'prizes', 'result'],
+    sql: `with x as (${PLAYS})
+          select b.code || ' - ' || b.name as banca, g.name as "group",
+                 sum(x.amount) as sales, sum(x.commission) as commission, sum(x.prize) as prizes
+            from x join bancas b on b.id = x.banca_id join groups g on g.id = b.group_id
+           where true ${BANCA_FILTER()}
+           group by b.id, g.id having sum(x.amount) - sum(x.commission) - sum(x.prize) < 0
+           order by sum(x.amount) - sum(x.commission) - sum(x.prize)`,
+    map: (x) => ({ banca: x.banca, group: x.group, ...salesRow(x) }),
+  },
+  'ventas-por-dia': {
+    title: 'Reporte Detallado de Ventas por Día', filters: ['range', 'group', 'banca', 'route'],
+    columns: [text('Fecha', 'date'), text('Sucursal', 'banca'), ...SALES_COLS],
+    totals: ['sales', 'commission', 'net', 'prizes', 'result'],
+    sql: `with x as (${PLAYS})
+          select to_char(x.business_date, 'DD-MM-YYYY') as date, b.code || ' - ' || b.name as banca,
+                 sum(x.amount) as sales, sum(x.commission) as commission, sum(x.prize) as prizes
+            from x join bancas b on b.id = x.banca_id join groups g on g.id = b.group_id
+           where true ${BANCA_FILTER()}
+           group by x.business_date, b.id order by x.business_date, b.code`,
+    map: (x) => ({ date: x.date, banca: x.banca, ...salesRow(x) }),
+  },
+  'ventas-por-ruta': {
+    title: 'Resumen de Ventas por Ruta de Recolección', filters: ['range', 'group', 'route'],
+    columns: [text('Ruta', 'route'), { key: 'bancas', label: 'Bancas', type: 'int' }, ...SALES_COLS],
+    totals: ['bancas', 'sales', 'commission', 'net', 'prizes', 'result'],
+    sql: `with x as (${PLAYS})
+          select coalesce(r.name, 'Sin Ruta') as route, count(distinct b.id)::int as bancas,
+                 sum(x.amount) as sales, sum(x.commission) as commission, sum(x.prize) as prizes
+            from x join bancas b on b.id = x.banca_id join groups g on g.id = b.group_id left join routes r on r.id = b.route_id
+           where true ${BANCA_FILTER()}
+           group by r.id, r.name order by route`,
+    map: (x) => ({ route: x.route, bancas: x.bancas, ...salesRow(x) }),
+  },
+  'sucursales': {
+    title: 'Reporte Sucursales (Bancas)', filters: ['group', 'route'],
+    columns: [text('Código', 'code'), text('Sucursal', 'name'), text('Grupo', 'group'), text('Ruta', 'route'), { key: 'terminals', label: 'Terminales', type: 'int' }, text('Estatus', 'status')],
+    totals: ['terminals'],
+    sql: `select b.code, b.name, g.name as "group", coalesce(r.name, '') as route,
+                 (select count(*)::int from terminals t where t.banca_id = b.id) as terminals, case when b.active then 'Activa' else 'Inactiva' end as status
+            from bancas b join groups g on g.id = b.group_id left join routes r on r.id = b.route_id
+           where b.consortium_id = $1 and ($2::date is not null or true) and ($3::date is not null or true) ${BANCA_FILTER()}
+           order by g.name, b.code`,
+  },
+  'grupos': {
+    title: 'Reporte Grupo de Banca', filters: [],
+    columns: [text('Grupo', 'name'), { key: 'bancas', label: 'Bancas', type: 'int' }, { key: 'active', label: 'Activas', type: 'int' }, text('Comisión', 'commission'), text('Pagos', 'payout'), text('Límite', 'limit')],
+    totals: ['bancas', 'active'],
+    sql: `select g.name, count(b.id)::int as bancas, count(b.id) filter (where b.active)::int as active,
+                 coalesce(cp.name, '') as commission, coalesce(pp.name, '') as payout, coalesce(lp.name, '') as "limit"
+            from groups g left join bancas b on b.group_id = g.id
+            left join commission_profiles cp on cp.id = g.commission_profile_id
+            left join payout_profiles pp on pp.id = g.payout_profile_id
+            left join limit_profiles lp on lp.id = g.limit_profile_id
+           where g.consortium_id = $1 and ($2::date is not null or true) and ($3::date is not null or true)
+             and ($4::int is null or g.id = $4) and ($5::int is null or true) and ($6::int is null or true)
+           group by g.id, cp.name, pp.name, lp.name order by g.name`,
+  },
+  'bancas-limites': {
+    title: 'Reporte Bancas Límites', filters: ['group', 'route'],
+    columns: [text('Sucursal', 'banca'), text('Grupo', 'group'), text('Límite de la Banca', 'own'), text('Límite del Grupo', 'groupLimit'), text('Límite que Aplica', 'applies')],
+    sql: `select b.code || ' - ' || b.name as banca, g.name as "group", coalesce(lb.name, '') as own, coalesce(lg.name, '') as "groupLimit",
+                 coalesce(lb.name, lg.name, lk.name, 'Sin límite') as applies
+            from bancas b join groups g on g.id = b.group_id join consortiums k on k.id = b.consortium_id
+            left join limit_profiles lb on lb.id = b.limit_profile_id
+            left join limit_profiles lg on lg.id = g.limit_profile_id
+            left join limit_profiles lk on lk.id = k.limit_profile_id
+           where b.consortium_id = $1 and ($2::date is not null or true) and ($3::date is not null or true) ${BANCA_FILTER()}
+           order by g.name, b.code`,
+  },
+  'anulados': {
+    title: 'Reporte Transacciones Anuladas', filters: ['range', 'group', 'banca'],
+    columns: [text('Tipo', 'kind'), text('Referencia', 'ref'), text('Fecha', 'date'), text('Anulado', 'voidedAt'), text('Sucursal', 'banca'), money('Monto', 'amount')],
+    totals: ['amount'],
+    sql: `select 'Ticket' as kind, t.serial as ref, to_char(t.business_date, 'DD-MM-YYYY') as date,
+                 to_char(t.voided_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "voidedAt", b.code || ' - ' || b.name as banca, t.total as amount, t.voided_at as o
+            from tickets t join bancas b on b.id = t.banca_id join groups g on g.id = b.group_id
+           where b.consortium_id = $1 and t.status = 'void' and t.business_date between $2 and $3 ${BANCA_FILTER()}
+          union all
+          select 'Transferencia', '#' || tr.id, to_char(tr.business_date, 'DD-MM-YYYY'), to_char(tr.voided_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM'),
+                 '', tr.amount, tr.voided_at
+            from transfers tr
+           where tr.consortium_id = $1 and tr.voided_at is not null and tr.business_date between $2 and $3 and $4::int is null and $5::int is null and ($6::int is null or true)
+           order by o desc limit 5000`,
+  },
+  'gastos': {
+    title: 'Reporte de Gastos', filters: ['range', 'group', 'banca'],
+    columns: [text('Fecha', 'date'), text('Custodio', 'collector'), text('Sucursal', 'banca'), text('Nota', 'note'), money('Monto', 'amount'), text('Estatus', 'status')],
+    totals: ['amount'],
+    sql: `select to_char(m.business_date, 'DD-MM-YYYY') as date, c.name as collector, coalesce(b.code || ' - ' || b.name, '') as banca,
+                 coalesce(m.note, '') as note, m.amount, m.status
+            from collector_moves m join collectors c on c.id = m.collector_id
+            left join bancas b on b.id = m.banca_id left join groups g on g.id = b.group_id
+           where c.consortium_id = $1 and m.action = 'gasto' and m.business_date between $2 and $3
+             and ($4::int is null or g.id = $4) and ($5::int is null or b.id = $5) and ($6::int is null or b.route_id = $6)
+           order by m.business_date desc, m.id desc limit 5000`,
+    map: (x) => ({ ...x, status: { approved: 'Aprobado', pending: 'Pendiente', rejected: 'Rechazado' }[x.status] || x.status }),
+  },
+  'transacciones': {
+    title: 'Reporte Administrativo Transacciones', filters: ['range'],
+    columns: [text('Fecha', 'date'), text('Tipo', 'kind'), text('Desde', 'from'), text('Hacia', 'to'), text('Nota', 'note'), money('Monto', 'amount')],
+    totals: ['amount'],
+    sql: `with names as (
+            select 'banca' as k, id, code || ' - ' || name as n from bancas where consortium_id = $1
+            union all select 'custodio', id, name from collectors where consortium_id = $1
+            union all select 'caja', id, name from cash_accounts where consortium_id = $1
+            union all select 'empleado', id, name from employees where consortium_id = $1)
+          select to_char(m.business_date, 'DD-MM-YYYY') as date,
+                 case m.action when 'cobro' then 'Cobro' when 'entrega' then 'Entrega' else 'Gasto' end as kind,
+                 case m.action when 'cobro' then coalesce(b.code || ' - ' || b.name, '') else c.name end as "from",
+                 case m.action when 'cobro' then c.name when 'entrega' then coalesce(b.code || ' - ' || b.name, '') else '' end as "to",
+                 coalesce(m.note, '') as note, m.amount, m.created_at as o
+            from collector_moves m join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
+           where c.consortium_id = $1 and m.status = 'approved' and m.business_date between $2 and $3
+             and ($4::int is null or true) and ($5::int is null or true) and ($6::int is null or true)
+          union all
+          select to_char(t.business_date, 'DD-MM-YYYY'), 'Transferencia', coalesce(fn.n, t.from_kind), coalesce(tn.n, t.to_kind), coalesce(t.note, ''), t.amount, t.created_at
+            from transfers t left join names fn on fn.k = t.from_kind and fn.id = t.from_id left join names tn on tn.k = t.to_kind and tn.id = t.to_id
+           where t.consortium_id = $1 and t.voided_at is null and t.business_date between $2 and $3
+           order by o desc limit 5000`,
+  },
+  'cuadre-custodios': {
+    title: 'Reporte Administrativo de Cuadre de Custodios', filters: ['range'],
+    columns: [text('Fecha', 'date'), text('Custodio', 'name'), money('Cobrado', 'collected'), money('Entregado', 'delivered'), money('Gastos', 'expenses'), money('Neto', 'net')],
+    totals: ['collected', 'delivered', 'expenses', 'net'],
+    sql: `select to_char(m.business_date, 'DD-MM-YYYY') as date, c.name,
+                 sum(m.amount) filter (where m.action = 'cobro') as collected,
+                 sum(m.amount) filter (where m.action = 'entrega') as delivered,
+                 sum(m.amount) filter (where m.action = 'gasto') as expenses
+            from collector_moves m join collectors c on c.id = m.collector_id
+           where c.consortium_id = $1 and m.status = 'approved' and m.business_date between $2 and $3
+             and ($4::int is null or true) and ($5::int is null or true) and ($6::int is null or true)
+           group by m.business_date, c.id order by m.business_date desc, c.name`,
+    map: (x) => { const o = { date: x.date, name: x.name, collected: +x.collected || 0, delivered: +x.delivered || 0, expenses: +x.expenses || 0 }; o.net = o.collected - o.delivered - o.expenses; return o; },
+  },
+  'monitoreo-custodios': {
+    title: 'Reporte de Monitoreo de Custodios', filters: ['range'],
+    columns: [text('Custodio', 'name'), text('Token', 'token'), money('Balance Inicial', 'start'), money('Recibido', 'received'), money('Entregado', 'paid'), money('Gastos', 'expenses'), money('Balance Final', 'end')],
+    totals: ['start', 'received', 'paid', 'expenses', 'end'],
+    sql: `with mv as (
+            select collector_id as id,
+                   sum(case when business_date < $2 then (case action when 'cobro' then amount else -amount end) else 0 end) as start,
+                   sum(case when business_date between $2 and $3 and action = 'cobro' then amount else 0 end) as received,
+                   sum(case when business_date between $2 and $3 and action = 'entrega' then amount else 0 end) as paid,
+                   sum(case when business_date between $2 and $3 and action = 'gasto' then amount else 0 end) as expenses
+              from collector_moves where status = 'approved' and business_date <= $3 group by 1
+          ), tr as (
+            select id, sum(case when d < $2 then v else 0 end) as start,
+                   sum(case when d >= $2 and v > 0 then v else 0 end) as rin, sum(case when d >= $2 and v < 0 then -v else 0 end) as rout
+              from (select to_id as id, business_date as d, amount as v from transfers where consortium_id = $1 and to_kind = 'custodio' and voided_at is null and business_date <= $3
+                    union all select from_id, business_date, -amount from transfers where consortium_id = $1 and from_kind = 'custodio' and voided_at is null and business_date <= $3) z
+             group by id)
+          select c.name, coalesce(c.token, '') as token,
+                 coalesce(mv.start, 0) + coalesce(tr.start, 0) as start,
+                 coalesce(mv.received, 0) + coalesce(tr.rin, 0) as received,
+                 coalesce(mv.paid, 0) + coalesce(tr.rout, 0) as paid,
+                 coalesce(mv.expenses, 0) as expenses
+            from collectors c left join mv on mv.id = c.id left join tr on tr.id = c.id
+           where c.consortium_id = $1 and c.kind = 'custodio' and ($4::int is null or true) and ($5::int is null or true) and ($6::int is null or true)
+           order by c.name`,
+    map: (x) => { const o = { name: x.name, token: x.token, start: +x.start, received: +x.received, paid: +x.paid, expenses: +x.expenses }; o.end = o.start + o.received - o.paid - o.expenses; return o; },
+  },
+  'estado-resultado': {
+    title: 'Reporte de Estado de Resultado', filters: ['range', 'group'],
+    columns: [text('Concepto', 'concept'), money('Monto', 'amount')],
+    sql: `with x as (${PLAYS} and ($4::int is null or g.id = $4) and ($5::int is null or b.id = $5) and ($6::int is null or b.route_id = $6))
+          select (select coalesce(sum(amount), 0) from x) as sales, (select coalesce(sum(commission), 0) from x) as commission,
+                 (select coalesce(sum(prize), 0) from x) as prizes,
+                 (select coalesce(sum(m.amount), 0) from collector_moves m join collectors c on c.id = m.collector_id
+                   where c.consortium_id = $1 and m.action = 'gasto' and m.status = 'approved' and m.business_date between $2 and $3) as expenses,
+                 (select coalesce(sum(amount), 0) from transfers where consortium_id = $1 and to_kind = 'empleado' and voided_at is null and business_date between $2 and $3) as salaries`,
+    rows: (r) => {
+      const x = r[0]; const n = (k) => +x[k];
+      const gross = n('sales') - n('commission') - n('prizes');
+      const net = gross - n('expenses') - n('salaries');
+      return [
+        { concept: 'Ventas', amount: n('sales') }, { concept: '(−) Comisiones de bancas', amount: -n('commission') },
+        { concept: '(−) Premios', amount: -n('prizes') }, { concept: 'Utilidad Bruta', amount: gross, bold: true },
+        { concept: '(−) Gastos operativos', amount: -n('expenses') }, { concept: '(−) Salarios', amount: -n('salaries') },
+        { concept: 'Utilidad Neta', amount: net, bold: true },
+      ];
+    },
+  },
+};

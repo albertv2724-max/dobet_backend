@@ -1190,6 +1190,110 @@
     });
   };
 
+  // ------------------------------------------------------------------ Detalle de Jugadas (F10)
+  let f10Data = null;
+  const f10Amt = (n) => (Number(n) ? Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '0');
+  window.openF10 = function () {
+    window.openSubmenuPage('reporte-f10');
+    $('f10-group').innerHTML = '<option value="">Todos...</option>' + (db.groups || []).map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+    $('f10-banca').innerHTML = '<option value="">Todas</option>' + (db.bancas || []).map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
+    $('f10-lottery').innerHTML = '<option value="">Todas</option>' + (db.lotteries || []).map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+    if (!$('f10-date').value) $('f10-date').value = iso(window.getMasterDateObject ? window.getMasterDateObject() : new Date());
+    $('f10-result').innerHTML = '';
+    window.scrollTo(0, 0);
+  };
+  window.runF10 = async function () {
+    const qs = new URLSearchParams({ date: val('f10-date') });
+    if (val('f10-group')) qs.set('groupId', val('f10-group'));
+    if (val('f10-banca')) qs.set('bancaId', val('f10-banca'));
+    if (val('f10-lottery')) qs.set('lotteryId', val('f10-lottery'));
+    try { f10Data = await api(`/reports/f10?${qs}`); } catch (err) { return toast(err.message, 'error'); }
+    const d = f10Data;
+    const th = '<th class="py-1.5 px-2 text-left font-bold">Núm.</th><th class="py-1.5 px-2 text-left font-bold">Cantidad</th>';
+    let rows = '';
+    for (let r = 1; r <= 20; r++) {
+      rows += '<tr class="border-t border-slate-200">' + [0, 20, 40, 60, 80].map((c) => {
+        const n = r + c; const key = String(n % 100).padStart(2, '0'); const v = d.quiniela[key] || 0;
+        return `<td class="py-1.5 px-2 border-l border-slate-200 font-mono">${n === 100 ? '100' : key}</td><td class="py-1.5 px-2 font-mono ${v ? 'font-bold text-[#0038A8] bg-[#e6ecf8]' : ''}">${f10Amt(v)}</td>`;
+      }).join('') + '</tr>';
+    }
+    const list = (title, arr, total) => `<h3 class="text-xl font-extrabold text-[#0038A8] mt-4 mb-1">${title} <span class="text-sm text-slate-600">Total: ${f10Amt(total)}</span></h3>`
+      + (arr.length ? `<table class="text-sm border border-slate-200"><tr class="bg-slate-200"><th class="py-1.5 px-2 text-left">Núm.</th><th class="py-1.5 px-2 text-right">Cantidad</th><th class="py-1.5 px-2 text-right">Jugadas</th></tr>${arr.map((x) => `<tr class="border-t border-slate-200"><td class="py-1.5 px-2 font-mono">${x.number.match(/.{2}/g).join('-')}</td><td class="py-1.5 px-2 text-right font-mono">${f10Amt(x.amount)}</td><td class="py-1.5 px-2 text-right">${x.plays}</td></tr>`).join('')}</table>` : '<p class="text-slate-500">Sin jugadas.</p>');
+    $('f10-result').innerHTML = `<table class="text-sm border border-slate-200"><tr class="bg-slate-200">${th.repeat(5)}</tr>`
+      + `<tr><td colspan="10" class="py-1 px-1 text-2xl font-extrabold text-[#0038A8]">Quiniela <span class="text-sm text-slate-600">Total: ${f10Amt(d.totals.quiniela)}</span></td></tr>${rows}</table>`
+      + list('Palé', d.pale, d.totals.pale) + list('Tripleta', d.tripleta, d.totals.tripleta);
+  };
+  window.printF10 = function () {
+    if (!f10Data) return toast('Presione Ver primero.', 'warning');
+    const w = window.open('', '_blank');
+    if (!w) return toast('Permita las ventanas emergentes para imprimir.', 'warning');
+    const lot = $('f10-lottery').selectedOptions[0]?.textContent || 'Todas';
+    w.document.write(`<html><head><title>Detalle de Jugadas F10</title><style>body{font-family:Arial,sans-serif;font-size:11px}h2,h3{color:#0038A8;margin:6px 0}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3px 6px}</style></head><body><h2>Detalle de Jugadas (F10)</h2><p>Fecha: ${esc(f10Data.date.split('-').reverse().join('-'))} · Lotería: ${esc(lot)}</p>${$('f10-result').innerHTML}</body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+
+  // ------------------------------------------------------------------ reportes genéricos
+  let rgKey = null; let rgData = null; let rgCatalog = null;
+  const rgMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rgCell = (c, v) => {
+    if (c.type === 'money') return `<td class="py-2 px-2.5 text-right font-mono ${Number(v) < 0 ? 'text-[#CE1126]' : ''}">${Number(v) < 0 ? '-' : ''}$${rgMoney(Math.abs(v))}</td>`;
+    if (c.type === 'int') return `<td class="py-2 px-2.5 text-right font-mono">${Number(v || 0)}</td>`;
+    return `<td class="py-2 px-2.5">${esc(v ?? '')}</td>`;
+  };
+  window.openReport = async function (key) {
+    window.openSubmenuPage('reporte-gen');
+    rgKey = key; rgData = null; $('rg-result').innerHTML = '';
+    try { if (!rgCatalog) rgCatalog = (await api('/reports/catalog')).reports; } catch (err) { return toast(err.message, 'error'); }
+    const meta = rgCatalog.find((x) => x.key === key) || { title: 'Reporte', filters: [] };
+    $('rg-title').textContent = meta.title;
+    const crumb = $('crumb-child'); if (crumb) crumb.textContent = meta.title;
+    document.querySelectorAll('#sec-reporte-gen .rg-f').forEach((el) => {
+      const f = [...el.classList].find((c) => c.startsWith('rg-') && c !== 'rg-f').slice(3);
+      el.classList.toggle('hidden', !meta.filters.includes(f));
+    });
+    const today = iso(window.getMasterDateObject ? window.getMasterDateObject() : new Date());
+    if (!$('rg-from').value) $('rg-from').value = today;
+    if (!$('rg-to').value) $('rg-to').value = today;
+    $('rg-group').innerHTML = '<option value="">Todos...</option>' + (db.groups || []).map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+    $('rg-banca').innerHTML = '<option value="">Todas...</option>' + (db.bancas || []).map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
+    $('rg-route').innerHTML = '<option value="">Todas...</option>' + (db.routes || []).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+    window.scrollTo(0, 0);
+    window.runReport();
+  };
+  window.runReport = async function () {
+    if (!rgKey) return;
+    const qs = new URLSearchParams({ from: val('rg-from'), to: val('rg-to') });
+    if (val('rg-group')) qs.set('groupId', val('rg-group'));
+    if (val('rg-banca')) qs.set('bancaId', val('rg-banca'));
+    if (val('rg-route')) qs.set('routeId', val('rg-route'));
+    if (val('rg-status')) qs.set('status', val('rg-status'));
+    $('rg-result').innerHTML = '<p class="py-6 text-center text-slate-500">Generando...</p>';
+    try { rgData = await api(`/reports/run/${rgKey}?${qs}`); } catch (err) { $('rg-result').innerHTML = ''; return toast(err.message, 'error'); }
+    const d = rgData; const cols = d.columns;
+    const head = `<tr class="bg-[#0038A8] text-white">${cols.map((c) => `<th class="py-2.5 px-2.5 font-semibold ${c.type ? 'text-right' : 'text-left'} whitespace-nowrap">${esc(c.label)}</th>`).join('')}</tr>`;
+    const tot = d.totals ? `<tr class="bg-[#e6ecf8] font-bold text-[#0038A8]">${cols.map((c, i) => (i === 0 ? `<td class="py-2 px-2.5">Total (${d.rows.length})</td>` : c.key in d.totals ? rgCell(c, d.totals[c.key]) : '<td></td>')).join('')}</tr>` : '';
+    const body = d.rows.map((r, i) => `<tr class="${r.bold ? 'font-bold bg-[#e6ecf8]' : i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">${cols.map((c) => rgCell(c, r[c.key])).join('')}</tr>`).join('')
+      || `<tr><td colspan="${cols.length}" class="py-6 text-center text-slate-500">No hay datos para este rango.</td></tr>`;
+    const range = d.from === d.to ? d.from.split('-').reverse().join('-') : `${d.from.split('-').reverse().join('-')} al ${d.to.split('-').reverse().join('-')}`;
+    $('rg-result').innerHTML = `<p class="mb-2 text-slate-600">Fecha: <b>${range}</b></p><table class="w-full text-sm border border-slate-200">${head}${tot}${body}</table>`;
+  };
+  window.printReport = function () {
+    if (!rgData) return toast('Genere el reporte primero.', 'warning');
+    const w = window.open('', '_blank');
+    if (!w) return toast('Permita las ventanas emergentes para imprimir.', 'warning');
+    w.document.write(`<html><head><title>${esc(rgData.title)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;color:#000}h2{color:#0038A8;margin:0 0 4px}table{border-collapse:collapse;width:100%}th{background:#0038A8;color:#fff;text-align:left}th,td{border:1px solid #ccc;padding:4px 6px}td.text-right,th.text-right{text-align:right}.text-\\[\\#CE1126\\]{color:#CE1126}</style></head><body><h2>${esc(rgData.title)}</h2>${$('rg-result').innerHTML}</body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+
+  // ------------------------------------------------------------------ reportes en preparación
+  window.openPendingReport = function (name) {
+    window.openSubmenuPage('reporte-pendiente');
+    $('rp-title').textContent = name;
+    const crumb = $('crumb-child');
+    if (crumb) crumb.textContent = name;
+    window.scrollTo(0, 0);
+  };
+
   // ------------------------------------------------------------------ Reporte de Resumen de Ventas
   let rvData = null;
   const rvMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

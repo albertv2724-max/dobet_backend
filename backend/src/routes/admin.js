@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
+import { REPORTS } from '../reports.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -1222,6 +1223,64 @@ r.put('/payouts/:id/assign', h(async (req, res) => {
  *  Resultado  = Neto − Premios
  * Recargas todavía no existen: van en 0.
  */
+/** Reportes genéricos (ver src/reports.js). */
+r.get('/reports/run/:key', h(async (req, res) => {
+  const rep = REPORTS[req.params.key];
+  if (!rep) throw notFound('Reporte no encontrado');
+  const today = await businessDate();
+  const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
+  const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : today;
+  if (from > to) throw bad('La fecha desde no puede ser mayor que la fecha hasta');
+  if ((new Date(to) - new Date(from)) / 86400000 > 370) throw bad('El rango máximo es de un año');
+  const opt = (v) => (v && v !== 'ALL' ? Number(v) : null);
+  const status = ['valid', 'void', 'paid'].includes(req.query.status) ? req.query.status : null;
+  const all = [req.cid, from, to, opt(req.query.groupId), opt(req.query.bancaId), opt(req.query.routeId), status];
+  const n = Math.max(...[...rep.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+  const raw = (await q(rep.sql, all.slice(0, n))).rows;
+  const rows = rep.rows ? rep.rows(raw) : raw.map((x) => {
+    const o = rep.map ? rep.map(x) : { ...x };
+    delete o.o;
+    for (const c of rep.columns) if (c.type === 'money' || c.type === 'int') o[c.key] = Math.round(Number(o[c.key] || 0) * 100) / 100;
+    return o;
+  });
+  const totals = rep.totals ? Object.fromEntries(rep.totals.map((k) => [k, Math.round(rows.reduce((a, x) => a + Number(x[k] || 0), 0) * 100) / 100])) : null;
+  res.json({ key: req.params.key, title: rep.title, from, to, columns: rep.columns, rows, totals, generatedAt: new Date().toISOString() });
+}));
+/** Detalle de Jugadas (F10): cuánto se ha jugado a cada número en una fecha y lotería. */
+r.get('/reports/f10', h(async (req, res) => {
+  const date = req.query.date ? isoDate(req.query.date, 'fecha') : await businessDate();
+  const opt = (v) => (v && v !== 'ALL' ? Number(v) : null);
+  const lotteryId = req.query.lotteryId && req.query.lotteryId !== 'ALL' ? String(req.query.lotteryId) : null;
+  const rows = (await q(
+    `select p.play_type, p.number, sum(p.amount) as amount, count(*)::int as plays
+       from ticket_plays p join tickets t on t.id = p.ticket_id
+       join bancas b on b.id = t.banca_id
+      where b.consortium_id = $1 and t.status <> 'void' and t.business_date = $2
+        and ($3::int is null or b.group_id = $3) and ($4::int is null or b.id = $4) and ($5::text is null or p.lottery_id = $5)
+      group by 1, 2`,
+    [req.cid, date, opt(req.query.groupId), opt(req.query.bancaId), lotteryId],
+  )).rows;
+  const r2 = (n) => Math.round(Number(n) * 100) / 100;
+  const quiniela = {};
+  for (let i = 0; i < 100; i++) quiniela[String(i).padStart(2, '0')] = 0;
+  const pale = []; const tripleta = [];
+  for (const x of rows) {
+    if (x.play_type === 'quiniela') quiniela[x.number] = r2(x.amount);
+    else (x.play_type === 'pale' ? pale : tripleta).push({ number: x.number, amount: r2(x.amount), plays: x.plays });
+  }
+  const byAmount = (a, b) => b.amount - a.amount || a.number.localeCompare(b.number);
+  pale.sort(byAmount); tripleta.sort(byAmount);
+  const sum = (arr) => r2(arr.reduce((a, x) => a + x, 0));
+  res.json({
+    date, quiniela, pale, tripleta,
+    totals: { quiniela: sum(Object.values(quiniela)), pale: sum(pale.map((x) => x.amount)), tripleta: sum(tripleta.map((x) => x.amount)) },
+  });
+}));
+
+r.get('/reports/catalog', h(async (_req, res) => {
+  res.json({ reports: Object.entries(REPORTS).map(([key, x]) => ({ key, title: x.title, filters: x.filters })) });
+}));
+
 r.get('/reports/sales-summary', h(async (req, res) => {
   const from = isoDate(req.query.from, 'fecha desde');
   const to = isoDate(req.query.to, 'fecha hasta');

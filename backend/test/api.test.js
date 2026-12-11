@@ -866,3 +866,44 @@ test('cuentas contables: catálogo básico, crear, editar y asignar a un respons
   assert.ok(!listB.some((x) => x.code === '1107'));
   assert.equal((await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
 });
+
+test('reportes: los 16 reportes corren y respetan el consorcio', async () => {
+  const cat = (await api('GET', '/api/admin/reports/catalog', { token: S.admin })).reports;
+  assert.equal(cat.length, 16);
+  for (const r of cat) {
+    const out = await api('GET', `/api/admin/reports/run/${r.key}?from=${S.today}&to=${S.today}`, { token: S.admin });
+    assert.equal(out.status, 200, `${r.key}: ${JSON.stringify(out.body)}`);
+    assert.ok(Array.isArray(out.rows), r.key);
+  }
+  // tickets del día: incluye ventas de este consorcio y no del otro
+  const tk = await api('GET', `/api/admin/reports/run/tickets?from=${S.today}&to=${S.today}`, { token: S.admin });
+  assert.ok(tk.rows.length > 0);
+  const tkB = await api('GET', `/api/admin/reports/run/tickets?from=${S.today}&to=${S.today}`, { token: S.adminB });
+  assert.ok(!tkB.rows.some((x) => tk.rows.some((y) => y.serial === x.serial)));
+  // filtro por estatus
+  const an = await api('GET', `/api/admin/reports/run/tickets?from=${S.today}&to=${S.today}&status=void`, { token: S.admin });
+  assert.ok(an.rows.every((x) => x.status === 'Anulado'));
+  // estado de resultado: Utilidad Bruta = Ventas − Comisiones − Premios
+  const er = (await api('GET', `/api/admin/reports/run/estado-resultado?from=${S.today}&to=${S.today}`, { token: S.admin })).rows;
+  const v = (c) => er.find((x) => x.concept.includes(c)).amount;
+  assert.equal(Math.round((v('Ventas') + v('Comisiones') + v('Premios')) * 100) / 100, v('Utilidad Bruta'));
+  // errores
+  assert.equal((await api('GET', '/api/admin/reports/run/no-existe', { token: S.admin })).status, 404);
+  assert.equal((await api('GET', '/api/admin/reports/run/tickets?from=2026-12-10&to=2026-12-01', { token: S.admin })).status, 400);
+});
+
+test('reporte F10: cantidad jugada por número', async () => {
+  const out = await api('GET', `/api/admin/reports/f10?date=${S.today}`, { token: S.admin });
+  assert.equal(out.status, 200);
+  assert.equal(Object.keys(out.quiniela).length, 100);
+  const all = await api('GET', `/api/admin/reports/run/tickets?from=${S.today}&to=${S.today}`, { token: S.admin });
+  assert.ok(all.rows.length > 0);
+  // la suma de todas las jugadas coincide con lo vendido (sin anulados)
+  const sold = all.rows.filter((x) => x.status !== 'Anulado').reduce((a, x) => a + x.total, 0);
+  assert.equal(Math.round((out.totals.quiniela + out.totals.pale + out.totals.tripleta) * 100) / 100, Math.round(sold * 100) / 100);
+  const one = await api('GET', `/api/admin/reports/f10?date=${S.today}&lotteryId=abierta`, { token: S.admin });
+  assert.ok(one.totals.quiniela <= out.totals.quiniela);
+  // otro consorcio no ve estas jugadas
+  const b = await api('GET', `/api/admin/reports/f10?date=${S.today}&lotteryId=abierta`, { token: S.adminB });
+  assert.ok(b.quiniela['90'] === 0 || b.totals.quiniela !== one.totals.quiniela);
+});
