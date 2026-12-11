@@ -1657,6 +1657,59 @@
     try { await api('/auto-results/run', { method: 'POST', body: {} }); toast('Búsqueda hecha. Revise la pizarra.', 'success'); await refresh(true); arLoad(); } catch (err) { toast(err.message, 'error'); }
   };
 
+  // ------------------------------------------------------------------ asistente de IA (solo consultas)
+  const chat = { open: false, msgs: [], busy: false };
+  function chatFmt(t) { return esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>'); }
+  function chatRender() {
+    let box = $('ia-chat');
+    if (!box) {
+      const btn = document.createElement('button');
+      btn.id = 'ia-chat-btn'; btn.type = 'button';
+      btn.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9001;background:#0038A8;color:#fff;font:800 13px Inter,sans-serif;padding:11px 16px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.25);border:2px solid #fff';
+      btn.innerHTML = '<i class="fa-solid fa-robot"></i> Asistente IA';
+      btn.onclick = () => { chat.open = !chat.open; chatRender(); if (chat.open) setTimeout(() => $('ia-chat-in')?.focus(), 50); };
+      document.body.appendChild(btn);
+      box = document.createElement('div');
+      box.id = 'ia-chat';
+      box.style.cssText = 'position:fixed;right:16px;bottom:72px;z-index:9001;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100vh - 120px));background:#fff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.25);display:none;flex-direction:column;overflow:hidden;font-family:Inter,sans-serif';
+      box.innerHTML = `<div style="background:#0038A8;color:#fff;padding:10px 14px;display:flex;align-items:center;justify-content:space-between">
+          <div><b style="font-size:14px">Asistente IA</b><div style="font-size:11px;opacity:.85">Solo consulta: no cambia nada</div></div>
+          <button type="button" id="ia-chat-x" aria-label="Cerrar" style="color:#fff;font-size:18px;background:none;border:none">✕</button></div>
+        <div id="ia-chat-list" style="flex:1;overflow-y:auto;padding:12px;background:#f8fafc;font-size:13px"></div>
+        <form id="ia-chat-form" style="display:flex;gap:6px;padding:10px;border-top:1px solid #e2e8f0">
+          <input id="ia-chat-in" autocomplete="off" maxlength="500" placeholder="¿Cuánto vendió la banca 001 hoy?" style="flex:1;height:38px;padding:0 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px">
+          <button type="submit" style="background:#CE1126;color:#fff;font-weight:800;padding:0 14px;border-radius:8px;border:none">Enviar</button></form>`;
+      document.body.appendChild(box);
+      $('ia-chat-x').onclick = () => { chat.open = false; chatRender(); };
+      $('ia-chat-form').onsubmit = (e) => { e.preventDefault(); chatSend(); };
+    }
+    box.style.display = chat.open ? 'flex' : 'none';
+    const list = $('ia-chat-list');
+    const sugg = ['¿Cuánto se vendió hoy?', '¿Qué bancas están en pérdida?', '¿Cuáles son los números más jugados hoy?', '¿Ya salieron todos los resultados?'];
+    list.innerHTML = (chat.msgs.length ? '' : `<p style="color:#475569;margin:0 0 8px">Pregúnteme sobre ventas, pérdidas, números más jugados, resultados o el balance de una banca.</p>
+        ${sugg.map((t) => `<button type="button" class="ia-sugg" style="display:block;margin:4px 0;padding:6px 10px;border:1px solid #0038A8;color:#0038A8;background:#fff;border-radius:8px;font-size:12px;text-align:left">${esc(t)}</button>`).join('')}`)
+      + chat.msgs.map((m) => `<div style="display:flex;justify-content:${m.role === 'user' ? 'flex-end' : 'flex-start'};margin:6px 0">
+          <div style="max-width:85%;padding:8px 11px;border-radius:12px;line-height:1.45;${m.role === 'user' ? 'background:#0038A8;color:#fff' : m.error ? 'background:#fbe7e9;color:#CE1126' : 'background:#fff;border:1px solid #e2e8f0;color:#0f172a'}">${chatFmt(m.content)}</div></div>`).join('')
+      + (chat.busy ? '<div style="color:#64748b;font-size:12px;margin:6px 0">Pensando…</div>' : '');
+    list.querySelectorAll('.ia-sugg').forEach((b) => { b.onclick = () => { $('ia-chat-in').value = b.textContent; chatSend(); }; });
+    list.scrollTop = list.scrollHeight;
+  }
+  async function chatSend() {
+    const inp = $('ia-chat-in');
+    const text = inp.value.trim();
+    if (!text || chat.busy) return;
+    inp.value = '';
+    chat.msgs.push({ role: 'user', content: text });
+    chat.busy = true; chatRender();
+    try {
+      const out = await api('/assistant', { method: 'POST', body: { messages: chat.msgs.filter((m) => !m.error).slice(-12) } });
+      chat.msgs.push({ role: 'assistant', content: out.reply });
+    } catch (err) { chat.msgs.push({ role: 'assistant', content: err.message, error: true }); }
+    chat.busy = false; chatRender();
+  }
+  window.openAssistant = function () { chat.open = true; chatRender(); };
+  setTimeout(() => { if (token) chatRender(); }, 1200);
+
   // ------------------------------------------------------------------ monitor por fecha
   const monCache = { date: null, list: [] };
   const origMonitor = window.renderMonitoreoSections;

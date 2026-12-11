@@ -8,6 +8,7 @@ import { runReader, getSettings as getAutoSettings, SOURCE_URLS } from '../resul
 import { providerNames } from '../recharge-provider.js';
 import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
+import { askAssistant } from '../assistant.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -634,6 +635,21 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
   await audit(who(req), 'auto_results.config', { settings: !!b.settings, lotteries: (b.lotteries || []).length }, undefined, req.cid);
   res.json({ ok: true });
 }));
+/** Asistente de IA (solo consultas). */
+const assistantLimiter = rateLimit({ windowMs: 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Demasiadas preguntas seguidas. Espere un minuto.' } });
+r.post('/assistant', assistantLimiter, h(async (req, res) => {
+  const msgs = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const history = msgs.filter((m) => ['user', 'assistant'].includes(m.role) && String(m.content || '').trim())
+    .map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
+  if (!history.length || history[history.length - 1].role !== 'user') throw bad('Escriba su pregunta');
+  const st = await getAutoSettings();
+  try {
+    const reply = await askAssistant(history, { cid: req.cid, isSuper: !!req.admin.is_super, branchBalances }, { model: st.aiModel });
+    res.json({ reply });
+  } catch (e) { throw bad(e.message); }
+}));
+
 /** WhatsApp del superadministrador. */
 r.get('/whatsapp', requireSuper, h(async (_req, res) => {
   res.json({ settings: await waSettings(), configured: waConfigured(),
@@ -2283,3 +2299,5 @@ r.post('/consortiums/:id/admins', requireSuper, h(async (req, res) => {
 }));
 
 export default r;
+
+export { branchBalances };
