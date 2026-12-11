@@ -693,6 +693,7 @@
     if (key === 'monitorear-balance') window.setBalanceSubTab(balTab);
     if (key === 'cobrador') window.respBack();
     if (key === 'cuentas-contables') { window.accReset(); accLoad(); }
+    if (key === 'supervisores') window.supBack();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1233,17 +1234,18 @@
   };
 
   // ------------------------------------------------------------------ reportes genéricos
-  let rgKey = null; let rgData = null; let rgCatalog = null;
+  let rgKey = null; let rgData = null; let rgCatalog = null; let rgCatalogSuper = false;
   const rgMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const rgCell = (c, v) => {
     if (c.type === 'money') return `<td class="py-2 px-2.5 text-right font-mono ${Number(v) < 0 ? 'text-[#CE1126]' : ''}">${Number(v) < 0 ? '-' : ''}$${rgMoney(Math.abs(v))}</td>`;
     if (c.type === 'int') return `<td class="py-2 px-2.5 text-right font-mono">${Number(v || 0)}</td>`;
+    if (c.type === 'pct') return `<td class="py-2 px-2.5 text-right font-mono">${Number(v || 0)}%</td>`;
     return `<td class="py-2 px-2.5">${esc(v ?? '')}</td>`;
   };
   window.openReport = async function (key) {
     window.openSubmenuPage('reporte-gen');
     rgKey = key; rgData = null; $('rg-result').innerHTML = '';
-    try { if (!rgCatalog) rgCatalog = (await api('/reports/catalog')).reports; } catch (err) { return toast(err.message, 'error'); }
+    try { if (!rgCatalog) { const c = await api('/reports/catalog'); rgCatalog = c.reports; rgCatalogSuper = c.isSuper; } } catch (err) { return toast(err.message, 'error'); }
     const meta = rgCatalog.find((x) => x.key === key) || { title: 'Reporte', filters: [] };
     $('rg-title').textContent = meta.title;
     const crumb = $('crumb-child'); if (crumb) crumb.textContent = meta.title;
@@ -1257,12 +1259,28 @@
     $('rg-group').innerHTML = '<option value="">Todos...</option>' + (db.groups || []).map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
     $('rg-banca').innerHTML = '<option value="">Todas...</option>' + (db.bancas || []).map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
     $('rg-route').innerHTML = '<option value="">Todas...</option>' + (db.routes || []).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+    if (!$('rg-cut').value) $('rg-cut').value = today;
+    if (meta.filters.includes('account')) {
+      try {
+        const accs = (await api('/accounting-accounts')).accounts.filter((a) => a.active);
+        $('rg-account').innerHTML = accs.map((a) => `<option value="${esc(a.code)}">${esc(a.code)} - ${esc(a.name)}</option>`).join('');
+      } catch (err) { toast(err.message, 'error'); }
+    }
+    if (meta.filters.includes('consortium')) {
+      let ks = [];
+      try { if (rgCatalogSuper) ks = (await api('/consortiums')).consortiums; } catch { ks = []; }
+      $('rg-consortium').innerHTML = rgCatalogSuper ? '<option value="">Todos</option>' + ks.map((k) => `<option value="${k.id}">${esc(k.name)}</option>`).join('') : '<option value="">Mi consorcio</option>';
+      $('rg-consortium').disabled = !rgCatalogSuper;
+    }
     window.scrollTo(0, 0);
     window.runReport();
   };
   window.runReport = async function () {
     if (!rgKey) return;
-    const qs = new URLSearchParams({ from: val('rg-from'), to: val('rg-to') });
+    const meta = (rgCatalog || []).find((x) => x.key === rgKey) || { filters: [] };
+    const qs = new URLSearchParams(meta.filters.includes('to') ? { to: val('rg-cut') } : { from: val('rg-from'), to: val('rg-to') });
+    if (meta.filters.includes('account')) qs.set('account', val('rg-account'));
+    if (meta.filters.includes('consortium') && val('rg-consortium')) qs.set('consortiumId', val('rg-consortium'));
     if (val('rg-group')) qs.set('groupId', val('rg-group'));
     if (val('rg-banca')) qs.set('bancaId', val('rg-banca'));
     if (val('rg-route')) qs.set('routeId', val('rg-route'));
@@ -1274,7 +1292,7 @@
     const tot = d.totals ? `<tr class="bg-[#e6ecf8] font-bold text-[#0038A8]">${cols.map((c, i) => (i === 0 ? `<td class="py-2 px-2.5">Total (${d.rows.length})</td>` : c.key in d.totals ? rgCell(c, d.totals[c.key]) : '<td></td>')).join('')}</tr>` : '';
     const body = d.rows.map((r, i) => `<tr class="${r.bold ? 'font-bold bg-[#e6ecf8]' : i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">${cols.map((c) => rgCell(c, r[c.key])).join('')}</tr>`).join('')
       || `<tr><td colspan="${cols.length}" class="py-6 text-center text-slate-500">No hay datos para este rango.</td></tr>`;
-    const range = d.from === d.to ? d.from.split('-').reverse().join('-') : `${d.from.split('-').reverse().join('-')} al ${d.to.split('-').reverse().join('-')}`;
+    const range = meta.filters.includes('to') ? `corte al ${d.to.split('-').reverse().join('-')}` : d.from === d.to ? d.from.split('-').reverse().join('-') : `${d.from.split('-').reverse().join('-')} al ${d.to.split('-').reverse().join('-')}`;
     $('rg-result').innerHTML = `<p class="mb-2 text-slate-600">Fecha: <b>${range}</b></p><table class="w-full text-sm border border-slate-200">${head}${tot}${body}</table>`;
   };
   window.printReport = function () {
@@ -1540,6 +1558,45 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ supervisores
+  let supList = []; let supId = null;
+  async function supLoad() {
+    try { supList = (await api('/supervisors')).supervisors; } catch (err) { return toast(err.message, 'error'); }
+    const gname = (id) => (db.groups || []).find((g) => g.id === id)?.name || '';
+    $('sup-tbody').innerHTML = supList.map((x, i) => `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">
+        <td class="py-2.5 px-2.5 uppercase">${esc(x.name)}</td><td class="py-2.5 px-2.5 text-right font-mono">${x.pct}%</td>
+        <td class="py-2.5 px-2.5">${x.groupIds.map((g) => esc(gname(g))).join(', ') || '<span class="text-slate-400">Sin grupos</span>'}</td>
+        <td class="py-2.5 px-2.5 text-center"><input type="checkbox" disabled ${x.active ? 'checked' : ''} class="accent-[#0038A8]"></td>
+        <td class="py-2.5 px-2.5 text-center"><button type="button" onclick="supOpen(${x.id})" title="Editar" class="text-[#0038A8] text-lg"><i class="fa-solid fa-circle-check"></i></button></td>
+      </tr>`).join('') || '<tr><td colspan="5" class="py-6 text-center text-slate-500">No hay supervisores.</td></tr>';
+  }
+  window.supOpen = function (id) {
+    supId = id || null;
+    const x = supList.find((s) => s.id === id) || { name: '', cedula: '', phone: '', pct: 0, active: true, groupIds: [] };
+    $('sup-name').value = x.name; $('sup-cedula').value = x.cedula; $('sup-phone').value = x.phone; $('sup-pct').value = x.pct;
+    $('sup-status').value = x.active ? 'Si' : 'No';
+    // un grupo solo puede tener un supervisor: se indica si ya lo tiene otro
+    const owner = {}; supList.forEach((s) => s.groupIds.forEach((g) => { owner[g] = s; }));
+    $('sup-groups').innerHTML = (db.groups || []).map((g) => {
+      const o = owner[g.id]; const other = o && o.id !== supId;
+      return `<label class="flex items-center gap-2"><input type="checkbox" class="sup-g accent-[#0038A8]" value="${g.id}" ${x.groupIds.includes(g.id) ? 'checked' : ''}>
+        ${esc(g.name)}${other ? ` <span class="text-[10px] text-[#CE1126]">(de ${esc(o.name)})</span>` : ''}</label>`;
+    }).join('') || '<span class="text-slate-400">No hay grupos.</span>';
+    $('sup-list-view').classList.add('hidden'); $('sup-form-view').classList.remove('hidden');
+  };
+  window.supBack = function () { $('sup-form-view').classList.add('hidden'); $('sup-list-view').classList.remove('hidden'); supLoad(); };
+  window.supSave = async function () {
+    const body = { name: val('sup-name').trim(), cedula: val('sup-cedula').trim(), phone: val('sup-phone').trim(), pct: Number(val('sup-pct')) || 0,
+      active: val('sup-status'), groupIds: [...document.querySelectorAll('.sup-g:checked')].map((e) => Number(e.value)) };
+    if (!body.name) return toast('Escriba el nombre.', 'error');
+    if (body.pct < 0 || body.pct > 100) return toast('El porcentaje debe estar entre 0 y 100.', 'error');
+    try {
+      await api(supId ? `/supervisors/${supId}` : '/supervisors', { method: supId ? 'PUT' : 'POST', body });
+      toast('Supervisor guardado.', 'success');
+      window.supBack();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ cuentas contables
   const ACC_TYPE = { activo: 'Activo', pasivo: 'Pasivo', capital: 'Capital', ingreso: 'Ingreso', gasto: 'Gasto' };
   let accList = []; let accEditId = null;

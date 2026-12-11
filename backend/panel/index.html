@@ -363,6 +363,10 @@
                             <strong class="block text-slate-900">Cobrador</strong>
                             <span class="text-[10px] text-slate-500">Registro de Responsables</span>
                         </button>
+                        <button type="button" onclick="openSubmenuPage('supervisores')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                            <strong class="block text-slate-900">Supervisores</strong>
+                            <span class="text-[10px] text-slate-500">% de la venta bruta</span>
+                        </button>
                         <button type="button" onclick="openSubmenuPage('cuentas-contables')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-slate-900">Cuentas Contables</strong>
                             <span class="text-[10px] text-slate-500">Catálogo de cuentas</span>
@@ -2015,6 +2019,36 @@
             </div>
         </section>
 
+        <section id="sec-supervisores" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <div id="sup-list-view">
+                    <h2 class="text-xl font-semibold text-[#CE1126]">Supervisores</h2>
+                    <p class="text-slate-500">Cada supervisor gana su porcentaje sobre la venta bruta de los grupos que tiene asignados.</p>
+                    <button type="button" onclick="supOpen()" class="mt-1 mb-3 text-[#0038A8] font-bold"><i class="fa-solid fa-plus"></i> Crear Nuevo Registro</button>
+                    <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
+                        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2.5 px-2.5 font-semibold">Supervisor</th><th class="py-2.5 px-2.5 font-semibold text-right w-20">%</th><th class="py-2.5 px-2.5 font-semibold">Grupos</th><th class="py-2.5 px-2.5 font-semibold text-center w-20">Estatus</th><th class="w-12"></th></tr></thead>
+                        <tbody id="sup-tbody"></tbody>
+                    </table></div>
+                    <div class="text-center mt-4"><button type="button" onclick="goHomeMenu()" class="px-5 py-2.5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Regresar</button></div>
+                </div>
+                <div id="sup-form-view" class="hidden">
+                    <h2 class="text-xl font-semibold text-[#CE1126] mb-2">Supervisor</h2>
+                    <div class="grid grid-cols-[150px_minmax(0,1fr)] gap-x-3 gap-y-2 items-center max-w-2xl">
+                        <label class="text-slate-700">Nombre</label><input type="text" id="sup-name" maxlength="100" class="w-full px-3 py-2 border border-slate-300 bg-white">
+                        <label class="text-slate-700">Cédula</label><input type="text" id="sup-cedula" maxlength="13" class="w-full px-3 py-2 border border-slate-300 bg-white">
+                        <label class="text-slate-700">Teléfono</label><input type="text" id="sup-phone" maxlength="30" class="w-full px-3 py-2 border border-slate-300 bg-white">
+                        <label class="text-slate-700">% de la Venta Bruta</label><input type="number" id="sup-pct" min="0" max="100" step="0.01" class="w-32 px-3 py-2 border border-slate-300 font-mono">
+                        <label class="text-slate-700">Estatus</label><select id="sup-status" class="w-full px-3 py-2 border border-slate-300 bg-white"><option value="Si">Activo</option><option value="No">Inactivo</option></select>
+                        <label class="text-slate-700 self-start pt-2">Grupos</label><div id="sup-groups" class="grid grid-cols-1 sm:grid-cols-2 gap-1 border border-slate-200 p-2 max-h-56 overflow-y-auto"></div>
+                    </div>
+                    <div class="mt-5 bg-slate-100 py-4 flex justify-center gap-3">
+                        <button type="button" onclick="supSave()" class="px-6 py-2.5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                        <button type="button" onclick="supBack()" class="px-6 py-2.5 bg-white border border-[#0038A8] text-[#0038A8] font-semibold">Regresar</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <!-- 14. MONITOREAR BALANCE (SUCURSALES + CUSTODIOS + CUADRAR BANCA) -->
         <section id="sec-monitorear-balance" class="subpage-view hidden text-xs">
             <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
@@ -2115,29 +2149,29 @@
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
                             <span class="font-semibold text-[#0038A8]">Resumen de Ventas por Ruta de Recolección</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Resumen de Ventas de Supervisor')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('supervisor')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Resumen de Ventas de Supervisor</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Resumen de Ventas de Supervisor</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openReport('bancas-limites')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
                             <span class="font-semibold text-[#0038A8]">Reporte Bancas Límites</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte de Resumido de Ventas (Multi Grupo)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('resumido-ventas-multi')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido de Ventas (Multi Grupo)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido de Ventas (Multi Grupo)</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte de Resumido General (Multi)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('resumido-general-multi')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido General (Multi)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido General (Multi)</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte de Resumido General')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('resumido-general')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido General</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Resumido General</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte Detallado Ventas por Día (Multi Grupo)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('ventas-por-dia-multi')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte Detallado Ventas por Día (Multi Grupo)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte Detallado Ventas por Día (Multi Grupo)</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openReport('grupos')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
@@ -2147,38 +2181,38 @@
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
                             <span class="font-semibold text-[#0038A8]">Reporte Sucursales (Bancas)</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Resumen Ventas por Ruta Recolección (Multi Grupo)')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('ventas-por-ruta-multi')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Resumen Ventas por Ruta Recolección (Multi Grupo)</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Resumen Ventas por Ruta Recolección (Multi Grupo)</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                     </div>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                     <h3 class="px-4 py-3 text-lg font-semibold text-[#CE1126] border-b border-slate-200">Administrativos</h3>
                     <div class="divide-y divide-slate-100 text-sm">
-                        <button type="button" onclick="openPendingReport('Reporte Administrativo Balance al Corte')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('balance-corte')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance al Corte</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance al Corte</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte Administrativo Balance por Día')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('balance-dia')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance por Día</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance por Día</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openReport('transacciones')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
                             <span class="font-semibold text-[#0038A8]">Reporte Administrativo Transacciones</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte Administrativo Balance por Día Actual')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('balance-dia-actual')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance por Día Actual</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Balance por Día Actual</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openReport('cuadre-custodios')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
                             <span class="font-semibold text-[#0038A8]">Reporte Administrativo de Cuadre de Custodios</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte Administrativo Mayor General Cuenta')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('mayor-general')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Mayor General Cuenta</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte Administrativo Mayor General Cuenta</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openReport('estado-resultado')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
@@ -2188,9 +2222,9 @@
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
                             <span class="font-semibold text-[#0038A8]">Reporte Transacciones Anuladas</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
-                        <button type="button" onclick="openPendingReport('Reporte de Estado de Resultados MAD')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openReport('estado-resultado-mad')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Reporte de Estado de Resultados MAD</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Reporte de Estado de Resultados MAD</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openReport('monitoreo-custodios')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
@@ -2213,6 +2247,9 @@
                     <div class="flex flex-wrap gap-3 items-end">
                         <div class="rg-f rg-range"><label class="block font-bold mb-1">Desde</label><input type="date" id="rg-from" class="h-10 px-2 border border-slate-300"></div>
                         <div class="rg-f rg-range"><label class="block font-bold mb-1">Hasta</label><input type="date" id="rg-to" class="h-10 px-2 border border-slate-300"></div>
+                        <div class="rg-f rg-to"><label class="block font-bold mb-1">Fecha de Corte</label><input type="date" id="rg-cut" class="h-10 px-2 border border-slate-300"></div>
+                        <div class="rg-f rg-consortium"><label class="block font-bold mb-1">Consorcio</label><select id="rg-consortium" class="h-10 px-2 border border-slate-300 bg-white min-w-[180px]"></select></div>
+                        <div class="rg-f rg-account"><label class="block font-bold mb-1">Cuenta Contable</label><select id="rg-account" class="h-10 px-2 border border-slate-300 bg-white min-w-[220px]"></select></div>
                         <div class="rg-f rg-group"><label class="block font-bold mb-1">Grupo</label><select id="rg-group" class="h-10 px-2 border border-slate-300 bg-white min-w-[160px]"></select></div>
                         <div class="rg-f rg-banca"><label class="block font-bold mb-1">Banca</label><select id="rg-banca" class="h-10 px-2 border border-slate-300 bg-white min-w-[200px]"></select></div>
                         <div class="rg-f rg-route"><label class="block font-bold mb-1">Ruta</label><select id="rg-route" class="h-10 px-2 border border-slate-300 bg-white min-w-[160px]"></select></div>
@@ -2982,6 +3019,7 @@
                 'grupos-admin': ['Administrativo', 'Grupos Admin'],
                 'cobrador': ['Administrativo', 'Cobrador'],
                 'cuentas-contables': ['Administrativo', 'Cuentas Contables'],
+                'supervisores': ['Administrativo', 'Supervisores'],
                 'monitorear-balance': ['Administrativo', 'Monitorear Balance'],
                 'registrar-movimiento': ['Administrativo', 'Registrar Movimiento'],
                 'tipos-gastos': ['Administrativo', 'Tipos de Gastos'],

@@ -432,3 +432,17 @@ create table if not exists accounting_accounts (
   created_at    timestamptz not null default now(),
   unique (consortium_id, code)
 );
+-- =====================================================================
+-- SUPERVISORES (encargados de grupos; ganan un % de la venta bruta del grupo)
+-- =====================================================================
+create table if not exists supervisors (
+  id            serial primary key,
+  consortium_id int  not null references consortiums(id),
+  name          text not null,
+  cedula        text,
+  phone         text,
+  pct           numeric(5,2) not null default 0 check (pct >= 0 and pct <= 100),
+  active        boolean not null default true,
+  created_at    timestamptz not null default now()
+);
+alter table groups add column if not exists supervisor_id int references supervisors(id) on delete set null;

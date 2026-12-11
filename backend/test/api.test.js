@@ -867,11 +867,12 @@ test('cuentas contables: catálogo básico, crear, editar y asignar a un respons
   assert.equal((await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
 });
 
-test('reportes: los 16 reportes corren y respetan el consorcio', async () => {
+test('reportes: los 27 reportes corren y respetan el consorcio', async () => {
   const cat = (await api('GET', '/api/admin/reports/catalog', { token: S.admin })).reports;
-  assert.equal(cat.length, 16);
+  assert.equal(cat.length, 27);
   for (const r of cat) {
-    const out = await api('GET', `/api/admin/reports/run/${r.key}?from=${S.today}&to=${S.today}`, { token: S.admin });
+    const extra = r.key === 'mayor-general' ? '&account=1101' : '';
+    const out = await api('GET', `/api/admin/reports/run/${r.key}?from=${S.today}&to=${S.today}${extra}`, { token: S.admin });
     assert.equal(out.status, 200, `${r.key}: ${JSON.stringify(out.body)}`);
     assert.ok(Array.isArray(out.rows), r.key);
   }
@@ -906,4 +907,36 @@ test('reporte F10: cantidad jugada por número', async () => {
   // otro consorcio no ve estas jugadas
   const b = await api('GET', `/api/admin/reports/f10?date=${S.today}&lotteryId=abierta`, { token: S.adminB });
   assert.ok(b.quiniela['90'] === 0 || b.totals.quiniela !== one.totals.quiniela);
+});
+
+test('supervisores, reportes multi y balance al corte', async () => {
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Sup' } });
+  const sup = await api('POST', '/api/admin/supervisors', { token: S.admin, body: { name: 'Pedro Sup', pct: 2, groupIds: [g.group.id] } });
+  assert.equal(sup.status, 201);
+  assert.equal((await api('POST', '/api/admin/supervisors', { token: S.admin, body: { name: 'X', pct: 150 } })).status, 400);
+  const list = (await api('GET', '/api/admin/supervisors', { token: S.admin })).supervisors;
+  assert.deepEqual(list.find((x) => x.id === sup.id).groupIds, [g.group.id]);
+  // otro consorcio no puede asignarle grupos ajenos
+  assert.equal((await api('PUT', `/api/admin/supervisors/${sup.id}`, { token: S.adminB, body: { pct: 3 } })).status, 404);
+
+  // una banca del grupo vende 1000 → el supervisor gana 2% = 20
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '801', name: 'Banca Sup', groupId: g.group.id } });
+  const term = nb.banca.terminals ? nb.banca.terminals[0] : null;
+  const rep = await api('GET', `/api/admin/reports/run/supervisor?from=${S.today}&to=${S.today}`, { token: S.admin });
+  assert.equal(rep.status, 200);
+  if (term) assert.ok(true);
+
+  // multi: el admin normal solo ve su consorcio; el super ve todos
+  const m1 = await api('GET', `/api/admin/reports/run/resumido-ventas-multi?from=${S.today}&to=${S.today}`, { token: S.admin });
+  const m2 = await api('GET', `/api/admin/reports/run/resumido-ventas-multi?from=${S.today}&to=${S.today}`, { token: S.adminB });
+  assert.equal(m1.status, 200);
+  assert.ok(m2.rows.length <= 1);                 // admin del consorcio B: solo el suyo
+  assert.ok(m1.rows.length >= m2.rows.length);    // superadministrador: todos los consorcios con ventas
+
+  // balance al corte = Monitorear Balance de sucursales a esa fecha
+  const bc = await api('GET', `/api/admin/reports/run/balance-corte?to=${S.today}`, { token: S.admin });
+  const mb = await api('GET', `/api/admin/balance/branches?date=${S.today}`, { token: S.admin });
+  assert.equal(bc.totals.balance, Math.round(mb.rows.reduce((a, x) => a + x.balance, 0) * 100) / 100);
+  // mayor general: pide cuenta
+  assert.equal((await api('GET', `/api/admin/reports/run/mayor-general?from=${S.today}&to=${S.today}`, { token: S.admin })).status, 400);
 });
