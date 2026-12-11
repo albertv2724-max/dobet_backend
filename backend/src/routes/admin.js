@@ -6,6 +6,8 @@ import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
 import { runReader, getSettings as getAutoSettings, SOURCE_URLS } from '../results-reader.js';
 import { providerNames } from '../recharge-provider.js';
+import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
+import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -553,31 +555,8 @@ r.get('/results', h(async (req, res) => {
   res.json({ date, results: rows });
 }));
 
-/** Guarda el resultado de una lotería para un consorcio y liquida los tickets de esa fecha. */
-async function saveResult(req, date, lotteryId, b1, b2, b3, extra = {}) {
-  if (b1 && b2 && b3 && new Set([b1, b2, b3]).size < 3) throw bad('Los tres números no pueden repetirse');
-  return tx(async (c) => {
-    const lot = (await c.query('select 1 from lotteries where id = $1', [lotteryId])).rows[0];
-    if (!lot) throw notFound('Lotería no encontrada');
-
-    const paid = (await c.query(
-      `select 1 from tickets t join ticket_plays p on p.ticket_id = t.id join bancas b on b.id = t.banca_id
-        where t.business_date = $1 and p.lottery_id = $2 and t.status = 'paid' and b.consortium_id = $3 limit 1`,
-      [date, lotteryId, req.cid],
-    )).rows[0];
-    if (paid) throw bad('Ya hay tickets pagados con esta lotería: no se puede modificar el resultado');
-
-    await c.query(
-      `insert into daily_results (consortium_id, business_date, lottery_id, b1, b2, b3) values ($6,$1,$2,$3,$4,$5)
-       on conflict (consortium_id, business_date, lottery_id)
-       do update set b1 = excluded.b1, b2 = excluded.b2, b3 = excluded.b3, updated_at = now()`,
-      [date, lotteryId, b1, b2, b3, req.cid],
-    );
-    const settled = await settleLottery(c, req.cid, date, lotteryId);
-    await audit(who(req), 'results.save', { date, lotteryId, b1, b2, b3, ...extra, ...settled }, c, req.cid);
-    return settled;
-  });
-}
+/** Guarda el resultado de una lotería para el consorcio del administrador y liquida los tickets. */
+const saveResult = (req, date, lotteryId, b1, b2, b3, extra = {}) => saveResultFor(req.cid, who(req), date, lotteryId, b1, b2, b3, extra);
 
 /** Digita/corrige la pizarra de una lotería y liquida todos los tickets de esa fecha. */
 r.put('/results', h(async (req, res) => {
@@ -598,7 +577,7 @@ r.get('/results/suggestions', h(async (req, res) => {
   const date = req.query.date ? isoDate(req.query.date) : await businessDate();
   const rows = (await q(
     `select s.*, to_char(s.created_at at time zone $3, 'HH12:MI AM') as at from result_suggestions s
-      where s.business_date = $1
+      where s.business_date = $1 and s.status <> 'rejected'
         and not exists (select 1 from daily_results d where d.consortium_id = $2 and d.business_date = s.business_date
                           and d.lottery_id = s.lottery_id and d.b1 is not null)
       order by s.lottery_id, s.method desc`, [date, req.cid, TZ],
@@ -607,7 +586,7 @@ r.get('/results/suggestions', h(async (req, res) => {
 }));
 r.post('/results/suggestions/:id/approve', h(async (req, res) => {
   const sg = (await q('select * from result_suggestions where id = $1', [Number(req.params.id)])).rows[0];
-  if (!sg) throw notFound('Sugerencia no encontrada');
+  if (!sg || sg.status === 'rejected') throw notFound('Sugerencia no encontrada');
   const date = sg.business_date.toISOString ? sg.business_date.toISOString().slice(0, 10) : String(sg.business_date);
   const out = await saveResult(req, date, sg.lottery_id, sg.b1, sg.b2, sg.b3, { approvedSuggestion: Number(sg.id), method: sg.method });
   res.json({ ok: true, ...out });
@@ -655,6 +634,39 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
   await audit(who(req), 'auto_results.config', { settings: !!b.settings, lotteries: (b.lotteries || []).length }, undefined, req.cid);
   res.json({ ok: true });
 }));
+/** WhatsApp del superadministrador. */
+r.get('/whatsapp', requireSuper, h(async (_req, res) => {
+  res.json({ settings: await waSettings(), configured: waConfigured(),
+    hasVerifyToken: !!process.env.WHATSAPP_VERIFY_TOKEN, hasAppSecret: !!process.env.WHATSAPP_APP_SECRET });
+}));
+r.put('/whatsapp', requireSuper, h(async (req, res) => {
+  const b = req.body || {}; const cur = await waSettings();
+  const to = b.to !== undefined ? String(b.to).replace(/\D/g, '') : cur.to;
+  if (to && !/^\d{10,15}$/.test(to)) throw bad('Número de WhatsApp inválido: use el código del país, por ejemplo 18095551234');
+  const next = { ...WA_DEFAULTS, ...cur, to,
+    enabled: b.enabled === undefined ? cur.enabled : yesNo(b.enabled, false),
+    template: b.template ? String(b.template).replace(/[^a-z0-9_]/g, '').slice(0, 60) || cur.template : cur.template };
+  await q(`insert into app_settings (key, value) values ('whatsapp', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
+  await audit(who(req), 'whatsapp.config', { enabled: next.enabled }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+r.post('/whatsapp/test', requireSuper, h(async (_req, res) => {
+  const st = await waSettings();
+  if (!waConfigured()) throw bad('Faltan WHATSAPP_TOKEN y WHATSAPP_PHONE_ID en Render');
+  if (!st.to) throw bad('Escriba el número de WhatsApp');
+  try { await waText(st.to, '✅ DObet: prueba de WhatsApp. Aquí le llegarán los resultados para aprobar.'); } catch (e) { throw bad(`WhatsApp respondió: ${e.message}`); }
+  res.json({ ok: true });
+}));
+/** El superadministrador aprueba para todos los consorcios, o rechaza (igual que desde WhatsApp). */
+r.post('/results/suggestions/:id/approve-all', requireSuper, h(async (req, res) => {
+  const out = await approveSuggestionAll(Number(req.params.id), who(req));
+  res.json({ ok: true, done: out.done, failed: out.failed });
+}));
+r.post('/results/suggestions/:id/reject', requireSuper, h(async (req, res) => {
+  await rejectSuggestion(Number(req.params.id), who(req));
+  res.json({ ok: true });
+}));
+
 /** "Probar ahora": lee las páginas y dice qué encontraría, sin guardar nada. */
 r.post('/auto-results/test', requireSuper, h(async (req, res) => {
   const only = Array.isArray(req.body?.only) && req.body.only.length ? req.body.only.map(String) : null;
@@ -1042,7 +1054,7 @@ r.get('/snapshot', h(async (req, res) => {
   };
   const sug = (await q(
     `select s.*, to_char(s.created_at at time zone $3, 'HH12:MI AM') as at from result_suggestions s
-      where s.business_date = $1 and not exists (select 1 from daily_results d where d.consortium_id = $2
+      where s.business_date = $1 and s.status <> 'rejected' and not exists (select 1 from daily_results d where d.consortium_id = $2
             and d.business_date = s.business_date and d.lottery_id = s.lottery_id and d.b1 is not null)`, [dates.today, cid, TZ],
   )).rows;
   out.resultSuggestions = sug.map(sugRow);

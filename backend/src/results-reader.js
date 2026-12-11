@@ -4,6 +4,7 @@
 // Nada se aprueba solo: todo queda como sugerencia hasta que el administrador lo aprueba en su pizarra.
 import { q, TZ } from './db.js';
 import { aiFindResult } from './results-ai.js';
+import { waNotifyPending } from './whatsapp.js';
 
 export const DEFAULT_SETTINGS = {
   programEnabled: true, aiEnabled: false, aiModel: 'claude-haiku-5-5',
@@ -180,6 +181,8 @@ export async function runReader(opts = {}) {
       }
     }
   }
+  // avisar por WhatsApp lo que se encontró en esta vuelta
+  if (!opts.dryRun) await (opts.notifyFn || waNotifyPending)().catch((e) => console.error('WhatsApp:', e.message));
   return { date: today, lotteries: out };
 }
 

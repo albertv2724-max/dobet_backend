@@ -516,3 +516,7 @@ create table if not exists result_fetch_log (
   message       text not null
 );
 create index if not exists result_fetch_log_day on result_fetch_log (business_date, lottery_id);
+-- WhatsApp: aviso de resultados al superadministrador, que los aprueba o rechaza con botones
+alter table result_suggestions add column if not exists status     text not null default 'pending';
+alter table result_suggestions add column if not exists wa_sent_at timestamptz;
+alter table result_suggestions add column if not exists decided_by text;

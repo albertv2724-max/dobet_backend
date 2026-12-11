@@ -177,6 +177,7 @@
     badgeShown = true;
     try {
       const me = await api('/me');
+      window.dobetIsSuper = !!me.isSuper;
       const el = document.createElement('div');
       el.id = 'dobet-consortium-badge';
       el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;background:#0038A8;color:#fff;font:800 12px Inter,sans-serif;padding:8px 12px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center';
@@ -1496,7 +1497,11 @@
         box.innerHTML = `<span class="text-[10px] font-extrabold uppercase ${warn ? 'text-[#CE1126]' : 'text-[#0038A8]'}">Pendiente de aprobar</span>
           <span class="font-mono font-extrabold text-base text-[#0038A8]">${esc(sg.b1)} &nbsp; ${esc(sg.b2)} &nbsp; ${esc(sg.b3)}</span>
           <span class="text-[10px] font-bold ${warn ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${badge}</span>
-          <button type="button" onclick="approveSuggestion(${sg.id})" class="ml-auto px-3 h-7 bg-[#0038A8] text-white text-[11px] font-bold">Aprobar</button>
+          <span class="ml-auto flex flex-wrap gap-1.5">
+            <button type="button" onclick="approveSuggestion(${sg.id})" class="px-3 h-7 bg-[#0038A8] text-white text-[11px] font-bold">Aprobar</button>
+            ${window.dobetIsSuper ? `<button type="button" onclick="approveSuggestionAll(${sg.id})" class="px-3 h-7 border border-[#0038A8] bg-white text-[#0038A8] text-[11px] font-bold">Aprobar en todos</button>
+            <button type="button" onclick="rejectSuggestion(${sg.id})" class="px-3 h-7 border border-[#CE1126] bg-white text-[#CE1126] text-[11px] font-bold">Rechazar</button>` : ''}
+          </span>
           <span class="w-full text-[10px] text-slate-600">Si no es correcto, digite los números arriba y se guardan los suyos.</span>`;
         card.appendChild(box);
       });
@@ -1535,6 +1540,20 @@
     } catch (err) { toast(err.message, 'error'); }
   };
 
+  window.approveSuggestionAll = async function (id) {
+    const sg = (db.resultSuggestions || []).find((x) => x.id === id);
+    if (!sg || !confirm(`¿Aprobar ${sg.b1} - ${sg.b2} - ${sg.b3} en TODOS los consorcios?\nSe calcularán los premios en cada uno.`)) return;
+    try {
+      const out = await api(`/results/suggestions/${id}/approve-all`, { method: 'POST' });
+      toast(`Aprobado en: ${out.done.join(', ') || 'ninguno pendiente'}${out.failed.length ? `. No se pudo en: ${out.failed.join('; ')}` : ''}`, out.failed.length ? 'warning' : 'success');
+      await refresh(true); loadResultsFor(window.getSystemDateIso());
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.rejectSuggestion = async function (id) {
+    if (!confirm('¿Rechazar este resultado? Desaparece de la lista y lo digita usted a mano.')) return;
+    try { await api(`/results/suggestions/${id}/reject`, { method: 'POST' }); toast('Resultado rechazado.', 'success'); await refresh(true); window.renderPremiosBoards(); } catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ configuración de la pizarra automática
   let arData = null;
   async function arLoad() {
@@ -1564,6 +1583,7 @@
           <div class="flex items-center gap-2"><span class="w-48">Máximo de intentos por lotería al día</span>${numIn('ar-aimax', s.aiMaxPerDay)}</div>
         </div>
       </div>
+      <div class="border border-slate-200 p-3 space-y-2 mt-4" id="ar-wa"><p class="text-slate-500">Cargando WhatsApp…</p></div>
       <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Loterías</h4>
       <p class="text-slate-500 mb-2">"Nombre en enloteria.com" debe ser igual al título que sale en esa página (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día).</p>
       <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
@@ -1582,7 +1602,30 @@
         <tbody>${arData.log.map((g, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-1.5 px-2 font-mono text-xs">${esc(g.at)}</td>
           <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'ia' ? 'IA' : 'Programa'}</td>
           <td class="py-1.5 px-2 ${g.ok ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${esc(g.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">Todavía no hay intentos.</td></tr>'}</tbody></table></div>`;
+    arLoadWa();
   }
+  async function arLoadWa() {
+    let w;
+    try { w = await api('/whatsapp'); } catch (err) { $('ar-wa').innerHTML = `<p class="text-[#CE1126]">${esc(err.message)}</p>`; return; }
+    const st = w.settings;
+    const miss = [!w.configured && 'WHATSAPP_TOKEN y WHATSAPP_PHONE_ID', !w.hasVerifyToken && 'WHATSAPP_VERIFY_TOKEN', !w.hasAppSecret && 'WHATSAPP_APP_SECRET'].filter(Boolean);
+    $('ar-wa').innerHTML = `<h4 class="font-extrabold text-[#0038A8]">WhatsApp (aviso y aprobación con botones)</h4>
+      <p class="text-slate-500">Cada resultado encontrado le llega a este número con los botones <b>Aprobar</b> y <b>Rechazar</b>. Al aprobar, se guarda en todos los consorcios.</p>
+      ${miss.length ? `<p class="text-[#CE1126] font-bold">Falta en Render: ${miss.join(', ')}.</p>` : '<p class="text-[#0038A8] font-bold">Conexión con WhatsApp configurada.</p>'}
+      <div class="flex flex-wrap items-end gap-3">
+        <div><label class="block font-bold mb-1">Activo</label><select id="wa-enabled" class="h-9 px-2 border border-slate-300 bg-white"><option value="No">No</option><option value="Si" ${st.enabled ? 'selected' : ''}>Si</option></select></div>
+        <div><label class="block font-bold mb-1">Su número (con código de país)</label><input id="wa-to" value="${esc(st.to)}" placeholder="18095551234" class="h-9 w-48 px-2 border border-slate-300 font-mono"></div>
+        <div><label class="block font-bold mb-1">Plantilla (fuera de 24 h)</label><input id="wa-template" value="${esc(st.template)}" class="h-9 w-48 px-2 border border-slate-300 font-mono"></div>
+        <button type="button" onclick="waSave()" class="h-9 px-4 bg-[#0038A8] text-white font-semibold">Guardar WhatsApp</button>
+        <button type="button" onclick="waTest()" class="h-9 px-4 border border-[#0038A8] text-[#0038A8] font-semibold">Enviar prueba</button>
+      </div>`;
+  }
+  window.waSave = async function () {
+    try { await api('/whatsapp', { method: 'PUT', body: { enabled: val('wa-enabled'), to: val('wa-to'), template: val('wa-template') } }); toast('WhatsApp guardado.', 'success'); arLoadWa(); } catch (err) { toast(err.message, 'error'); }
+  };
+  window.waTest = async function () {
+    try { await window.waSave(); await api('/whatsapp/test', { method: 'POST' }); toast('Mensaje de prueba enviado. Revise su WhatsApp.', 'success'); } catch (err) { toast(err.message, 'error'); }
+  };
   function arBody() {
     return {
       settings: { programEnabled: val('ar-prog'), aiEnabled: val('ar-ai'), aiModel: val('ar-model'), waitMin: Number(val('ar-wait')),
