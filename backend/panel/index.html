@@ -406,7 +406,7 @@
 
             <!-- Pizarra Rápida de Premios en Inicio -->
             <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                <div class="bg-[#1a6fd1] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div class="bg-[#0038A8] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2.5">
                         <h3 class="text-sm font-extrabold tracking-wide">Premios</h3>
                         <div class="flex items-center gap-1.5">
@@ -1897,13 +1897,14 @@
 
         <!-- 10. MONITOR (VENTAS BRUTAS + SUB-TOTALES POR GRUPO) -->
         <section id="sec-monitor" class="subpage-view hidden bg-white rounded-2xl border border-slate-200 overflow-hidden text-xs">
-            <div class="p-3 bg-slate-50 border-b flex flex-wrap gap-1.5">
-                <button type="button" onclick="setMonitorTab('resumen')" id="mtab-resumen" class="mon-tab-btn px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-extrabold">Resumen Ventas</button>
-                <button type="button" onclick="setMonitorTab('top')" id="mtab-top" class="mon-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Más Vendidos</button>
-                <button type="button" onclick="setMonitorTab('filtrado')" id="mtab-filtrado" class="mon-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Más Vendidos (Filtrado)</button>
-                <button type="button" onclick="setMonitorTab('disponible')" id="mtab-disponible" class="mon-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold">Más Vendidos (Disponible)</button>
+            <div class="p-3 bg-[#0038A8] border-b flex flex-wrap gap-1.5">
+                <button type="button" onclick="setMonitorTab('resumen')" id="mtab-resumen" class="mon-tab-btn px-3 py-1.5 rounded bg-white border border-[#0038A8] text-[#CE1126] font-extrabold">Resumen Ventas</button>
+                <button type="button" onclick="setMonitorTab('top')" id="mtab-top" class="mon-tab-btn px-3 py-1.5 rounded bg-[#0038A8] text-white font-bold">Más Vendidos</button>
+                <button type="button" onclick="setMonitorTab('filtrado')" id="mtab-filtrado" class="mon-tab-btn px-3 py-1.5 rounded bg-[#0038A8] text-white font-bold">Más Vendidos (Filtrado)</button>
+                <button type="button" onclick="setMonitorTab('disponible')" id="mtab-disponible" class="mon-tab-btn px-3 py-1.5 rounded bg-[#0038A8] text-white font-bold">Más Vendidos (Disponible)</button>
             </div>
-            <div class="p-3 border-b grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+            <div class="p-3 border-b grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
+                <div><label class="block font-bold mb-1">Fecha</label><input type="date" id="mon-filter-date" onchange="renderMonitoreoSections()" class="w-full px-2.5 py-1.5 rounded border bg-slate-50 font-bold font-mono"></div>
                 <div><label class="block font-bold mb-1">Grupo</label><select id="mon-filter-group" onchange="renderMonitoreoSections()" class="w-full px-2.5 py-1.5 rounded border bg-slate-50 font-bold"></select></div>
                 <div><label class="block font-bold mb-1">Banca</label><select id="mon-filter-banca" onchange="renderMonitoreoSections()" class="w-full px-2.5 py-1.5 rounded border bg-slate-50 font-bold"></select></div>
                 <div><label class="block font-bold mb-1">Lotería</label><select id="mon-filter-lotto" onchange="renderMonitoreoSections()" class="w-full px-2.5 py-1.5 rounded border bg-slate-50 font-bold"></select></div>
@@ -4073,10 +4074,10 @@
         function setMonitorTab(tab) {
             monitorTab = tab;
             document.querySelectorAll('.mon-tab-btn').forEach(btn => {
-                btn.className = 'mon-tab-btn px-3 py-1.5 rounded bg-slate-200 text-slate-700 font-bold';
+                btn.className = 'mon-tab-btn px-3 py-1.5 rounded bg-[#0038A8] text-white font-bold border border-white/40';
             });
             const el = document.getElementById(`mtab-${tab}`);
-            if (el) el.className = 'mon-tab-btn px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-extrabold';
+            if (el) el.className = 'mon-tab-btn px-3 py-1.5 rounded bg-white border border-white text-[#CE1126] font-extrabold';
             renderMonitoreoSections();
         }
 

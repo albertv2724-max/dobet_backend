@@ -797,6 +797,25 @@ const hhmm12 = (t) => {
   return `${String(h24 % 12 || 12).padStart(2, '0')}:${String(m).padStart(2, '0')}${ap}`;
 };
 
+/** Jugadas de un día para el Monitor (mismo formato que los tickets del snapshot). */
+r.get('/monitor/tickets', h(async (req, res) => {
+  const date = req.query.date ? isoDate(req.query.date, 'fecha') : await businessDate();
+  const rows = (await q(
+    `select t.serial, t.status, t.banca_id, p.lottery_id, p.number, p.play_type, p.amount, p.prize,
+            to_char(t.created_at at time zone $3, 'HH12:MI AM') as at, b.code as banca_code, l.name as lottery_name
+       from tickets t join ticket_plays p on p.ticket_id = t.id join bancas b on b.id = t.banca_id join lotteries l on l.id = p.lottery_id
+      where t.business_date = $1 and b.consortium_id = $2
+      order by t.id desc, p.id limit 30000`, [date, req.cid, TZ],
+  )).rows;
+  const LBL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta' };
+  res.json({ date, tickets: rows.map((p) => ({
+    serial: p.serial, isYesterday: false, bancaId: String(p.banca_id), bancaCode: p.banca_code,
+    lotteryId: p.lottery_id, lotteryName: p.lottery_name, number: p.number, type: LBL[p.play_type] || p.play_type,
+    amount: Number(p.amount), won: p.status === 'void' ? 0 : Number(p.prize),
+    status: p.status === 'void' ? 'Anulado' : p.status === 'paid' ? 'Pagado' : 'Válido', time: p.at,
+  })) });
+}));
+
 r.get('/snapshot', h(async (req, res) => {
   const cid = req.cid;
   const dates = (await q(

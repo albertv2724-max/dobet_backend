@@ -1446,6 +1446,73 @@
   const origToday = window.resetBoardDateToToday;
   window.resetBoardDateToToday = function () { origToday(); loadResultsFor(selectedBoardDateIso); };
 
+  // ------------------------------------------------------------------ pizarra de premios (inicio)
+  // Colores: con números = azul; abierta = azul; no ha abierto / cerrada / no juega hoy = rojo.
+  // Los números digitados se quedan todo el día; a las 12:00 AM cambia la fecha y la pizarra empieza en blanco.
+  const origBoards = window.renderPremiosBoards;
+  window.renderPremiosBoards = function () {
+    origBoards();
+    const tb = $('home-premios-tbody');
+    if (!tb) return;
+    const todayIso = window.getSystemDateIso();
+    const sel = selectedBoardDateIso || todayIso;
+    const isToday = sel === todayIso;
+    const dmy = window.formatIsoToDmy(sel);
+    const dayMap = db.dailyResults[dmy] || db.dailyResults[sel] || {};
+    const now = window.getMasterDateObject ? window.getMasterDateObject() : new Date();
+    const hm = now.getHours() * 60 + now.getMinutes();
+    const mins = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    tb.innerHTML = db.lotteries.filter((l) => l.active !== false).map((l, i) => {
+      const r = dayMap[l.id];
+      const has = r && (r.b1 || r.b2 || r.b3);
+      let txt; let red = false;
+      if (has) txt = `${esc(r.b1 || '--')} &nbsp; ${esc(r.b2 || '--')} &nbsp; ${esc(r.b3 || '--')}`;
+      else if (!isToday) { txt = 'Sin resultado'; red = true; }
+      else if (l.playsToday === false) { txt = 'No juega hoy'; red = true; }
+      else if (l.open) txt = 'Abierta';
+      else { const o = mins(l.openTime); red = true; txt = o !== null && hm < o ? 'No ha abierto' : 'Cerrada'; }
+      const c = red ? 'text-[#CE1126]' : 'text-[#0038A8]';
+      return `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'}">
+          <td class="py-2.5 px-3 border-r border-slate-200 ${c} font-bold">${esc(l.name)}</td>
+          <td class="py-2.5 px-3 border-r border-slate-200 ${c} ${has ? 'font-mono font-extrabold text-base' : 'font-semibold'}">${txt}</td>
+          <td class="py-2.5 px-3 font-mono ${c}">${esc(l.closeTime)}</td></tr>`;
+    }).join('');
+  };
+  // Al abrir el panel se cargan los números del día desde el servidor
+  setTimeout(() => { try { loadResultsFor(selectedBoardDateIso || window.getSystemDateIso()); } catch { /* sin sesión */ } }, 1500);
+  let lastBoardDay = null;
+  // Cada minuto se repinta para que "Abierta" pase a "Cerrada" a su hora, y a las 12:00 AM empiece el día nuevo
+  setInterval(() => {
+    const today = window.getSystemDateIso();
+    if (selectedBoardDateIso && selectedBoardDateIso !== today && lastBoardDay && lastBoardDay !== today) {
+      selectedBoardDateIso = today;
+      loadResultsFor(today);
+    }
+    lastBoardDay = today;
+    window.renderPremiosBoards();
+  }, 60000);
+
+  // ------------------------------------------------------------------ monitor por fecha
+  const monCache = { date: null, list: [] };
+  const origMonitor = window.renderMonitoreoSections;
+  window.renderMonitoreoSections = function () {
+    const box = $('mon-filter-date');
+    const today = window.getSystemDateIso();
+    if (box && !box.value) box.value = today;
+    const d = box ? box.value : today;
+    if (d === today) return origMonitor();
+    if (monCache.date !== d) {
+      api(`/monitor/tickets?date=${d}`).then((out) => {
+        monCache.date = d; monCache.list = out.tickets;
+        window.renderMonitoreoSections();
+      }).catch((err) => toast(err.message, 'error'));
+      return;
+    }
+    const saved = db.tickets;
+    db.tickets = monCache.list;
+    try { origMonitor(); } finally { db.tickets = saved; }
+  };
+
   // ------------------------------------------------------------------ tickets y monitoreo
   window.tVoid = async function (serial) {
     if (!confirm(`¿Anular el ticket ${serial}?`)) return;
