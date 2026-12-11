@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireTerminal, guardedLogin } from '../auth.js';
 import { sendRecharge } from '../recharge-provider.js';
+import { deviceCode } from '../device-code.js';
 import {
   h, bad, forbidden, notFound, str, isoDate, digits, num, playTypeOf, verify, randomDigits,
 } from '../util.js';
@@ -39,12 +40,16 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   if (!row.active || !row.banca_active || !row.group_active || !row.consortium_active) throw forbidden('Terminal desactivada');
 
   if (!row.device_id) {
-    // Primer uso: se exige el Código de Validación generado por el administrador
-    if (!pairCode || !row.pair_code || pairCode !== row.pair_code) {
-      throw forbidden('Esta terminal aún no está enlazada. Ingrese el Código de Validación que le dio el administrador.');
+    // Primer uso: la oficina tiene que haber autorizado el Código de Validación de ESTE teléfono.
+    // (Las APK viejas todavía pueden enlazar con el código que generaba el administrador.)
+    const code = deviceCode(deviceId);
+    const okNew = row.device_auth && row.device_auth === code;
+    const okOld = pairCode && row.pair_code && pairCode === row.pair_code;
+    if (!okNew && !okOld) {
+      throw forbidden(`Este teléfono no está autorizado para esta terminal. Envíe a la oficina su Código de Validación: ${code}`);
     }
     await q(
-      'update terminals set device_id = $2, device_bound_at = now(), pair_code = null where id = $1',
+      'update terminals set device_id = $2, device_bound_at = now(), pair_code = null, device_auth = null where id = $1',
       [row.id, deviceId],
     );
     await audit(`terminal:${row.cashier}`, 'terminal.bind', { deviceId }, undefined, row.consortium_id);
@@ -55,6 +60,22 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   await q('update terminals set last_login = now(), last_ping = now() where id = $1', [row.id]);
   const hours = Number(process.env.TERMINAL_TOKEN_HOURS) || 16;
   res.json({ token: sign({ typ: 'terminal', sub: row.id, did: deviceId }, `${hours}h`) });
+}));
+
+// ---------------------------------------------------------------- actualización de la app
+const updateLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Demasiados intentos. Espere unos minutos.' } });
+export const APP_UPDATE_DEFAULTS = {
+  code: '', version: '',
+  url: 'https://github.com/albertv2724-max/dobet_backend/releases/latest/download/DObet-POS.apk',
+};
+/** Botón Descargar de la app: con el código de actualización devuelve el enlace de la versión disponible. */
+r.post('/app/update', updateLimiter, h(async (req, res) => {
+  const st = { ...APP_UPDATE_DEFAULTS, ...((await q("select value from app_settings where key = 'app_update'")).rows[0]?.value || {}) };
+  const code = String(req.body?.code || '').trim();
+  if (!st.code) throw forbidden('La oficina todavía no ha puesto un código de actualización');
+  if (!code || code !== st.code) throw forbidden('Código de actualización incorrecto');
+  res.json({ url: st.url, version: st.version || null });
 }));
 
 // ---------------------------------------------------------------- bootstrap

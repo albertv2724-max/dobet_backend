@@ -1174,3 +1174,103 @@ test('WhatsApp: aviso con botones, plantilla, aprobar/rechazar desde el chat y s
     for (const k of ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_APP_SECRET']) delete process.env[k];
   }
 });
+
+test('asistente IA: solo consulta, usa herramientas del consorcio, en el panel y por WhatsApp', async () => {
+  const crypto = await import('node:crypto');
+  const realFetch = globalThis.fetch;
+  const calls = []; const waSent = [];
+  // Claude simulado: primero pide la herramienta de ventas y luego contesta con lo que recibió
+  globalThis.fetch = async (u, init) => {
+    if (String(u).startsWith('https://graph.facebook.com/')) { waSent.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({}) }; }
+    if (!String(u).startsWith('https://api.anthropic.com/')) return realFetch(u, init);
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const last = body.messages[body.messages.length - 1];
+    if (Array.isArray(last.content) && last.content[0]?.type === 'tool_result') {
+      const data = JSON.parse(last.content[0].content);
+      return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: `Vendieron RD$ ${data.total_ventas} en ${data.bancas.length} bancas.` }] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'tu1', name: 'ventas_por_banca', input: {} }] }) };
+  };
+  try {
+    // sin clave: avisa
+    assert.equal((await api('POST', '/api/admin/assistant', { token: S.admin, body: { messages: [{ role: 'user', content: 'hola' }] } })).status, 400);
+    process.env.ANTHROPIC_API_KEY = 'prueba';
+    assert.equal((await api('POST', '/api/admin/assistant', { token: S.admin, body: { messages: [] } })).status, 400);
+
+    const a = await api('POST', '/api/admin/assistant', { token: S.admin, body: { messages: [{ role: 'user', content: '¿Cuánto se vendió hoy?' }] } });
+    assert.equal(a.status, 200);
+    assert.match(a.reply, /Vendieron RD\$ \d/);
+    // las herramientas son solo de consulta
+    const names = calls[0].tools.map((t) => t.name);
+    assert.ok(names.includes('ventas_por_banca') && names.includes('web_search'));
+    assert.ok(!names.some((n) => /aprobar|pagar|anular|guardar|borrar/.test(n)));
+    // el resultado de la herramienta es del consorcio del administrador
+    const toolOut = JSON.parse(calls[1].messages.at(-1).content[0].content);
+    const own = (await q("select code || ' - ' || name as n from bancas where consortium_id = 1")).rows.map((x) => x.n);
+    assert.ok(toolOut.bancas.length > 0 && toolOut.bancas.every((b) => own.includes(b.banca)));
+    const b = await api('POST', '/api/admin/assistant', { token: S.adminB, body: { messages: [{ role: 'user', content: '¿ventas?' }] } });
+    const toolB = JSON.parse(calls.at(-1).messages.at(-1).content[0].content);
+    assert.equal(b.status, 200);
+    assert.ok(toolB.bancas.every((x) => !own.includes(x.banca)));
+
+    // WhatsApp: un texto del superadministrador es una pregunta; contesta por el chat
+    Object.assign(process.env, { WHATSAPP_TOKEN: 't', WHATSAPP_PHONE_ID: '123', WHATSAPP_APP_SECRET: 'secreto' });
+    const raw = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ from: '18095551234', type: 'text', text: { body: '¿Cuánto vendimos hoy?' } }] } }] }] });
+    const sig = `sha256=${crypto.createHmac('sha256', 'secreto').update(raw).digest('hex')}`;
+    const r = await fetch(`${base}/api/whatsapp/webhook`, { method: 'POST', headers: { 'x-hub-signature-256': sig, 'content-type': 'application/json' }, body: raw });
+    assert.equal(r.status, 200);
+    await new Promise((ok) => setTimeout(ok, 600));
+    assert.match(waSent.at(-1).text.body, /Vendieron RD\$/);
+    assert.equal((await q("select count(*)::int as n from assistant_messages where phone = '18095551234'")).rows[0].n, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ['ANTHROPIC_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_APP_SECRET']) delete process.env[k];
+  }
+});
+
+test('APK: código de validación del teléfono autorizado por la oficina y código de actualización', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo APK' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '951', name: 'Banca APK', groupId: g.group.id } });
+  const cashier = nb.terminal.cashier; const password = nb.terminal.initialPassword;
+  const tid = nb.terminal.id;
+  const login = (deviceId) => api('POST', '/api/pos/login', { body: { cashier, password, deviceId } });
+
+  // el código es el mismo cada vez para el mismo teléfono y tiene formato XXXX-XXXX
+  const code = deviceCode('telefono-AAA-111');
+  assert.match(code, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+  assert.equal(deviceCode('telefono-AAA-111'), code);
+  assert.notEqual(deviceCode('telefono-BBB-222'), code);
+
+  // sin autorización: no entra y el error le dice qué código mandar
+  const no = await login('telefono-AAA-111');
+  assert.equal(no.status, 403);
+  assert.match(no.body.error, new RegExp(code));
+
+  // la oficina autoriza ese código (otro consorcio no puede)
+  assert.equal((await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.adminB, body: { code } })).status, 404);
+  assert.equal((await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.admin, body: { code: '12' } })).status, 400);
+  assert.equal((await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.admin, body: { code: code.toLowerCase().replace('-', ' ') } })).status, 200);
+  // otro teléfono con el mismo usuario y clave no entra
+  assert.equal((await login('telefono-BBB-222')).status, 403);
+  // el autorizado sí, y queda enlazado
+  assert.equal((await login('telefono-AAA-111')).status, 200);
+  assert.equal((await login('telefono-AAA-111')).status, 200);
+  assert.equal((await login('telefono-BBB-222')).status, 403);
+  // cambiar de teléfono: la oficina autoriza el código nuevo y el viejo queda fuera
+  await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.admin, body: { code: deviceCode('telefono-BBB-222') } });
+  assert.equal((await login('telefono-AAA-111')).status, 403);
+  assert.equal((await login('telefono-BBB-222')).status, 200);
+
+  // código de actualización: solo el superadministrador lo pone; la app lo usa para descargar
+  assert.equal((await api('POST', '/api/pos/app/update', { body: { code: 'x' } })).status, 403);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.adminB, body: { code: 'ABC123' } })).status, 403);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'a b' } })).status, 400);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'DOBET2026', version: '1.0.40' } })).status, 200);
+  assert.equal((await api('POST', '/api/pos/app/update', { body: { code: 'MAL' } })).status, 403);
+  const ok = await api('POST', '/api/pos/app/update', { body: { code: 'DOBET2026' } });
+  assert.equal(ok.status, 200);
+  assert.match(ok.url, /^https:\/\/github\.com\/.+\/releases\/latest\/download\/DObet-POS\.apk$/);
+  assert.equal(ok.version, '1.0.40');
+});

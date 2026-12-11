@@ -363,6 +363,10 @@
                             <strong class="block text-slate-900">Cobrador</strong>
                             <span class="text-[10px] text-slate-500">Registro de Responsables</span>
                         </button>
+                        <button type="button" onclick="openSubmenuPage('app-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                            <strong class="block text-slate-900">App POS</strong>
+                            <span class="text-[10px] text-slate-500">Código de actualización</span>
+                        </button>
                         <button type="button" onclick="openSubmenuPage('pizarra-auto')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Pizarra Automática</strong>
                             <span class="text-[10px] text-slate-500">Programa e IA</span>
@@ -1214,12 +1218,12 @@
                                 <span class="text-[10px] font-mono text-slate-500">Pegue aquí el código generado por la app Android</span>
                             </div>
                             <div class="flex flex-wrap gap-2">
-                                <input type="text" id="edit-term-paircode" placeholder="Ej. DOBET-A1B2-C3D4" class="flex-1 min-w-[200px] px-3 py-2 rounded-lg border-2 border-[#0038A8] bg-white font-mono font-extrabold text-sm text-slate-900 uppercase">
+                                <input type="text" id="edit-term-paircode" placeholder="Código del teléfono, ej. AB3D-7KMP" class="flex-1 min-w-[200px] px-3 py-2 rounded-lg border-2 border-[#0038A8] bg-white font-mono font-extrabold text-sm text-slate-900 uppercase">
                                 <button type="button" onclick="copyEditTermValidationCode()" class="px-4 py-2 rounded-lg bg-[#2c7bc0] hover:bg-[#1a5f9c] text-white font-extrabold">
                                     Copiar
                                 </button>
-                                <button type="button" onclick="detectApkImeiValidationCode()" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold">
-                                    <i class="fa-brands fa-android mr-1"></i> Detectar APK
+                                <button type="button" onclick="detectApkImeiValidationCode()" class="px-3 py-2 rounded-lg bg-[#0038A8] hover:bg-[#002a80] text-white font-extrabold">
+                                    <i class="fa-brands fa-android mr-1"></i> Autorizar teléfono
                                 </button>
                             </div>
                         </div>
@@ -2100,6 +2104,23 @@
                     </div>
                 </div>
                 <div id="ar-body"><p class="py-6 text-center text-slate-500">Cargando…</p></div>
+            </div>
+        </section>
+
+        <section id="sec-app-pos" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 max-w-2xl">
+                <h2 class="text-xl font-semibold text-[#CE1126]">App POS</h2>
+                <p class="text-slate-500 mb-3">En la app, el botón <b>⚙ → Descargar actualización</b> pide este código. Cada vez que se hace merge de un cambio en la app se publica la versión nueva en el enlace.</p>
+                <div class="grid grid-cols-[170px_minmax(0,1fr)] gap-2 items-center">
+                    <label class="font-bold">Código de actualización</label><input id="ap-code" maxlength="20" class="w-full h-10 px-3 border border-slate-300 font-mono" placeholder="Ej. DOBET2026">
+                    <label class="font-bold">Versión disponible</label><input id="ap-version" maxlength="20" class="w-full h-10 px-3 border border-slate-300 font-mono" placeholder="Ej. 1.0.45 (opcional)">
+                    <label class="font-bold">Enlace de descarga</label><input id="ap-url" class="w-full h-10 px-3 border border-slate-300 font-mono">
+                </div>
+                <p class="text-slate-500 mt-2">Si deja el código vacío, nadie puede descargar desde la app.</p>
+                <div class="mt-4 flex gap-2">
+                    <button type="button" onclick="apSave()" class="h-10 px-6 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                    <button type="button" onclick="goHomeMenu()" class="h-10 px-6 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
             </div>
         </section>
 
@@ -3080,6 +3101,7 @@
                 'supervisores': ['Administrativo', 'Supervisores'],
                 'recargas': ['Administrativo', 'Recargas'],
                 'pizarra-auto': ['Administrativo', 'Pizarra Automática'],
+                'app-pos': ['Administrativo', 'App POS'],
                 'monitorear-balance': ['Administrativo', 'Monitorear Balance'],
                 'registrar-movimiento': ['Administrativo', 'Registrar Movimiento'],
                 'tipos-gastos': ['Administrativo', 'Tipos de Gastos'],

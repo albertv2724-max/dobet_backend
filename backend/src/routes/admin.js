@@ -8,6 +8,9 @@ import { runReader, getSettings as getAutoSettings, SOURCE_URLS } from '../resul
 import { providerNames } from '../recharge-provider.js';
 import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
+import { askAssistant } from '../assistant.js';
+import { normCode } from '../device-code.js';
+import { APP_UPDATE_DEFAULTS } from './pos.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -402,6 +405,20 @@ r.post('/terminals/:id/pair-code', h(async (req, res) => {
   res.json({ pairCode: code });
 }));
 
+/** Autoriza el teléfono cuyo Código de Validación mandó el encargado. El teléfono anterior queda fuera. */
+r.post('/terminals/:id/authorize-device', h(async (req, res) => {
+  const code = normCode(req.body?.code);
+  if (!/^[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(code)) throw bad('Código de validación inválido (8 letras y números, por ejemplo AB3D-7KMP)');
+  const row = (await q(
+    `update terminals set device_auth = $2, device_auth_at = now(), device_id = null, device_bound_at = null, pair_code = null
+      where id = $1 returning id, cashier`,
+    [await own('terminals', req.params.id, req.cid), code],
+  )).rows[0];
+  if (!row) throw notFound();
+  await audit(who(req), 'terminal.authorize_device', { id: row.id, code }, undefined, req.cid);
+  res.json({ ok: true, code });
+}));
+
 r.post('/terminals/:id/unbind', h(async (req, res) => {
   const row = (await q(
     'update terminals set device_id = null, device_bound_at = null where id = $1 returning id',
@@ -634,6 +651,38 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
   await audit(who(req), 'auto_results.config', { settings: !!b.settings, lotteries: (b.lotteries || []).length }, undefined, req.cid);
   res.json({ ok: true });
 }));
+/** Asistente de IA (solo consultas). */
+const assistantLimiter = rateLimit({ windowMs: 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Demasiadas preguntas seguidas. Espere un minuto.' } });
+r.post('/assistant', assistantLimiter, h(async (req, res) => {
+  const msgs = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const history = msgs.filter((m) => ['user', 'assistant'].includes(m.role) && String(m.content || '').trim())
+    .map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
+  if (!history.length || history[history.length - 1].role !== 'user') throw bad('Escriba su pregunta');
+  const st = await getAutoSettings();
+  try {
+    const reply = await askAssistant(history, { cid: req.cid, isSuper: !!req.admin.is_super, branchBalances }, { model: st.aiModel });
+    res.json({ reply });
+  } catch (e) { throw bad(e.message); }
+}));
+
+/** Actualización de la APK: código que piden las terminales para descargar la versión nueva. */
+r.get('/app-update', requireSuper, h(async (_req, res) => {
+  const st = { ...APP_UPDATE_DEFAULTS, ...((await q("select value from app_settings where key = 'app_update'")).rows[0]?.value || {}) };
+  res.json({ settings: st });
+}));
+r.put('/app-update', requireSuper, h(async (req, res) => {
+  const b = req.body || {};
+  const code = String(b.code ?? '').trim();
+  if (code && !/^[0-9A-Za-z]{4,20}$/.test(code)) throw bad('El código de actualización debe tener de 4 a 20 letras o números');
+  const url = String(b.url || APP_UPDATE_DEFAULTS.url).trim();
+  if (!/^https:\/\/[^\s]+$/.test(url)) throw bad('El enlace debe empezar con https://');
+  const next = { code, version: String(b.version || '').slice(0, 20), url };
+  await q(`insert into app_settings (key, value) values ('app_update', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
+  await audit(who(req), 'app_update.config', { version: next.version }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+
 /** WhatsApp del superadministrador. */
 r.get('/whatsapp', requireSuper, h(async (_req, res) => {
   res.json({ settings: await waSettings(), configured: waConfigured(),
@@ -1004,7 +1053,8 @@ r.get('/snapshot', h(async (req, res) => {
       const perms = t.perms || {};
       return {
         id: termPageId(t), sid: t.id, bancaId: String(t.banca_id), name: t.name, cashier: t.cashier, password: '',
-        pairCode: t.pair_code || (t.device_id ? 'ENLAZADO' : 'SIN CÓDIGO'), rawPair: t.pair_code || '', bound: !!t.device_id,
+        pairCode: t.pair_code || (t.device_id ? 'ENLAZADO' : t.device_auth ? `AUTORIZADO ${t.device_auth}` : 'SIN AUTORIZAR'), rawPair: t.pair_code || '', bound: !!t.device_id,
+        deviceAuth: t.device_auth || '',
         online: t.active && b.active !== false,
         hasLoggedInToday: !!t.logged_today, loginTimeStr: t.logged_today ? t.login_str : null,
         lastPingTs: t.last_ping ? new Date(t.last_ping).getTime() : null,
@@ -2283,3 +2333,5 @@ r.post('/consortiums/:id/admins', requireSuper, h(async (req, res) => {
 }));
 
 export default r;
+
+export { branchBalances };
