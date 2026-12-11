@@ -392,4 +392,19 @@ export const REPORTS = {
       });
     },
   },
+  'recargas': {
+    title: 'Reporte de Recargas', filters: ['range', 'group', 'banca'],
+    columns: [text('Fecha', 'date'), text('Sucursal', 'banca'), text('Compañía', 'operator'), text('Teléfono', 'phone'), money('Monto', 'amount'), money('Comisión', 'commission'), money('Neto', 'net'), text('Estatus', 'status')],
+    totals: ['amount', 'commission', 'net'],
+    sql: `select to_char(r.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as date, b.code || ' - ' || b.name as banca, o.name as operator,
+                 r.phone, r.amount, r.commission, r.status
+            from recharges r join bancas b on b.id = r.banca_id join groups g on g.id = b.group_id join recharge_operators o on o.id = r.operator_id
+           where r.consortium_id = $1 and r.business_date between $2 and $3 ${BANCA_FILTER()}
+           order by r.id desc limit 5000`,
+    map: (x) => {
+      const ok = ['pending', 'done'].includes(x.status);
+      return { date: x.date, banca: x.banca, operator: x.operator, phone: x.phone, amount: ok ? +x.amount : 0, commission: ok ? +x.commission : 0,
+        net: ok ? x.amount - x.commission : 0, status: { pending: 'Pendiente', done: 'Aplicada', failed: 'Fallida', void: 'Anulada' }[x.status] };
+    },
+  },
 };

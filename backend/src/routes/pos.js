@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireTerminal, guardedLogin } from '../auth.js';
+import { sendRecharge } from '../recharge-provider.js';
 import {
   h, bad, forbidden, notFound, str, isoDate, digits, num, playTypeOf, verify, randomDigits,
 } from '../util.js';
@@ -67,9 +68,11 @@ r.get('/bootstrap', requireTerminal, h(async (req, res) => {
       order by l.sort, lottery_close_today(l, $1)`,
     [TZ],
   )).rows;
+  const k = (await q('select recharges_enabled from consortiums where id = $1', [t.consortium_id])).rows[0];
   res.json({
     serverTime: new Date().toISOString(),
     businessDate: await businessDate(),
+    recharges: !!k?.recharges_enabled,
     terminal: {
       id: t.id, name: t.name, terminalNo: t.terminal_no, cashier: t.cashier,
       printerType: t.printer_type,
@@ -83,6 +86,62 @@ r.get('/bootstrap', requireTerminal, h(async (req, res) => {
       id: l.id, name: l.name, abbr: l.abbr, closeTime: l.close_time, open: l.open, onlyType: l.product_unique,
     })),
   });
+}));
+
+// ---------------------------------------------------------------- recargas
+const R_STATUS = { pending: 'Pendiente', done: 'Aplicada', failed: 'Fallida', void: 'Anulada' };
+const rechargeOut = (x) => ({ id: Number(x.id), operator: x.operator, phone: x.phone, amount: Number(x.amount), status: x.status,
+  statusLabel: R_STATUS[x.status], printedAt: x.printed_at, ref: x.provider_ref || null });
+
+r.get('/recharges/operators', requireTerminal, h(async (req, res) => {
+  const k = (await q('select recharges_enabled from consortiums where id = $1', [req.terminal.consortium_id])).rows[0];
+  const ops = k?.recharges_enabled
+    ? (await q('select id, name, min_amount, max_amount from recharge_operators where consortium_id = $1 and active order by name', [req.terminal.consortium_id])).rows
+    : [];
+  res.json({ enabled: !!k?.recharges_enabled, operators: ops.map((o) => ({ id: o.id, name: o.name, min: Number(o.min_amount), max: Number(o.max_amount) })) });
+}));
+
+r.post('/recharges', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const k = (await q('select recharges_enabled, recharge_provider from consortiums where id = $1', [t.consortium_id])).rows[0];
+  if (!k?.recharges_enabled) throw bad('Las recargas no están activadas');
+  const op = (await q('select * from recharge_operators where id = $1 and consortium_id = $2 and active', [Number(req.body.operatorId), t.consortium_id])).rows[0];
+  if (!op) throw bad('Seleccione la compañía');
+  const phone = String(req.body.phone || '').replace(/\D/g, '');
+  if (!/^(809|829|849)\d{7}$/.test(phone)) throw bad('Número de teléfono inválido (809, 829 o 849 y 7 dígitos)');
+  const amount = num(req.body.amount, 'monto', { min: Number(op.min_amount), max: Number(op.max_amount) });
+  const clientRef = req.body.clientRef ? String(req.body.clientRef).slice(0, 64) : null;
+  if (clientRef) {
+    const dup = (await q(
+      `select r.*, o.name as operator, to_char(r.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as printed_at
+         from recharges r join recharge_operators o on o.id = r.operator_id where r.terminal_id = $1 and r.client_ref = $2`, [t.id, clientRef],
+    )).rows[0];
+    if (dup) return res.status(201).json({ recharge: rechargeOut(dup) });
+  }
+  const commission = Math.round(amount * Number(op.commission_pct)) / 100;
+  const row = (await q(
+    `insert into recharges (consortium_id, banca_id, terminal_id, operator_id, business_date, phone, amount, commission, provider, client_ref)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+    [t.consortium_id, t.banca_id, t.id, op.id, await businessDate(), phone, amount, commission, k.recharge_provider, clientRef],
+  )).rows[0];
+  const sent = await sendRecharge(k.recharge_provider, { id: row.id, operator: op.name, phone, amount });
+  const upd = (await q(
+    `update recharges set status = $2, provider_ref = $3, note = $4, updated_at = now() where id = $1
+     returning *, to_char(created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as printed_at`,
+    [row.id, sent.status, sent.ref, sent.note || null],
+  )).rows[0];
+  await audit(`terminal:${t.cashier}`, 'recharge.create', { id: row.id, amount, operator: op.name }, undefined, t.consortium_id);
+  res.status(201).json({ recharge: rechargeOut({ ...upd, operator: op.name }) });
+}));
+
+r.get('/recharges', requireTerminal, h(async (req, res) => {
+  const rows = (await q(
+    `select r.*, o.name as operator, to_char(r.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as printed_at
+       from recharges r join recharge_operators o on o.id = r.operator_id
+      where r.terminal_id = $1 and r.business_date = $2 order by r.id desc limit 200`,
+    [req.terminal.id, await businessDate()],
+  )).rows;
+  res.json({ recharges: rows.map(rechargeOut) });
 }));
 
 r.post('/ping', requireTerminal, h(async (req, res) => {

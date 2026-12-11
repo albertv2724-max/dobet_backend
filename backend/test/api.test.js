@@ -867,9 +867,9 @@ test('cuentas contables: catálogo básico, crear, editar y asignar a un respons
   assert.equal((await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
 });
 
-test('reportes: los 27 reportes corren y respetan el consorcio', async () => {
+test('reportes: los 28 reportes corren y respetan el consorcio', async () => {
   const cat = (await api('GET', '/api/admin/reports/catalog', { token: S.admin })).reports;
-  assert.equal(cat.length, 27);
+  assert.equal(cat.length, 28);
   for (const r of cat) {
     const extra = r.key === 'mayor-general' ? '&account=1101' : '';
     const out = await api('GET', `/api/admin/reports/run/${r.key}?from=${S.today}&to=${S.today}${extra}`, { token: S.admin });
@@ -939,4 +939,53 @@ test('supervisores, reportes multi y balance al corte', async () => {
   assert.equal(bc.totals.balance, Math.round(mb.rows.reduce((a, x) => a + x.balance, 0) * 100) / 100);
   // mayor general: pide cuenta
   assert.equal((await api('GET', `/api/admin/reports/run/mayor-general?from=${S.today}&to=${S.today}`, { token: S.admin })).status, 400);
+});
+
+test('recargas: activar, vender en el POS, balance y cierre en la oficina', async () => {
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Recargas' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '901', name: 'Banca Recargas', groupId: g.group.id } });
+  const pos = (await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-RC901', pairCode: nb.terminal.pairCode },
+  })).token;
+
+  // apagadas por defecto
+  let ops = await api('GET', '/api/pos/recharges/operators', { token: pos });
+  assert.equal(ops.enabled, false);
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: 1, phone: '8095551234', amount: 100 } })).status, 400);
+
+  const cfg = await api('GET', '/api/admin/recharge-settings', { token: S.admin });
+  const claro = cfg.operators.find((o) => o.name === 'Claro');
+  assert.ok(claro);
+  await api('PUT', '/api/admin/recharge-settings', { token: S.admin, body: { enabled: 'Si', operators: [{ id: claro.id, commissionPct: 5, min: 25, max: 2000, active: 'Si' }] } });
+  ops = await api('GET', '/api/pos/recharges/operators', { token: pos });
+  assert.equal(ops.enabled, true);
+
+  // validaciones
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '123', amount: 100 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '8095551234', amount: 10 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '8095551234', amount: 5000 } })).status, 400);
+
+  const rc = await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '809-555-1234', amount: 200, clientRef: 'rc-1' } });
+  assert.equal(rc.status, 201);
+  assert.equal(rc.recharge.status, 'pending');
+  // reintento con el mismo clientRef no duplica
+  const again = await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '8095551234', amount: 200, clientRef: 'rc-1' } });
+  assert.equal(again.recharge.id, rc.recharge.id);
+
+  // balance: Ventas Recargas = 200 − 5% = 190
+  let br = await api('GET', `/api/admin/balance/branches?date=${S.today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].rechargeSales, 190);
+  assert.equal(br.rows[0].balance, 190);
+
+  // la oficina la marca como fallida: sale del balance
+  assert.equal((await api('PUT', `/api/admin/recharges/${rc.recharge.id}`, { token: S.adminB, body: { status: 'failed' } })).status, 400);
+  assert.equal((await api('PUT', `/api/admin/recharges/${rc.recharge.id}`, { token: S.admin, body: { status: 'failed' } })).status, 200);
+  br = await api('GET', `/api/admin/balance/branches?date=${S.today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].rechargeSales, 0);
+  // una cerrada no se puede volver a tocar
+  assert.equal((await api('PUT', `/api/admin/recharges/${rc.recharge.id}`, { token: S.admin, body: { status: 'done' } })).status, 400);
+
+  const list = (await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.admin })).recharges;
+  assert.ok(list.some((x) => x.id === rc.recharge.id && x.status === 'failed'));
+  assert.ok(!(await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.adminB })).recharges.some((x) => x.id === rc.recharge.id));
 });

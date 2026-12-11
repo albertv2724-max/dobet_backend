@@ -694,6 +694,7 @@
     if (key === 'cobrador') window.respBack();
     if (key === 'cuentas-contables') { window.accReset(); accLoad(); }
     if (key === 'supervisores') window.supBack();
+    if (key === 'recargas') rcLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1558,6 +1559,59 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ recargas
+  let rcOps = [];
+  const rcMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  async function rcLoad() {
+    let c;
+    try { c = await api('/recharge-settings'); } catch (err) { return toast(err.message, 'error'); }
+    rcOps = c.operators;
+    $('rc-enabled').value = c.enabled ? 'Si' : 'No';
+    $('rc-provider').innerHTML = c.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    $('rc-provider').value = c.provider;
+    const inp = 'class="w-24 px-2 py-1.5 border border-slate-300 font-mono"';
+    $('rc-ops').innerHTML = rcOps.map((o, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}">
+        <td class="py-2 px-2.5 font-semibold">${esc(o.name)}</td>
+        <td class="py-2 px-2.5"><input type="number" min="0" max="100" step="0.01" id="rc-pct-${o.id}" value="${o.commissionPct}" ${inp}></td>
+        <td class="py-2 px-2.5"><input type="number" min="1" id="rc-min-${o.id}" value="${o.min}" ${inp}></td>
+        <td class="py-2 px-2.5"><input type="number" min="1" id="rc-max-${o.id}" value="${o.max}" ${inp}></td>
+        <td class="py-2 px-2.5 text-center"><input type="checkbox" id="rc-act-${o.id}" ${o.active ? 'checked' : ''} class="accent-[#0038A8]"></td></tr>`).join('');
+    const today = iso(window.getMasterDateObject ? window.getMasterDateObject() : new Date());
+    if (!$('rc-from').value) $('rc-from').value = today;
+    if (!$('rc-to').value) $('rc-to').value = today;
+    rcLoadList();
+  }
+  window.rcSaveSettings = async function () {
+    const body = { enabled: val('rc-enabled'), provider: val('rc-provider'),
+      operators: rcOps.map((o) => ({ id: o.id, commissionPct: Number(val(`rc-pct-${o.id}`)) || 0, min: Number(val(`rc-min-${o.id}`)) || 1,
+        max: Number(val(`rc-max-${o.id}`)) || 1, active: $(`rc-act-${o.id}`).checked ? 'Si' : 'No' })) };
+    try { await api('/recharge-settings', { method: 'PUT', body }); toast('Configuración de recargas guardada.', 'success'); rcLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
+  window.rcLoadList = async function () {
+    const qs = new URLSearchParams({ from: val('rc-from'), to: val('rc-to') });
+    if (val('rc-status')) qs.set('status', val('rc-status'));
+    let list;
+    try { list = (await api(`/recharges?${qs}`)).recharges; } catch (err) { return toast(err.message, 'error'); }
+    const tag = (x) => `<span class="px-2 py-0.5 text-[10px] font-bold ${x.status === 'done' ? 'bg-[#0038A8] text-white' : x.status === 'pending' ? 'bg-[#e6ecf8] text-[#0038A8]' : 'bg-[#fbe7e9] text-[#CE1126]'}">${x.statusLabel}</span>`;
+    const btns = (x) => (x.status === 'pending'
+      ? `<button type="button" onclick="rcSet(${x.id},'done')" class="px-2 py-1 bg-[#0038A8] text-white font-semibold">Aplicada</button>
+         <button type="button" onclick="rcSet(${x.id},'failed')" class="px-2 py-1 border border-[#CE1126] text-[#CE1126] font-semibold">Fallida</button>`
+      : x.status === 'done' ? `<button type="button" onclick="rcSet(${x.id},'void')" class="px-2 py-1 border border-[#CE1126] text-[#CE1126] font-semibold">Anular</button>` : '');
+    $('rc-list').innerHTML = `<table class="w-full text-sm border border-slate-200"><thead><tr class="bg-[#0038A8] text-white text-left">
+        <th class="py-2 px-2.5">Fecha</th><th class="py-2 px-2.5">Sucursal</th><th class="py-2 px-2.5">Compañía</th><th class="py-2 px-2.5">Teléfono</th>
+        <th class="py-2 px-2.5 text-right">Monto</th><th class="py-2 px-2.5 text-right">Comisión</th><th class="py-2 px-2.5">Estatus</th><th class="py-2 px-2.5"></th></tr></thead><tbody>
+      ${list.map((x, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-2 px-2.5">${esc(x.at)}</td><td class="py-2 px-2.5">${esc(x.banca)}</td>
+        <td class="py-2 px-2.5">${esc(x.operator)}</td><td class="py-2 px-2.5 font-mono">${esc(x.phone.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3'))}</td>
+        <td class="py-2 px-2.5 text-right font-mono">$${rcMoney(x.amount)}</td><td class="py-2 px-2.5 text-right font-mono">$${rcMoney(x.commission)}</td>
+        <td class="py-2 px-2.5">${tag(x)}</td><td class="py-2 px-2.5 whitespace-nowrap">${btns(x)}</td></tr>`).join('')
+      || '<tr><td colspan="8" class="py-6 text-center text-slate-500">No hay recargas en este rango.</td></tr>'}</tbody></table>`;
+  };
+  window.rcSet = async function (id, status) {
+    const label = { done: 'Aplicada', failed: 'Fallida', void: 'Anulada' }[status];
+    if (status !== 'done' && !confirm(`¿Marcar la recarga como ${label}? Ya no contará en el balance de la banca.`)) return;
+    try { await api(`/recharges/${id}`, { method: 'PUT', body: { status } }); toast(`Recarga marcada como ${label}.`, 'success'); window.rcLoadList(); } catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ supervisores
   let supList = []; let supId = null;
   async function supLoad() {

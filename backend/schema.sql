@@ -446,3 +446,39 @@ create table if not exists supervisors (
   created_at    timestamptz not null default now()
 );
 alter table groups add column if not exists supervisor_id int references supervisors(id) on delete set null;
+-- =====================================================================
+-- RECARGAS (listas para conectar un proveedor; mientras tanto se registran
+-- como "pendiente" y la oficina las marca como aplicadas)
+-- =====================================================================
+alter table consortiums add column if not exists recharges_enabled boolean not null default false;
+alter table consortiums add column if not exists recharge_provider text not null default 'manual';
+create table if not exists recharge_operators (
+  id             serial primary key,
+  consortium_id  int  not null references consortiums(id),
+  name           text not null,
+  commission_pct numeric(5,2) not null default 0 check (commission_pct >= 0 and commission_pct <= 100),
+  min_amount     numeric(14,2) not null default 25,
+  max_amount     numeric(14,2) not null default 5000,
+  active         boolean not null default true,
+  unique (consortium_id, name)
+);
+create table if not exists recharges (
+  id             bigserial primary key,
+  consortium_id  int  not null references consortiums(id),
+  banca_id       int  not null references bancas(id),
+  terminal_id    int  not null references terminals(id),
+  operator_id    int  not null references recharge_operators(id),
+  business_date  date not null,
+  phone          text not null,
+  amount         numeric(14,2) not null check (amount > 0),
+  commission     numeric(14,2) not null default 0,
+  status         text not null default 'pending' check (status in ('pending','done','failed','void')),
+  provider       text not null default 'manual',
+  provider_ref   text,
+  note           text,
+  client_ref     text,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz
+);
+create unique index if not exists recharges_client_ref on recharges (terminal_id, client_ref) where client_ref is not null;
+create index if not exists recharges_date_banca on recharges (business_date, banca_id);

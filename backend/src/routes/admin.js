@@ -4,6 +4,7 @@ import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
+import { providerNames } from '../recharge-provider.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -1539,6 +1540,11 @@ async function branchBalances(cid, date, { groupId = null, bancaId = null, route
               max(case when action = 'cobro' then business_date end) as last_cobro
          from collector_moves where status = 'approved' and banca_id is not null and business_date <= $2 group by 1
      ), t as (${TRANSFER_SUMS('banca')}),
+     rc as (
+       -- recargas vendidas (lo cobrado menos la comisión de la banca); las fallidas o anuladas no cuentan
+       select banca_id, sum(case when business_date = $2 then amount - commission else 0 end) as rd,
+              sum(case when business_date < $2 then amount - commission else 0 end) as rp
+         from recharges where consortium_id = $1 and status in ('pending','done') and business_date <= $2 group by 1),
      tl as (select from_id as id, max(business_date) as last_t from transfers
              where consortium_id = $1 and from_kind = 'banca' and voided_at is null and business_date <= $2 group by 1)
      select b.id, b.code, b.name, g.id as group_id, g.name as group_name,
@@ -1550,7 +1556,8 @@ async function branchBalances(cid, date, { groupId = null, bancaId = null, route
             coalesce(mv.cd, 0) + coalesce(t.dout, 0) as paid,
             -- Recibido: lo que el cobrador le lleva a la banca (suma)
             coalesce(mv.ed, 0) + coalesce(t.din, 0) as received,
-            coalesce(s.sp, 0) - coalesce(mv.gp, 0)
+            coalesce(rc.rd, 0) as recharge_sales,
+            coalesce(s.sp, 0) + coalesce(rc.rp, 0) - coalesce(mv.gp, 0)
               - (coalesce(mv.rp, 0) + coalesce(t.pout, 0) - coalesce(t.pin, 0)) as prev,
             greatest(mv.last_cobro, tl.last_t) as last_cuadre
        from bancas b
@@ -1559,6 +1566,7 @@ async function branchBalances(cid, date, { groupId = null, bancaId = null, route
        left join mv on mv.banca_id = b.id
        left join t on t.id = b.id
        left join tl on tl.id = b.id
+       left join rc on rc.banca_id = b.id
       where b.consortium_id = $1
         and ($3::int is null or g.id = $3)
         and ($4::int is null or b.id = $4)
@@ -1572,11 +1580,11 @@ async function branchBalances(cid, date, { groupId = null, bancaId = null, route
     if (daysWithout > 0 && daysSince !== null && daysSince < daysWithout) continue;
     const o = { id: x.id, code: x.code, name: x.name, groupId: x.group_id, group: x.group_name,
       showPending: x.show_pending,
-      sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: 0, otherSales: 0,
+      sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: r2(x.recharge_sales), otherSales: 0,
       expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
-    // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos − Pagado + Recibido.
+    // Balance = Anterior + Ventas netas + Ticket Pend. + Ventas Recargas − Gastos − Pagado + Recibido.
     // Los premios pagados ya están dentro de Ventas netas (al pagarse salen de Ticket Pend.).
-    o.balance = r2(o.prev + o.sales + o.pendingSales - o.expenses - o.paid + o.received);
+    o.balance = r2(o.prev + o.sales + o.pendingSales + o.rechargeSales - o.expenses - o.paid + o.received);
     out.push(o);
   }
   return out;
@@ -1760,6 +1768,76 @@ r.post('/riferos', h(async (req, res) => {
   )).rows[0];
   await audit(who(req), 'rifero.create', { id: row.id }, undefined, req.cid);
   res.status(201).json({ rifero: row });
+}));
+
+// ---------------------------------------------------------------- recargas
+const RC_STATUS = { pending: 'Pendiente', done: 'Aplicada', failed: 'Fallida', void: 'Anulada' };
+r.get('/recharge-settings', h(async (req, res) => {
+  const k = (await q('select recharges_enabled, recharge_provider from consortiums where id = $1', [req.cid])).rows[0];
+  let ops = (await q('select * from recharge_operators where consortium_id = $1 order by name', [req.cid])).rows;
+  if (!ops.length) {
+    // compañías de República Dominicana, para empezar
+    for (const n of ['Claro', 'Altice', 'Viva']) await q('insert into recharge_operators (consortium_id, name) values ($1,$2) on conflict do nothing', [req.cid, n]);
+    ops = (await q('select * from recharge_operators where consortium_id = $1 order by name', [req.cid])).rows;
+  }
+  res.json({
+    enabled: k.recharges_enabled, provider: k.recharge_provider, providers: providerNames(),
+    operators: ops.map((o) => ({ id: o.id, name: o.name, commissionPct: Number(o.commission_pct), min: Number(o.min_amount), max: Number(o.max_amount), active: o.active })),
+  });
+}));
+r.put('/recharge-settings', h(async (req, res) => {
+  const b = req.body;
+  if (b.enabled !== undefined) await q('update consortiums set recharges_enabled = $2 where id = $1', [req.cid, yesNo(b.enabled, false)]);
+  if (b.provider !== undefined) {
+    if (!providerNames().some((p) => p.id === b.provider)) throw bad('Proveedor inválido');
+    await q('update consortiums set recharge_provider = $2 where id = $1', [req.cid, b.provider]);
+  }
+  if (Array.isArray(b.operators)) {
+    for (const o of b.operators) {
+      const pct = num(o.commissionPct, 'comisión', { min: 0, max: 100 });
+      const min = num(o.min, 'monto mínimo', { min: 1, max: 1e6 });
+      const max = num(o.max, 'monto máximo', { min: 1, max: 1e6 });
+      if (min > max) throw bad('El monto mínimo no puede ser mayor que el máximo');
+      if (o.id) {
+        const u = await q('update recharge_operators set commission_pct = $3, min_amount = $4, max_amount = $5, active = $6 where id = $1 and consortium_id = $2',
+          [Number(o.id), req.cid, pct, min, max, yesNo(o.active, true)]);
+        if (!u.rowCount) throw notFound();
+      } else {
+        await q('insert into recharge_operators (consortium_id, name, commission_pct, min_amount, max_amount) values ($1,$2,$3,$4,$5)',
+          [req.cid, str(o.name, 'compañía', { max: 40 }), pct, min, max]);
+      }
+    }
+  }
+  await audit(who(req), 'recharge.settings', { enabled: b.enabled, provider: b.provider }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+r.get('/recharges', h(async (req, res) => {
+  const today = await businessDate();
+  const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
+  const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : today;
+  const status = Object.keys(RC_STATUS).includes(req.query.status) ? req.query.status : null;
+  const rows = (await q(
+    `select r.id, to_char(r.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at, b.code || ' - ' || b.name as banca,
+            o.name as operator, r.phone, r.amount, r.commission, r.status, r.provider_ref
+       from recharges r join bancas b on b.id = r.banca_id join recharge_operators o on o.id = r.operator_id
+      where r.consortium_id = $1 and r.business_date between $2 and $3 and ($4::text is null or r.status = $4)
+      order by r.id desc limit 2000`, [req.cid, from, to, status],
+  )).rows;
+  res.json({ recharges: rows.map((x) => ({ id: Number(x.id), at: x.at, banca: x.banca, operator: x.operator, phone: x.phone,
+    amount: Number(x.amount), commission: Number(x.commission), status: x.status, statusLabel: RC_STATUS[x.status], ref: x.provider_ref || '' })) });
+}));
+/** La oficina aplica la recarga a mano y la marca: aplicada, fallida o anulada. */
+r.put('/recharges/:id', h(async (req, res) => {
+  const st = String(req.body.status || '');
+  if (!['done', 'failed', 'void'].includes(st)) throw bad('Estatus inválido');
+  const u = await q(
+    `update recharges set status = $3, provider_ref = coalesce($4, provider_ref), updated_at = now()
+      where id = $1 and consortium_id = $2 and status in ('pending', 'done') returning id`,
+    [Number(req.params.id), req.cid, st, req.body.ref ? String(req.body.ref).slice(0, 60) : null],
+  );
+  if (!u.rowCount) throw bad('La recarga no existe o ya fue cerrada');
+  await audit(who(req), 'recharge.status', { id: Number(req.params.id), status: st }, undefined, req.cid);
+  res.json({ ok: true });
 }));
 
 // ---------------------------------------------------------------- supervisores
