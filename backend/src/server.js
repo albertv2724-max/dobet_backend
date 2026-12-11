@@ -9,6 +9,8 @@ import { HttpError } from './util.js';
 import posRoutes from './routes/pos.js';
 import collectorRoutes from './routes/collector.js';
 import adminRoutes from './routes/admin.js';
+import { startResultsWorker } from './results-reader.js';
+import { whatsappRouter } from './whatsapp.js';
 
 export function buildApp() {
   const app = express();
@@ -27,6 +29,8 @@ export function buildApp() {
     allowedHeaders: ['Content-Type', 'Authorization'],
     maxAge: 600,
   }));
+  // WhatsApp necesita el cuerpo sin procesar para comprobar la firma de Meta
+  app.use('/api/whatsapp', express.raw({ type: '*/*', limit: '200kb' }), whatsappRouter());
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/health', async (_req, res) => {
@@ -89,4 +93,5 @@ if (isMain) {
   }
   const port = Number(process.env.PORT) || 3000;
   buildApp().listen(port, () => console.log(`DObet API escuchando en el puerto ${port}`));
+  startResultsWorker();
 }

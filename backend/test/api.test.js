@@ -989,3 +989,188 @@ test('recargas: activar, vender en el POS, balance y cierre en la oficina', asyn
   assert.ok(list.some((x) => x.id === rc.recharge.id && x.status === 'failed'));
   assert.ok(!(await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.adminB })).recharges.some((x) => x.id === rc.recharge.id));
 });
+
+test('pizarra automática: lector, IA de rescate, sugerencias y aprobación', async () => {
+  const { htmlToLines, findResult, runReader } = await import('../src/results-reader.js');
+  const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
+  const yesterday = (await q("select ((now() at time zone 'America/Santo_Domingo')::date - 1)::text as d")).rows[0].d;
+  const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const es = (d) => { const [y, m, dd] = d.split('-'); return `${Number(dd)} ${MES[Number(m) - 1]}, ${y}`; };
+  const fill = (s) => s.replaceAll('{{HOY}}', es(today)).replaceAll('{{AYER}}', es(yesterday))
+    .replaceAll('{{HOY_DMY}}', today.split('-').reverse().join('/'));
+  const enl = fill(readFileSync(join(dir, 'fixtures', 'enloteria.html'), 'utf8'));
+  const lot = fill(readFileSync(join(dir, 'fixtures', 'loteka.html'), 'utf8'));
+
+  // lector de texto
+  const lines = htmlToLines(enl);
+  assert.ok(!lines.some((l) => l.includes('var a')));                 // ignora scripts
+  assert.deepEqual(findResult(lines, 'Nacional Noche', today).nums, ['53', '79', '75']);
+  assert.deepEqual(findResult(lines, 'anguilla 9pm', today).nums, ['04', '23', '74']); // sin importar mayúsculas
+  assert.equal(findResult(lines, 'Leidsa', today), null);              // solo 2 números → no sirve
+  assert.equal(findResult(lines, 'Real Día', today), null);            // es de ayer
+  assert.deepEqual(findResult(htmlToLines(lot), 'Quiniela', today).nums, ['53', '79', '70']);
+
+  // configuración (solo superadministrador)
+  // cerraron hace 20 minutos
+  await pool.query(`insert into lotteries (id, name, close_time, sort)
+    select v.id, v.name, ((now() at time zone 'America/Santo_Domingo') - interval '20 minutes')::time, v.sort
+      from (values ('auto-nac', 'Nacional', 50), ('auto-ang', 'Angui 9 PM', 51), ('auto-x', 'Sin Fuente', 52)) as v(id, name, sort)`);
+  assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.adminB, body: { settings: { aiEnabled: 'Si' } } })).status, 403);
+  const cfg = await api('PUT', '/api/admin/auto-results', { token: S.admin, body: {
+    settings: { programEnabled: 'Si', aiEnabled: 'Si', waitMin: 1, aiAfterMin: 30 },
+    lotteries: [
+      { id: 'auto-nac', auto: 'Si', sourceName: 'Nacional Noche', source2: 'loteka:Quiniela' },
+      { id: 'auto-ang', auto: 'Si', sourceName: 'Anguilla 9PM' },
+      { id: 'auto-x', auto: 'Si', sourceName: 'No Existe' },
+    ],
+  } });
+  assert.equal(cfg.status, 200);
+  assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.admin, body: { lotteries: [{ id: 'auto-x', source2: 'otra:Q' }] } })).status, 400);
+
+  // páginas de mentira (sin internet en las pruebas)
+  const fetchFn = async (u) => ({ ok: true, status: 200, text: async () => (u.includes('loteka') ? lot : enl) });
+  let aiCalls = 0;
+  const aiFn = async ({ lotteryName }) => { aiCalls++; return lotteryName === 'Sin Fuente' ? { found: true, b1: '10', b2: '20', b3: '30', sourceUrl: 'https://leidsa.com/x', source: 'leidsa.com' } : { found: false }; };
+  process.env.ANTHROPIC_API_KEY = 'prueba';
+  try {
+    // "Probar ahora" no guarda nada
+    const dry = await runReader({ dryRun: true, fetchFn, aiFn, only: ['auto-nac', 'auto-ang', 'auto-x'] });
+    assert.equal(dry.lotteries.find((x) => x.id === 'auto-nac').found.agree, false);   // loteka dice otro 3ro
+    assert.equal((await q("select count(*)::int as n from result_suggestions")).rows[0].n, 0);
+    assert.equal(aiCalls, 0);
+
+    // vuelta real: las 3 ya cerraron. El programa encuentra 2; la IA todavía no entra (espera 30 min desde el cierre)
+    await runReader({ fetchFn, aiFn, only: ['auto-nac', 'auto-ang', 'auto-x'] });
+    const sg = (await q("select * from result_suggestions order by lottery_id")).rows;
+    assert.equal(sg.length, 2);
+    assert.equal(sg.find((x) => x.lottery_id === 'auto-ang').b1, '04');
+    assert.equal(sg.find((x) => x.lottery_id === 'auto-nac').agree, false);
+    // la IA solo entra si el programa no pudo y ya pasaron los minutos; luego no repite antes de tiempo
+    assert.equal(aiCalls, 0);
+    await api('PUT', '/api/admin/auto-results', { token: S.admin, body: { settings: { aiAfterMin: 10 } } });
+    await q("update result_fetch_log set at = at - interval '1 hour'");
+    await runReader({ fetchFn, aiFn, only: ['auto-x'] });
+    assert.equal(aiCalls, 1);
+    assert.equal((await q("select method, b1 from result_suggestions where lottery_id = 'auto-x'")).rows[0].method, 'ia');
+    await runReader({ fetchFn, aiFn, only: ['auto-x'] });
+    assert.equal(aiCalls, 1);
+  } finally { delete process.env.ANTHROPIC_API_KEY; }
+
+  // cada consorcio ve las sugerencias y las aprueba por su cuenta; aprobar = digitar la pizarra
+  const list = (await api('GET', `/api/admin/results/suggestions?date=${today}`, { token: S.admin })).suggestions;
+  const ang = list.find((x) => x.lotteryId === 'auto-ang');
+  assert.ok(ang);
+  assert.equal((await api('POST', `/api/admin/results/suggestions/${ang.id}/approve`, { token: S.admin })).status, 200);
+  const res = (await api('GET', `/api/admin/results?date=${today}`, { token: S.admin })).results.find((x) => x.id === 'auto-ang');
+  assert.deepEqual([res.b1, res.b2, res.b3], ['04', '23', '74']);
+  assert.ok(!(await api('GET', `/api/admin/results/suggestions?date=${today}`, { token: S.admin })).suggestions.some((x) => x.lotteryId === 'auto-ang'));
+  // el otro consorcio no la tiene aprobada todavía
+  const resB = (await api('GET', `/api/admin/results?date=${today}`, { token: S.adminB })).results.find((x) => x.id === 'auto-ang');
+  assert.equal(resB.b1, null);
+  assert.ok((await api('GET', `/api/admin/results/suggestions?date=${today}`, { token: S.adminB })).suggestions.some((x) => x.lotteryId === 'auto-ang'));
+
+  const view = await api('GET', '/api/admin/auto-results', { token: S.admin });
+  assert.ok(view.log.length >= 3);
+  assert.equal((await api('GET', '/api/admin/auto-results', { token: S.adminB })).status, 403);
+});
+
+test('agente IA: solo acepta resultados con fuente permitida', async () => {
+  const { aiFindResult } = await import('../src/results-ai.js');
+  process.env.ANTHROPIC_API_KEY = 'prueba';
+  const reply = (text) => async (_u, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.tools.length, 2);                       // búsqueda y lectura de páginas
+    assert.ok(body.tools.every((t) => t.allowed_domains.includes('enloteria.com')));
+    return { ok: true, json: async () => ({ content: [{ type: 'text', text }] }) };
+  };
+  try {
+    const ok = await aiFindResult({ lotteryName: 'Real', sourceName: 'Real Día', date: '2026-12-11' },
+      reply('Aquí está: {"found": true, "b1": "7", "b2": "45", "b3": "90", "source_url": "https://www.enloteria.com/resultados-real", "evidence": "11 dic, 2026 07 45 90"}'));
+    assert.deepEqual([ok.found, ok.b1, ok.b2, ok.b3, ok.source], [true, '07', '45', '90', 'enloteria.com']);
+    const otra = await aiFindResult({ lotteryName: 'Real', date: '2026-12-11' },
+      reply('{"found": true, "b1": "01", "b2": "02", "b3": "03", "source_url": "https://pagina-cualquiera.com/x"}'));
+    assert.equal(otra.found, false);                          // página no permitida
+    const nada = await aiFindResult({ lotteryName: 'Real', date: '2026-12-11' }, reply('No lo encontré'));
+    assert.equal(nada.found, false);
+  } finally { delete process.env.ANTHROPIC_API_KEY; }
+});
+
+test('WhatsApp: aviso con botones, plantilla, aprobar/rechazar desde el chat y seguridad del webhook', async () => {
+  const crypto = await import('node:crypto');
+  const { waNotifyPending } = await import('../src/whatsapp.js');
+  Object.assign(process.env, { WHATSAPP_TOKEN: 't', WHATSAPP_PHONE_ID: '123', WHATSAPP_VERIFY_TOKEN: 'verifica', WHATSAPP_APP_SECRET: 'secreto' });
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  let expire = false;
+  globalThis.fetch = async (u, init) => {
+    if (!String(u).startsWith('https://graph.facebook.com/')) return realFetch(u, init);
+    const body = JSON.parse(init.body);
+    if (expire && body.type === 'interactive') return { ok: false, status: 400, json: async () => ({ error: { code: 131047, message: 'Re-engagement message' } }) };
+    sent.push(body);
+    return { ok: true, status: 200, json: async () => ({ messages: [{ id: 'wamid' }] }) };
+  };
+  try {
+    // configuración: solo superadministrador; número con código de país
+    assert.equal((await api('PUT', '/api/admin/whatsapp', { token: S.adminB, body: { to: '18095551234' } })).status, 403);
+    assert.equal((await api('PUT', '/api/admin/whatsapp', { token: S.admin, body: { to: '123' } })).status, 400);
+    assert.equal((await api('PUT', '/api/admin/whatsapp', { token: S.admin, body: { enabled: 'Si', to: '1 (809) 555-1234' } })).status, 200);
+    assert.equal((await api('POST', '/api/admin/whatsapp/test', { token: S.admin })).status, 200);
+    assert.equal(sent.pop().type, 'text');
+
+    const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
+    const ins = async (lot, nums) => (await q(
+      `insert into result_suggestions (business_date, lottery_id, b1, b2, b3, method, sources) values ($1,$2,$3,$4,$5,'programa','enloteria.com')
+       on conflict (business_date, lottery_id, method) do update set b1 = excluded.b1 returning id`, [today, lot, ...nums])).rows[0].id;
+    await q("update result_suggestions set wa_sent_at = now()");               // las de la prueba anterior ya "se enviaron"
+    const s1 = Number(await ins('auto-nac', ['53', '79', '75']));
+    await q("update result_suggestions set b1 = '53', b2 = '79', b3 = '75', agree = null, status = 'pending', wa_sent_at = null where id = $1", [s1]);
+    assert.equal(await waNotifyPending(), 1);
+    const msg = sent.pop();
+    assert.equal(msg.to, '18095551234');
+    assert.equal(msg.type, 'interactive');
+    assert.deepEqual(msg.interactive.action.buttons.map((b) => b.reply.id), [`ap:${s1}`, `rj:${s1}`]);
+    assert.equal(await waNotifyPending(), 0);                                   // no repite
+
+    // fuera de las 24 h: usa la plantilla con los mismos botones
+    expire = true;
+    const s2 = Number(await ins('auto-x', ['10', '20', '30']));
+    await q("update result_suggestions set status = 'pending', wa_sent_at = null where id = $1", [s2]);
+    assert.equal(await waNotifyPending(), 1);
+    const tpl = sent.pop();
+    assert.equal(tpl.type, 'template');
+    assert.equal(tpl.template.components[1].parameters[0].payload, `ap:${s2}`);
+    expire = false;
+
+    // webhook: verificación de Meta
+    const v = await fetch(`${base}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verifica&hub.challenge=abc`);
+    assert.equal(await v.text(), 'abc');
+    assert.equal((await fetch(`${base}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=mal&hub.challenge=abc`)).status, 403);
+
+    const post = async (from, id, sign = true) => {
+      const raw = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ from, type: 'interactive', interactive: { type: 'button_reply', button_reply: { id } } }] } }] }] });
+      const sig = `sha256=${crypto.createHmac('sha256', sign ? 'secreto' : 'otro').update(raw).digest('hex')}`;
+      const r = await fetch(`${base}/api/whatsapp/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+      await new Promise((ok) => setTimeout(ok, 400));                            // se procesa después de responder
+      return r.status;
+    };
+    assert.equal(await post('18095551234', `ap:${s1}`, false), 401);             // firma falsa
+    assert.equal(await post('18090000000', `ap:${s1}`), 200);                    // otro número: se ignora
+    let r = (await api('GET', `/api/admin/results?date=${today}`, { token: S.admin })).results.find((x) => x.id === 'auto-nac');
+    assert.equal(r.b1, null);
+
+    // aprobar desde WhatsApp → queda en TODOS los consorcios y se confirma por el chat
+    assert.equal(await post('18095551234', `ap:${s1}`), 200);
+    r = (await api('GET', `/api/admin/results?date=${today}`, { token: S.admin })).results.find((x) => x.id === 'auto-nac');
+    const rB = (await api('GET', `/api/admin/results?date=${today}`, { token: S.adminB })).results.find((x) => x.id === 'auto-nac');
+    assert.deepEqual([r.b1, r.b2, r.b3, rB.b1], ['53', '79', '75', '53']);
+    assert.match(sent.pop().text.body, /aprobado/);
+
+    // rechazar: desaparece de la lista de pendientes
+    assert.equal(await post('18095551234', `rj:${s2}`), 200);
+    assert.match(sent.pop().text.body, /Rechazado/);
+    assert.ok(!(await api('GET', `/api/admin/results/suggestions?date=${today}`, { token: S.admin })).suggestions.some((x) => x.id === s2));
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_APP_SECRET']) delete process.env[k];
+  }
+});

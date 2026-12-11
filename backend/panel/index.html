@@ -363,6 +363,10 @@
                             <strong class="block text-slate-900">Cobrador</strong>
                             <span class="text-[10px] text-slate-500">Registro de Responsables</span>
                         </button>
+                        <button type="button" onclick="openSubmenuPage('pizarra-auto')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                            <strong class="block text-slate-900">Pizarra Automática</strong>
+                            <span class="text-[10px] text-slate-500">Programa e IA</span>
+                        </button>
                         <button type="button" onclick="openSubmenuPage('recargas')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Recargas</strong>
                             <span class="text-[10px] text-slate-500">Compañías y ventas</span>
@@ -2081,6 +2085,24 @@
             </div>
         </section>
 
+        <section id="sec-pizarra-auto" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                    <div>
+                        <h2 class="text-xl font-semibold text-[#CE1126]">Pizarra Automática</h2>
+                        <p class="text-slate-500">El programa busca los resultados después del cierre; si no los encuentra, el agente de IA los busca. Nada se aprueba solo: cada consorcio aprueba en su pizarra.</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" onclick="arTest()" class="h-10 px-4 border border-[#0038A8] text-[#0038A8] font-semibold"><i class="fa-solid fa-flask"></i> Probar ahora</button>
+                        <button type="button" onclick="arRun()" class="h-10 px-4 border border-[#0038A8] text-[#0038A8] font-semibold"><i class="fa-solid fa-magnifying-glass"></i> Buscar ahora</button>
+                        <button type="button" onclick="arSave()" class="h-10 px-5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
+                        <button type="button" onclick="goHomeMenu()" class="h-10 px-5 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                    </div>
+                </div>
+                <div id="ar-body"><p class="py-6 text-center text-slate-500">Cargando…</p></div>
+            </div>
+        </section>
+
         <!-- 14. MONITOREAR BALANCE (SUCURSALES + CUSTODIOS + CUADRAR BANCA) -->
         <section id="sec-monitorear-balance" class="subpage-view hidden text-xs">
             <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
@@ -3057,6 +3079,7 @@
                 'cuentas-contables': ['Administrativo', 'Cuentas Contables'],
                 'supervisores': ['Administrativo', 'Supervisores'],
                 'recargas': ['Administrativo', 'Recargas'],
+                'pizarra-auto': ['Administrativo', 'Pizarra Automática'],
                 'monitorear-balance': ['Administrativo', 'Monitorear Balance'],
                 'registrar-movimiento': ['Administrativo', 'Registrar Movimiento'],
                 'tipos-gastos': ['Administrativo', 'Tipos de Gastos'],
