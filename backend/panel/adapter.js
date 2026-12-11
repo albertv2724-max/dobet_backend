@@ -1467,28 +1467,40 @@
     tb.innerHTML = db.lotteries.filter((l) => l.active !== false).map((l, i) => {
       const r = dayMap[l.id];
       const has = r && (r.b1 || r.b2 || r.b3);
-      const sg = !has && isToday ? sugFor(l.id) : null;
       let txt; let red = false;
       if (has) txt = `${esc(r.b1 || '--')} &nbsp; ${esc(r.b2 || '--')} &nbsp; ${esc(r.b3 || '--')}`;
-      else if (sg) {
-        const badge = sg.method === 'ia' ? `Sugerido por IA · ${esc(sg.sources)}`
-          : sg.agree === true ? 'Programa · 2 fuentes coinciden' : sg.agree === false ? `Fuentes no coinciden${sg.note ? ` (${esc(sg.note)})` : ''}` : 'Programa · 1 fuente';
-        const warn = sg.method === 'ia' || sg.agree === false;
-        txt = `<div class="flex flex-wrap items-center gap-2"><span class="font-mono font-extrabold text-base text-[#0038A8]">${esc(sg.b1)} &nbsp; ${esc(sg.b2)} &nbsp; ${esc(sg.b3)}</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 ${warn ? 'bg-[#fbe7e9] text-[#CE1126]' : 'bg-[#e6ecf8] text-[#0038A8]'}">Pendiente · ${badge}</span>
-          <button type="button" onclick="approveSuggestion(${sg.id})" class="px-2 py-1 text-[11px] bg-[#0038A8] text-white font-bold">Aprobar</button>
-          <button type="button" onclick="openSubmenuPage('premios')" class="px-2 py-1 text-[11px] border border-[#CE1126] text-[#CE1126] font-bold">Corregir</button></div>`;
-      }
       else if (!isToday) { txt = 'Sin resultado'; red = true; }
       else if (l.playsToday === false) { txt = 'No juega hoy'; red = true; }
       else if (l.open) txt = 'Abierta';
       else { const o = mins(l.openTime); red = true; txt = o !== null && hm < o ? 'No ha abierto' : 'Cerrada'; }
-      const c = red && !sg ? 'text-[#CE1126]' : 'text-[#0038A8]';
+      const c = red ? 'text-[#CE1126]' : 'text-[#0038A8]';
       return `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'}">
           <td class="py-2.5 px-3 border-r border-slate-200 ${c} font-bold">${esc(l.name)}</td>
           <td class="py-2.5 px-3 border-r border-slate-200 ${c} ${has ? 'font-mono font-extrabold text-base' : 'font-semibold'}">${txt}</td>
           <td class="py-2.5 px-3 font-mono ${c}">${esc(l.closeTime)}</td></tr>`;
     }).join('');
+
+    // Digitación de Premios: resultados que encontró el programa o la IA, pendientes de aprobar
+    const ed = $('premios-editor-list');
+    if (ed && isToday) {
+      db.lotteries.forEach((l, i) => {
+        const card = ed.children[i];
+        const r = dayMap[l.id];
+        const sg = card && !(r && (r.b1 || r.b2 || r.b3)) ? sugFor(l.id) : null;
+        if (!sg) return;
+        const badge = sg.method === 'ia' ? `Sugerido por IA · ${esc(sg.sources)}`
+          : sg.agree === true ? 'Programa · 2 fuentes coinciden' : sg.agree === false ? `Fuentes no coinciden${sg.note ? ` (${esc(sg.note)})` : ''}` : 'Programa · 1 fuente';
+        const warn = sg.method === 'ia' || sg.agree === false;
+        const box = document.createElement('div');
+        box.className = `w-full mt-1 p-2 border ${warn ? 'border-[#CE1126] bg-[#fbe7e9]' : 'border-[#0038A8] bg-[#e6ecf8]'} flex flex-wrap items-center gap-2`;
+        box.innerHTML = `<span class="text-[10px] font-extrabold uppercase ${warn ? 'text-[#CE1126]' : 'text-[#0038A8]'}">Pendiente de aprobar</span>
+          <span class="font-mono font-extrabold text-base text-[#0038A8]">${esc(sg.b1)} &nbsp; ${esc(sg.b2)} &nbsp; ${esc(sg.b3)}</span>
+          <span class="text-[10px] font-bold ${warn ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${badge}</span>
+          <button type="button" onclick="approveSuggestion(${sg.id})" class="ml-auto px-3 h-7 bg-[#0038A8] text-white text-[11px] font-bold">Aprobar</button>
+          <span class="w-full text-[10px] text-slate-600">Si no es correcto, digite los números arriba y se guardan los suyos.</span>`;
+        card.appendChild(box);
+      });
+    }
   };
   // Al abrir el panel se cargan los números del día desde el servidor
   setTimeout(() => { try { loadResultsFor(selectedBoardDateIso || window.getSystemDateIso()); } catch { /* sin sesión */ } }, 1500);
