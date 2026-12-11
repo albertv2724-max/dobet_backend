@@ -81,6 +81,25 @@ export function summaryReceipt(sum, boot, w) {
   ];
 }
 
+export function rechargeReceipt(rc, boot, w) {
+  const b = boot.banca;
+  return [
+    line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }),
+    line(`${b.code} - ${b.name}`, { align: 'center' }),
+    line('RECARGA', { align: 'center', bold: true }),
+    line(rule(w)),
+    line(cols('Recarga No.', String(rc.id), w)),
+    line(cols('Fecha', rc.printedAt, w)),
+    line(cols('Compania', rc.operator, w)),
+    line(cols('Telefono', rc.phone.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3'), w)),
+    line(rule(w)),
+    line(cols('MONTO RD$', money(rc.amount), w), { bold: true, big: true }),
+    line(cols('Estatus', rc.statusLabel, w)),
+    line(rule(w)),
+    line('Conserve este recibo.', { align: 'center' }),
+  ];
+}
+
 export function testReceipt(label, w) {
   return [
     line('DObet', { align: 'center', bold: true, big: true }),

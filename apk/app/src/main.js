@@ -5,7 +5,7 @@ import {
   getPref, setPref, delPref, getDeviceId, configureApi, normalizeUrl, get, post,
 } from './api.js';
 import {
-  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, testReceipt, printLines, scanBluetooth, connectBluetooth,
+  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
 } from './printer.js';
 
 const VERSION = '1.0.0';
@@ -171,8 +171,10 @@ async function logout() {
 // =====================================================================  estructura
 function render() {
   if (S.screen === 'pos') renderShell([
-    ['sell', '🎟', 'Vender'], ['tickets', '🧾', 'Tickets'], ['results', '🎯', 'Resultados'],
-    ['summary', '📊', 'Resumen'], ['settings', '⚙️', 'Ajustes'],
+    ['sell', '🎟', 'Vender'], ['tickets', '🧾', 'Tickets'],
+    // la pestaña de recargas solo aparece si el consorcio las tiene activadas
+    ...(S.boot?.recharges ? [['recharges', '📱', 'Recargas']] : []),
+    ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['settings', '⚙️', 'Ajustes'],
   ]);
   else if (S.screen === 'collector') renderShell([
     ['bancas', '🏪', 'Bancas'], ['moves', '💵', 'Movimientos'], ['out', '🚪', 'Salir'],
@@ -201,7 +203,7 @@ function renderShell(items) {
 function renderTab() {
   S.chipSig = '';
   const fn = {
-    sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings,
+    sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, recharges: viewRecharges,
     bancas: viewBancas, moves: viewMoves,
   }[S.tab];
   if (fn) fn();
@@ -461,6 +463,57 @@ async function viewSummary() {
   } catch (e) { failed(e, 'reload'); }
 }
 
+// =====================================================================  RECARGAS
+const RC = { ops: [], op: null, clientRef: null };
+async function viewRecharges() {
+  loading();
+  try {
+    const [{ operators }, { recharges }] = await Promise.all([get('/api/pos/recharges/operators'), get('/api/pos/recharges')]);
+    RC.ops = operators;
+    if (!RC.ops.some((o) => o.id === RC.op)) RC.op = RC.ops[0]?.id || null;
+    const op = RC.ops.find((o) => o.id === RC.op);
+    view().innerHTML = `<div class="card"><h3>Nueva recarga</h3>
+      ${RC.ops.length ? `<div class="chips">${RC.ops.map((o) => `<button class="chip ${o.id === RC.op ? 'on' : ''}" data-act="rc-op" data-id="${o.id}">${esc(o.name)}</button>`).join('')}</div>
+      <label class="f">Teléfono</label><input id="rc-phone" class="in big mono" style="width:100%" inputmode="numeric" maxlength="12" placeholder="809-000-0000" autocomplete="off">
+      <label class="f">Monto ${op ? `(${money(op.min)} a ${money(op.max)})` : ''}</label><input id="rc-amt" class="in big" style="width:100%" inputmode="decimal" placeholder="Monto" autocomplete="off">
+      <div class="quick">${[50, 100, 200, 300, 500].map((v) => `<button data-act="rc-quick" data-v="${v}">${v}</button>`).join('')}</div>
+      <button class="btn block" data-act="rc-sell" style="margin-top:12px">Recargar e imprimir</button>`
+      : '<p>No hay compañías activas. Pida a la oficina que las active.</p>'}</div>
+      <div class="card"><h3>Recargas de hoy</h3>
+      ${recharges.length ? recharges.map((x) => `<div class="item"><div class="grow"><b>${esc(x.operator)}</b> · <span class="mono">${esc(x.phone)}</span><br><small>${esc(x.printedAt)} · ${esc(x.statusLabel)}</small></div>
+        <div class="right"><b>${money(x.amount)}</b><br><button class="btn gray sm" data-act="rc-print" data-id="${x.id}">Imprimir</button></div></div>`).join('') : '<p>Todavía no hay recargas hoy.</p>'}</div>`;
+    RC.today = recharges;
+  } catch (e) { failed(e, 'reload'); }
+}
+async function rechargeSell(btn) {
+  const phone = ($('#rc-phone').value || '').replace(/\D/g, '');
+  const amount = Number($('#rc-amt').value);
+  if (!RC.op) return toast('Seleccione la compañía', 'bad');
+  if (!/^(809|829|849)\d{7}$/.test(phone)) return toast('Teléfono inválido', 'bad');
+  if (!(amount > 0)) return toast('Escriba el monto', 'bad');
+  const op = RC.ops.find((o) => o.id === RC.op);
+  if (!(await confirmModal('Confirmar recarga', `${op.name} · ${phone.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')} · RD$ ${money(amount)}`, 'Recargar'))) return;
+  if (!RC.clientRef) RC.clientRef = uuid();
+  busy(btn, true, 'Procesando…');
+  try {
+    const { recharge } = await post('/api/pos/recharges', { operatorId: RC.op, phone, amount, clientRef: RC.clientRef });
+    RC.clientRef = null;
+    toast(`Recarga ${recharge.statusLabel.toLowerCase()}`, 'ok');
+    await printRecharge(recharge);
+    viewRecharges();
+  } catch (e) {
+    if (e.status !== 0) RC.clientRef = null; // si fue la red, el reintento no duplica la recarga
+    toast(e.message, 'bad');
+    busy(btn, false);
+  }
+}
+async function printRecharge(rc) {
+  try {
+    const s = printerSettings();
+    await printLines(rechargeReceipt(rc, S.boot, WIDTH[s.type]), s);
+  } catch (e) { toast(`No se pudo imprimir: ${e.message || e}`, 'bad'); }
+}
+
 // =====================================================================  AJUSTES
 function viewSettings() {
   const p = S.cfg.printer;
@@ -655,6 +708,10 @@ const actions = {
   'bt-scan': () => btScan(),
   'bt-pick': (el) => btPick(el.dataset.addr, el.dataset.name, el),
   'close-modal': () => closeModal(),
+  'rc-op': (el) => { RC.op = Number(el.dataset.id); RC.clientRef = null; viewRecharges(); },
+  'rc-quick': (el) => { $('#rc-amt').value = el.dataset.v; },
+  'rc-sell': (el) => rechargeSell(el),
+  'rc-print': (el) => { const x = (RC.today || []).find((r) => r.id === Number(el.dataset.id)); if (x) printRecharge(x); },
   move: (el) => moveModal(el.dataset.id, el.dataset.name, el.dataset.kind),
   'save-move': (el) => saveMove(el.dataset.id, el),
 };

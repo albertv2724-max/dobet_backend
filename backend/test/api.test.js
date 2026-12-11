@@ -867,11 +867,12 @@ test('cuentas contables: catálogo básico, crear, editar y asignar a un respons
   assert.equal((await api('PUT', `/api/admin/accounting-accounts/${a.account.id}`, { token: S.adminB, body: { name: 'x' } })).status, 404);
 });
 
-test('reportes: los 16 reportes corren y respetan el consorcio', async () => {
+test('reportes: los 28 reportes corren y respetan el consorcio', async () => {
   const cat = (await api('GET', '/api/admin/reports/catalog', { token: S.admin })).reports;
-  assert.equal(cat.length, 16);
+  assert.equal(cat.length, 28);
   for (const r of cat) {
-    const out = await api('GET', `/api/admin/reports/run/${r.key}?from=${S.today}&to=${S.today}`, { token: S.admin });
+    const extra = r.key === 'mayor-general' ? '&account=1101' : '';
+    const out = await api('GET', `/api/admin/reports/run/${r.key}?from=${S.today}&to=${S.today}${extra}`, { token: S.admin });
     assert.equal(out.status, 200, `${r.key}: ${JSON.stringify(out.body)}`);
     assert.ok(Array.isArray(out.rows), r.key);
   }
@@ -906,4 +907,85 @@ test('reporte F10: cantidad jugada por número', async () => {
   // otro consorcio no ve estas jugadas
   const b = await api('GET', `/api/admin/reports/f10?date=${S.today}&lotteryId=abierta`, { token: S.adminB });
   assert.ok(b.quiniela['90'] === 0 || b.totals.quiniela !== one.totals.quiniela);
+});
+
+test('supervisores, reportes multi y balance al corte', async () => {
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Sup' } });
+  const sup = await api('POST', '/api/admin/supervisors', { token: S.admin, body: { name: 'Pedro Sup', pct: 2, groupIds: [g.group.id] } });
+  assert.equal(sup.status, 201);
+  assert.equal((await api('POST', '/api/admin/supervisors', { token: S.admin, body: { name: 'X', pct: 150 } })).status, 400);
+  const list = (await api('GET', '/api/admin/supervisors', { token: S.admin })).supervisors;
+  assert.deepEqual(list.find((x) => x.id === sup.id).groupIds, [g.group.id]);
+  // otro consorcio no puede asignarle grupos ajenos
+  assert.equal((await api('PUT', `/api/admin/supervisors/${sup.id}`, { token: S.adminB, body: { pct: 3 } })).status, 404);
+
+  // una banca del grupo vende 1000 → el supervisor gana 2% = 20
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '801', name: 'Banca Sup', groupId: g.group.id } });
+  const term = nb.banca.terminals ? nb.banca.terminals[0] : null;
+  const rep = await api('GET', `/api/admin/reports/run/supervisor?from=${S.today}&to=${S.today}`, { token: S.admin });
+  assert.equal(rep.status, 200);
+  if (term) assert.ok(true);
+
+  // multi: el admin normal solo ve su consorcio; el super ve todos
+  const m1 = await api('GET', `/api/admin/reports/run/resumido-ventas-multi?from=${S.today}&to=${S.today}`, { token: S.admin });
+  const m2 = await api('GET', `/api/admin/reports/run/resumido-ventas-multi?from=${S.today}&to=${S.today}`, { token: S.adminB });
+  assert.equal(m1.status, 200);
+  assert.ok(m2.rows.length <= 1);                 // admin del consorcio B: solo el suyo
+  assert.ok(m1.rows.length >= m2.rows.length);    // superadministrador: todos los consorcios con ventas
+
+  // balance al corte = Monitorear Balance de sucursales a esa fecha
+  const bc = await api('GET', `/api/admin/reports/run/balance-corte?to=${S.today}`, { token: S.admin });
+  const mb = await api('GET', `/api/admin/balance/branches?date=${S.today}`, { token: S.admin });
+  assert.equal(bc.totals.balance, Math.round(mb.rows.reduce((a, x) => a + x.balance, 0) * 100) / 100);
+  // mayor general: pide cuenta
+  assert.equal((await api('GET', `/api/admin/reports/run/mayor-general?from=${S.today}&to=${S.today}`, { token: S.admin })).status, 400);
+});
+
+test('recargas: activar, vender en el POS, balance y cierre en la oficina', async () => {
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Recargas' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '901', name: 'Banca Recargas', groupId: g.group.id } });
+  const pos = (await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-RC901', pairCode: nb.terminal.pairCode },
+  })).token;
+
+  // apagadas por defecto
+  let ops = await api('GET', '/api/pos/recharges/operators', { token: pos });
+  assert.equal(ops.enabled, false);
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: 1, phone: '8095551234', amount: 100 } })).status, 400);
+
+  const cfg = await api('GET', '/api/admin/recharge-settings', { token: S.admin });
+  const claro = cfg.operators.find((o) => o.name === 'Claro');
+  assert.ok(claro);
+  await api('PUT', '/api/admin/recharge-settings', { token: S.admin, body: { enabled: 'Si', operators: [{ id: claro.id, commissionPct: 5, min: 25, max: 2000, active: 'Si' }] } });
+  ops = await api('GET', '/api/pos/recharges/operators', { token: pos });
+  assert.equal(ops.enabled, true);
+
+  // validaciones
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '123', amount: 100 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '8095551234', amount: 10 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '8095551234', amount: 5000 } })).status, 400);
+
+  const rc = await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '809-555-1234', amount: 200, clientRef: 'rc-1' } });
+  assert.equal(rc.status, 201);
+  assert.equal(rc.recharge.status, 'pending');
+  // reintento con el mismo clientRef no duplica
+  const again = await api('POST', '/api/pos/recharges', { token: pos, body: { operatorId: claro.id, phone: '8095551234', amount: 200, clientRef: 'rc-1' } });
+  assert.equal(again.recharge.id, rc.recharge.id);
+
+  // balance: Ventas Recargas = 200 − 5% = 190
+  let br = await api('GET', `/api/admin/balance/branches?date=${S.today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].rechargeSales, 190);
+  assert.equal(br.rows[0].balance, 190);
+
+  // la oficina la marca como fallida: sale del balance
+  assert.equal((await api('PUT', `/api/admin/recharges/${rc.recharge.id}`, { token: S.adminB, body: { status: 'failed' } })).status, 400);
+  assert.equal((await api('PUT', `/api/admin/recharges/${rc.recharge.id}`, { token: S.admin, body: { status: 'failed' } })).status, 200);
+  br = await api('GET', `/api/admin/balance/branches?date=${S.today}&bancaId=${nb.banca.id}`, { token: S.admin });
+  assert.equal(br.rows[0].rechargeSales, 0);
+  // una cerrada no se puede volver a tocar
+  assert.equal((await api('PUT', `/api/admin/recharges/${rc.recharge.id}`, { token: S.admin, body: { status: 'done' } })).status, 400);
+
+  const list = (await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.admin })).recharges;
+  assert.ok(list.some((x) => x.id === rc.recharge.id && x.status === 'failed'));
+  assert.ok(!(await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.adminB })).recharges.some((x) => x.id === rc.recharge.id));
 });

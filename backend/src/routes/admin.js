@@ -4,6 +4,7 @@ import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
+import { providerNames } from '../recharge-provider.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
 } from '../util.js';
@@ -1223,6 +1224,63 @@ r.put('/payouts/:id/assign', h(async (req, res) => {
  *  Resultado  = Neto − Premios
  * Recargas todavía no existen: van en 0.
  */
+/** Reportes que se calculan con el balance de sucursales o con las cuentas contables. */
+const balRow = (x) => ({ banca: `${x.code} - ${x.name}`, group: x.group, prev: x.prev, sales: x.sales, expenses: x.expenses,
+  paid: x.paid, received: x.received, balance: x.balance, daysSince: x.daysSince ?? 0 });
+const REPORT_COMPUTE = {
+  'balance-corte': async ({ cid, to, f }) => (await branchBalances(cid, to, f)).map(balRow),
+  'balance-dia-actual': async ({ cid, today, f }) => (await branchBalances(cid, today, f)).map(balRow),
+  'balance-dia': async ({ cid, from, to, f }) => {
+    if ((new Date(to) - new Date(from)) / 86400000 > 62) throw bad('Para el balance por día el rango máximo es de 62 días');
+    const out = [];
+    for (let d = new Date(`${from}T12:00:00Z`); d <= new Date(`${to}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1)) {
+      const day = d.toISOString().slice(0, 10);
+      const rows = await branchBalances(cid, day, f);
+      const sum = (k) => r2(rows.reduce((acc, x) => acc + x[k], 0));
+      out.push({ date: day.split('-').reverse().join('-'), prev: sum('prev'), sales: sum('sales'), expenses: sum('expenses'),
+        paid: sum('paid'), received: sum('received'), balance: sum('balance') });
+    }
+    return out;
+  },
+  'mayor-general': async ({ cid, from, to, account }) => {
+    if (!account) throw bad('Seleccione la cuenta contable');
+    const acc = (await q('select code, name from accounting_accounts where consortium_id = $1 and code = $2', [cid, account])).rows[0];
+    if (!acc) throw bad('Cuenta contable no encontrada');
+    // Débito = dinero que entra al responsable; Crédito = dinero que sale
+    const mv = (await q(
+      `with who as (
+         select 'custodio' as k, id, name from collectors where consortium_id = $1 and account = $3
+         union all select 'caja', id, name from cash_accounts where consortium_id = $1 and account = $3),
+       m as (
+         select m.business_date as d, w.name as who,
+                case m.action when 'cobro' then 'Cobro ' else case m.action when 'entrega' then 'Entrega ' else 'Gasto ' end end
+                  || coalesce(b.code || ' - ' || b.name, '') || coalesce(' · ' || m.note, '') as "desc",
+                case when m.action = 'cobro' then m.amount else 0 end as debit,
+                case when m.action <> 'cobro' then m.amount else 0 end as credit, m.created_at as o
+           from collector_moves m join who w on w.k = 'custodio' and w.id = m.collector_id left join bancas b on b.id = m.banca_id
+          where m.status = 'approved' and m.business_date <= $2
+         union all
+         select t.business_date, w.name, 'Transferencia ' || case when t.to_kind = w.k and t.to_id = w.id then 'recibida' else 'enviada' end || coalesce(' · ' || t.note, ''),
+                case when t.to_kind = w.k and t.to_id = w.id then t.amount else 0 end,
+                case when t.from_kind = w.k and t.from_id = w.id then t.amount else 0 end, t.created_at
+           from transfers t join who w on (t.to_kind = w.k and t.to_id = w.id) or (t.from_kind = w.k and t.from_id = w.id)
+          where t.consortium_id = $1 and t.voided_at is null and t.business_date <= $2)
+       select * from m order by d, o`,
+      [cid, to, account],
+    )).rows;
+    let saldo = 0; const out = [];
+    for (const x of mv) {
+      const day = x.d.toISOString ? x.d.toISOString().slice(0, 10) : String(x.d);
+      if (day < from) { saldo += Number(x.debit) - Number(x.credit); continue; }
+      if (!out.length) out.push({ date: '', who: '', desc: `Saldo inicial ${acc.code} - ${acc.name}`, debit: 0, credit: 0, saldo: r2(saldo), bold: true });
+      saldo += Number(x.debit) - Number(x.credit);
+      out.push({ date: day.split('-').reverse().join('-'), who: x.who, desc: x.desc, debit: r2(x.debit), credit: r2(x.credit), saldo: r2(saldo) });
+    }
+    if (!out.length) out.push({ date: '', who: '', desc: `Saldo inicial ${acc.code} - ${acc.name}`, debit: 0, credit: 0, saldo: r2(saldo), bold: true });
+    return out;
+  },
+};
+
 /** Reportes genéricos (ver src/reports.js). */
 r.get('/reports/run/:key', h(async (req, res) => {
   const rep = REPORTS[req.params.key];
@@ -1234,15 +1292,29 @@ r.get('/reports/run/:key', h(async (req, res) => {
   if ((new Date(to) - new Date(from)) / 86400000 > 370) throw bad('El rango máximo es de un año');
   const opt = (v) => (v && v !== 'ALL' ? Number(v) : null);
   const status = ['valid', 'void', 'paid'].includes(req.query.status) ? req.query.status : null;
-  const all = [req.cid, from, to, opt(req.query.groupId), opt(req.query.bancaId), opt(req.query.routeId), status];
-  const n = Math.max(...[...rep.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
-  const raw = (await q(rep.sql, all.slice(0, n))).rows;
-  const rows = rep.rows ? rep.rows(raw) : raw.map((x) => {
-    const o = rep.map ? rep.map(x) : { ...x };
-    delete o.o;
-    for (const c of rep.columns) if (c.type === 'money' || c.type === 'int') o[c.key] = Math.round(Number(o[c.key] || 0) * 100) / 100;
-    return o;
-  });
+  const f = { groupId: opt(req.query.groupId), bancaId: opt(req.query.bancaId), routeId: opt(req.query.routeId) };
+  let rows;
+  if (REPORT_COMPUTE[req.params.key]) {
+    rows = await REPORT_COMPUTE[req.params.key]({ cid: req.cid, from, to, today, f, account: req.query.account ? String(req.query.account) : null });
+  } else {
+    // Multi: el superadministrador ve todos los consorcios (o el que elija); los demás solo el suyo
+    let first = req.cid;
+    if (rep.multi) {
+      const pick = opt(req.query.consortiumId);
+      first = req.admin.is_super
+        ? (pick ? [pick] : (await q('select id from consortiums order by id')).rows.map((x) => x.id))
+        : [req.cid];
+    }
+    const all = [first, from, to, f.groupId, f.bancaId, f.routeId, status];
+    const n = Math.max(...[...rep.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+    const raw = (await q(rep.sql, all.slice(0, n))).rows;
+    rows = rep.rows ? rep.rows(raw) : raw.map((x) => {
+      const o = rep.map ? rep.map(x) : { ...x };
+      delete o.o;
+      return o;
+    });
+  }
+  for (const o of rows) for (const c of rep.columns) if (c.type) o[c.key] = Math.round(Number(o[c.key] || 0) * 100) / 100;
   const totals = rep.totals ? Object.fromEntries(rep.totals.map((k) => [k, Math.round(rows.reduce((a, x) => a + Number(x[k] || 0), 0) * 100) / 100])) : null;
   res.json({ key: req.params.key, title: rep.title, from, to, columns: rep.columns, rows, totals, generatedAt: new Date().toISOString() });
 }));
@@ -1277,8 +1349,8 @@ r.get('/reports/f10', h(async (req, res) => {
   });
 }));
 
-r.get('/reports/catalog', h(async (_req, res) => {
-  res.json({ reports: Object.entries(REPORTS).map(([key, x]) => ({ key, title: x.title, filters: x.filters })) });
+r.get('/reports/catalog', h(async (req, res) => {
+  res.json({ isSuper: !!req.admin.is_super, reports: Object.entries(REPORTS).map(([key, x]) => ({ key, title: x.title, filters: x.multi ? [...x.filters, 'consortium'] : x.filters })) });
 }));
 
 r.get('/reports/sales-summary', h(async (req, res) => {
@@ -1432,9 +1504,9 @@ r.get('/balance/custodians', h(async (req, res) => {
 }));
 
 /** Sucursales: Ventas netas, Vnt. Ticket Pend., Gastos, Pagado, Recibido, Balance Anterior y Balance. */
-r.get('/balance/branches', h(async (req, res) => {
-  const date = await dayParam(req.query.date);
-  const daysWithout = Math.max(0, Number(req.query.days) || 0);
+/** Balance de cada sucursal a una fecha (lo usan Monitorear Balance y los reportes de balance). */
+async function branchBalances(cid, date, { groupId = null, bancaId = null, routeId = null, days = 0 } = {}) {
+  const daysWithout = Math.max(0, Number(days) || 0);
   const rows = (await q(
     `with pl as (
        -- venta neta por jugada: bruta − comisión − premios (misma comisión que el Reporte de Ventas)
@@ -1468,6 +1540,11 @@ r.get('/balance/branches', h(async (req, res) => {
               max(case when action = 'cobro' then business_date end) as last_cobro
          from collector_moves where status = 'approved' and banca_id is not null and business_date <= $2 group by 1
      ), t as (${TRANSFER_SUMS('banca')}),
+     rc as (
+       -- recargas vendidas (lo cobrado menos la comisión de la banca); las fallidas o anuladas no cuentan
+       select banca_id, sum(case when business_date = $2 then amount - commission else 0 end) as rd,
+              sum(case when business_date < $2 then amount - commission else 0 end) as rp
+         from recharges where consortium_id = $1 and status in ('pending','done') and business_date <= $2 group by 1),
      tl as (select from_id as id, max(business_date) as last_t from transfers
              where consortium_id = $1 and from_kind = 'banca' and voided_at is null and business_date <= $2 group by 1)
      select b.id, b.code, b.name, g.id as group_id, g.name as group_name,
@@ -1479,7 +1556,8 @@ r.get('/balance/branches', h(async (req, res) => {
             coalesce(mv.cd, 0) + coalesce(t.dout, 0) as paid,
             -- Recibido: lo que el cobrador le lleva a la banca (suma)
             coalesce(mv.ed, 0) + coalesce(t.din, 0) as received,
-            coalesce(s.sp, 0) - coalesce(mv.gp, 0)
+            coalesce(rc.rd, 0) as recharge_sales,
+            coalesce(s.sp, 0) + coalesce(rc.rp, 0) - coalesce(mv.gp, 0)
               - (coalesce(mv.rp, 0) + coalesce(t.pout, 0) - coalesce(t.pin, 0)) as prev,
             greatest(mv.last_cobro, tl.last_t) as last_cuadre
        from bancas b
@@ -1488,11 +1566,13 @@ r.get('/balance/branches', h(async (req, res) => {
        left join mv on mv.banca_id = b.id
        left join t on t.id = b.id
        left join tl on tl.id = b.id
+       left join rc on rc.banca_id = b.id
       where b.consortium_id = $1
         and ($3::int is null or g.id = $3)
         and ($4::int is null or b.id = $4)
+        and ($5::int is null or b.route_id = $5)
       order by g.name, b.code`,
-    [req.cid, date, optInt(req.query.groupId), optInt(req.query.bancaId)],
+    [cid, date, groupId, bancaId, routeId],
   )).rows;
   const out = [];
   for (const x of rows) {
@@ -1500,14 +1580,19 @@ r.get('/balance/branches', h(async (req, res) => {
     if (daysWithout > 0 && daysSince !== null && daysSince < daysWithout) continue;
     const o = { id: x.id, code: x.code, name: x.name, groupId: x.group_id, group: x.group_name,
       showPending: x.show_pending,
-      sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: 0, otherSales: 0,
+      sales: r2(x.sales), pendingSales: x.show_pending ? r2(x.pending_sales) : 0, rechargeSales: r2(x.recharge_sales), otherSales: 0,
       expenses: r2(x.expenses), paid: r2(x.paid), received: r2(x.received), prev: r2(x.prev), daysSince };
-    // Balance = Anterior + Ventas netas + Ticket Pend. − Gastos − Pagado + Recibido.
+    // Balance = Anterior + Ventas netas + Ticket Pend. + Ventas Recargas − Gastos − Pagado + Recibido.
     // Los premios pagados ya están dentro de Ventas netas (al pagarse salen de Ticket Pend.).
-    o.balance = r2(o.prev + o.sales + o.pendingSales - o.expenses - o.paid + o.received);
+    o.balance = r2(o.prev + o.sales + o.pendingSales + o.rechargeSales - o.expenses - o.paid + o.received);
     out.push(o);
   }
-  res.json({ date, rows: out });
+  return out;
+}
+r.get('/balance/branches', h(async (req, res) => {
+  const date = await dayParam(req.query.date);
+  const rows = await branchBalances(req.cid, date, { groupId: optInt(req.query.groupId), bancaId: optInt(req.query.bancaId), days: req.query.days });
+  res.json({ date, rows });
 }));
 
 /** Cajas / Bancos. */
@@ -1684,6 +1769,117 @@ r.post('/riferos', h(async (req, res) => {
   await audit(who(req), 'rifero.create', { id: row.id }, undefined, req.cid);
   res.status(201).json({ rifero: row });
 }));
+
+// ---------------------------------------------------------------- recargas
+const RC_STATUS = { pending: 'Pendiente', done: 'Aplicada', failed: 'Fallida', void: 'Anulada' };
+r.get('/recharge-settings', h(async (req, res) => {
+  const k = (await q('select recharges_enabled, recharge_provider from consortiums where id = $1', [req.cid])).rows[0];
+  let ops = (await q('select * from recharge_operators where consortium_id = $1 order by name', [req.cid])).rows;
+  if (!ops.length) {
+    // compañías de República Dominicana, para empezar
+    for (const n of ['Claro', 'Altice', 'Viva']) await q('insert into recharge_operators (consortium_id, name) values ($1,$2) on conflict do nothing', [req.cid, n]);
+    ops = (await q('select * from recharge_operators where consortium_id = $1 order by name', [req.cid])).rows;
+  }
+  res.json({
+    enabled: k.recharges_enabled, provider: k.recharge_provider, providers: providerNames(),
+    operators: ops.map((o) => ({ id: o.id, name: o.name, commissionPct: Number(o.commission_pct), min: Number(o.min_amount), max: Number(o.max_amount), active: o.active })),
+  });
+}));
+r.put('/recharge-settings', h(async (req, res) => {
+  const b = req.body;
+  if (b.enabled !== undefined) await q('update consortiums set recharges_enabled = $2 where id = $1', [req.cid, yesNo(b.enabled, false)]);
+  if (b.provider !== undefined) {
+    if (!providerNames().some((p) => p.id === b.provider)) throw bad('Proveedor inválido');
+    await q('update consortiums set recharge_provider = $2 where id = $1', [req.cid, b.provider]);
+  }
+  if (Array.isArray(b.operators)) {
+    for (const o of b.operators) {
+      const pct = num(o.commissionPct, 'comisión', { min: 0, max: 100 });
+      const min = num(o.min, 'monto mínimo', { min: 1, max: 1e6 });
+      const max = num(o.max, 'monto máximo', { min: 1, max: 1e6 });
+      if (min > max) throw bad('El monto mínimo no puede ser mayor que el máximo');
+      if (o.id) {
+        const u = await q('update recharge_operators set commission_pct = $3, min_amount = $4, max_amount = $5, active = $6 where id = $1 and consortium_id = $2',
+          [Number(o.id), req.cid, pct, min, max, yesNo(o.active, true)]);
+        if (!u.rowCount) throw notFound();
+      } else {
+        await q('insert into recharge_operators (consortium_id, name, commission_pct, min_amount, max_amount) values ($1,$2,$3,$4,$5)',
+          [req.cid, str(o.name, 'compañía', { max: 40 }), pct, min, max]);
+      }
+    }
+  }
+  await audit(who(req), 'recharge.settings', { enabled: b.enabled, provider: b.provider }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+r.get('/recharges', h(async (req, res) => {
+  const today = await businessDate();
+  const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
+  const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : today;
+  const status = Object.keys(RC_STATUS).includes(req.query.status) ? req.query.status : null;
+  const rows = (await q(
+    `select r.id, to_char(r.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at, b.code || ' - ' || b.name as banca,
+            o.name as operator, r.phone, r.amount, r.commission, r.status, r.provider_ref
+       from recharges r join bancas b on b.id = r.banca_id join recharge_operators o on o.id = r.operator_id
+      where r.consortium_id = $1 and r.business_date between $2 and $3 and ($4::text is null or r.status = $4)
+      order by r.id desc limit 2000`, [req.cid, from, to, status],
+  )).rows;
+  res.json({ recharges: rows.map((x) => ({ id: Number(x.id), at: x.at, banca: x.banca, operator: x.operator, phone: x.phone,
+    amount: Number(x.amount), commission: Number(x.commission), status: x.status, statusLabel: RC_STATUS[x.status], ref: x.provider_ref || '' })) });
+}));
+/** La oficina aplica la recarga a mano y la marca: aplicada, fallida o anulada. */
+r.put('/recharges/:id', h(async (req, res) => {
+  const st = String(req.body.status || '');
+  if (!['done', 'failed', 'void'].includes(st)) throw bad('Estatus inválido');
+  const u = await q(
+    `update recharges set status = $3, provider_ref = coalesce($4, provider_ref), updated_at = now()
+      where id = $1 and consortium_id = $2 and status in ('pending', 'done') returning id`,
+    [Number(req.params.id), req.cid, st, req.body.ref ? String(req.body.ref).slice(0, 60) : null],
+  );
+  if (!u.rowCount) throw bad('La recarga no existe o ya fue cerrada');
+  await audit(who(req), 'recharge.status', { id: Number(req.params.id), status: st }, undefined, req.cid);
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------- supervisores
+const supRow = (x) => ({ id: x.id, name: x.name, cedula: x.cedula || '', phone: x.phone || '', pct: Number(x.pct), active: x.active, groupIds: x.group_ids || [] });
+r.get('/supervisors', h(async (req, res) => {
+  const rows = (await q(
+    `select s.*, coalesce(array_agg(g.id order by g.name) filter (where g.id is not null), '{}') as group_ids
+       from supervisors s left join groups g on g.supervisor_id = s.id
+      where s.consortium_id = $1 group by s.id order by s.name`, [req.cid],
+  )).rows;
+  res.json({ supervisors: rows.map(supRow) });
+}));
+async function saveSupervisor(req, id = null) {
+  const b = req.body;
+  const d = {};
+  if (b.name !== undefined || !id) d.name = str(b.name, 'nombre', { max: 100 });
+  if (b.cedula !== undefined) d.cedula = b.cedula ? String(b.cedula).replace(/[^\d-]/g, '').slice(0, 20) || null : null;
+  if (b.phone !== undefined) d.phone = b.phone ? String(b.phone).slice(0, 30) : null;
+  if (b.pct !== undefined) d.pct = num(b.pct, 'porcentaje', { min: 0, max: 100 });
+  if (b.active !== undefined) d.active = yesNo(b.active, true);
+  const groupIds = Array.isArray(b.groupIds) ? b.groupIds.map(Number).filter(Boolean) : null;
+  if (groupIds) for (const g of groupIds) await own('groups', g, req.cid);
+  return tx(async (c) => {
+    let row;
+    if (id) {
+      if (!(await c.query('select 1 from supervisors where id = $1 and consortium_id = $2', [id, req.cid])).rows[0]) throw notFound();
+      if (Object.keys(d).length) { const s = updateSql('supervisors', id, d); await c.query(s.text, s.values); }
+      row = { id };
+    } else {
+      const ins = insertSql('supervisors', { ...d, consortium_id: req.cid });
+      row = (await c.query(ins.text, ins.values)).rows[0];
+    }
+    if (groupIds) {
+      await c.query('update groups set supervisor_id = null where supervisor_id = $1 and consortium_id = $2', [row.id, req.cid]);
+      if (groupIds.length) await c.query('update groups set supervisor_id = $1 where id = any($2::int[]) and consortium_id = $3', [row.id, groupIds, req.cid]);
+    }
+    await audit(who(req), id ? 'supervisor.update' : 'supervisor.create', { id: row.id }, c, req.cid);
+    return row.id;
+  });
+}
+r.post('/supervisors', h(async (req, res) => res.status(201).json({ id: await saveSupervisor(req) })));
+r.put('/supervisors/:id', h(async (req, res) => res.json({ id: await saveSupervisor(req, Number(req.params.id)) })));
 
 // ---------------------------------------------------------------- cuentas contables
 const ACC_TYPES = ['activo', 'pasivo', 'capital', 'ingreso', 'gasto'];

@@ -693,6 +693,8 @@
     if (key === 'monitorear-balance') window.setBalanceSubTab(balTab);
     if (key === 'cobrador') window.respBack();
     if (key === 'cuentas-contables') { window.accReset(); accLoad(); }
+    if (key === 'supervisores') window.supBack();
+    if (key === 'recargas') rcLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1233,17 +1235,18 @@
   };
 
   // ------------------------------------------------------------------ reportes genéricos
-  let rgKey = null; let rgData = null; let rgCatalog = null;
+  let rgKey = null; let rgData = null; let rgCatalog = null; let rgCatalogSuper = false;
   const rgMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const rgCell = (c, v) => {
     if (c.type === 'money') return `<td class="py-2 px-2.5 text-right font-mono ${Number(v) < 0 ? 'text-[#CE1126]' : ''}">${Number(v) < 0 ? '-' : ''}$${rgMoney(Math.abs(v))}</td>`;
     if (c.type === 'int') return `<td class="py-2 px-2.5 text-right font-mono">${Number(v || 0)}</td>`;
+    if (c.type === 'pct') return `<td class="py-2 px-2.5 text-right font-mono">${Number(v || 0)}%</td>`;
     return `<td class="py-2 px-2.5">${esc(v ?? '')}</td>`;
   };
   window.openReport = async function (key) {
     window.openSubmenuPage('reporte-gen');
     rgKey = key; rgData = null; $('rg-result').innerHTML = '';
-    try { if (!rgCatalog) rgCatalog = (await api('/reports/catalog')).reports; } catch (err) { return toast(err.message, 'error'); }
+    try { if (!rgCatalog) { const c = await api('/reports/catalog'); rgCatalog = c.reports; rgCatalogSuper = c.isSuper; } } catch (err) { return toast(err.message, 'error'); }
     const meta = rgCatalog.find((x) => x.key === key) || { title: 'Reporte', filters: [] };
     $('rg-title').textContent = meta.title;
     const crumb = $('crumb-child'); if (crumb) crumb.textContent = meta.title;
@@ -1257,12 +1260,28 @@
     $('rg-group').innerHTML = '<option value="">Todos...</option>' + (db.groups || []).map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
     $('rg-banca').innerHTML = '<option value="">Todas...</option>' + (db.bancas || []).map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
     $('rg-route').innerHTML = '<option value="">Todas...</option>' + (db.routes || []).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+    if (!$('rg-cut').value) $('rg-cut').value = today;
+    if (meta.filters.includes('account')) {
+      try {
+        const accs = (await api('/accounting-accounts')).accounts.filter((a) => a.active);
+        $('rg-account').innerHTML = accs.map((a) => `<option value="${esc(a.code)}">${esc(a.code)} - ${esc(a.name)}</option>`).join('');
+      } catch (err) { toast(err.message, 'error'); }
+    }
+    if (meta.filters.includes('consortium')) {
+      let ks = [];
+      try { if (rgCatalogSuper) ks = (await api('/consortiums')).consortiums; } catch { ks = []; }
+      $('rg-consortium').innerHTML = rgCatalogSuper ? '<option value="">Todos</option>' + ks.map((k) => `<option value="${k.id}">${esc(k.name)}</option>`).join('') : '<option value="">Mi consorcio</option>';
+      $('rg-consortium').disabled = !rgCatalogSuper;
+    }
     window.scrollTo(0, 0);
     window.runReport();
   };
   window.runReport = async function () {
     if (!rgKey) return;
-    const qs = new URLSearchParams({ from: val('rg-from'), to: val('rg-to') });
+    const meta = (rgCatalog || []).find((x) => x.key === rgKey) || { filters: [] };
+    const qs = new URLSearchParams(meta.filters.includes('to') ? { to: val('rg-cut') } : { from: val('rg-from'), to: val('rg-to') });
+    if (meta.filters.includes('account')) qs.set('account', val('rg-account'));
+    if (meta.filters.includes('consortium') && val('rg-consortium')) qs.set('consortiumId', val('rg-consortium'));
     if (val('rg-group')) qs.set('groupId', val('rg-group'));
     if (val('rg-banca')) qs.set('bancaId', val('rg-banca'));
     if (val('rg-route')) qs.set('routeId', val('rg-route'));
@@ -1274,7 +1293,7 @@
     const tot = d.totals ? `<tr class="bg-[#e6ecf8] font-bold text-[#0038A8]">${cols.map((c, i) => (i === 0 ? `<td class="py-2 px-2.5">Total (${d.rows.length})</td>` : c.key in d.totals ? rgCell(c, d.totals[c.key]) : '<td></td>')).join('')}</tr>` : '';
     const body = d.rows.map((r, i) => `<tr class="${r.bold ? 'font-bold bg-[#e6ecf8]' : i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">${cols.map((c) => rgCell(c, r[c.key])).join('')}</tr>`).join('')
       || `<tr><td colspan="${cols.length}" class="py-6 text-center text-slate-500">No hay datos para este rango.</td></tr>`;
-    const range = d.from === d.to ? d.from.split('-').reverse().join('-') : `${d.from.split('-').reverse().join('-')} al ${d.to.split('-').reverse().join('-')}`;
+    const range = meta.filters.includes('to') ? `corte al ${d.to.split('-').reverse().join('-')}` : d.from === d.to ? d.from.split('-').reverse().join('-') : `${d.from.split('-').reverse().join('-')} al ${d.to.split('-').reverse().join('-')}`;
     $('rg-result').innerHTML = `<p class="mb-2 text-slate-600">Fecha: <b>${range}</b></p><table class="w-full text-sm border border-slate-200">${head}${tot}${body}</table>`;
   };
   window.printReport = function () {
@@ -1540,6 +1559,98 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ recargas
+  let rcOps = [];
+  const rcMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  async function rcLoad() {
+    let c;
+    try { c = await api('/recharge-settings'); } catch (err) { return toast(err.message, 'error'); }
+    rcOps = c.operators;
+    $('rc-enabled').value = c.enabled ? 'Si' : 'No';
+    $('rc-provider').innerHTML = c.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    $('rc-provider').value = c.provider;
+    const inp = 'class="w-24 px-2 py-1.5 border border-slate-300 font-mono"';
+    $('rc-ops').innerHTML = rcOps.map((o, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}">
+        <td class="py-2 px-2.5 font-semibold">${esc(o.name)}</td>
+        <td class="py-2 px-2.5"><input type="number" min="0" max="100" step="0.01" id="rc-pct-${o.id}" value="${o.commissionPct}" ${inp}></td>
+        <td class="py-2 px-2.5"><input type="number" min="1" id="rc-min-${o.id}" value="${o.min}" ${inp}></td>
+        <td class="py-2 px-2.5"><input type="number" min="1" id="rc-max-${o.id}" value="${o.max}" ${inp}></td>
+        <td class="py-2 px-2.5 text-center"><input type="checkbox" id="rc-act-${o.id}" ${o.active ? 'checked' : ''} class="accent-[#0038A8]"></td></tr>`).join('');
+    const today = iso(window.getMasterDateObject ? window.getMasterDateObject() : new Date());
+    if (!$('rc-from').value) $('rc-from').value = today;
+    if (!$('rc-to').value) $('rc-to').value = today;
+    rcLoadList();
+  }
+  window.rcSaveSettings = async function () {
+    const body = { enabled: val('rc-enabled'), provider: val('rc-provider'),
+      operators: rcOps.map((o) => ({ id: o.id, commissionPct: Number(val(`rc-pct-${o.id}`)) || 0, min: Number(val(`rc-min-${o.id}`)) || 1,
+        max: Number(val(`rc-max-${o.id}`)) || 1, active: $(`rc-act-${o.id}`).checked ? 'Si' : 'No' })) };
+    try { await api('/recharge-settings', { method: 'PUT', body }); toast('Configuración de recargas guardada.', 'success'); rcLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
+  window.rcLoadList = async function () {
+    const qs = new URLSearchParams({ from: val('rc-from'), to: val('rc-to') });
+    if (val('rc-status')) qs.set('status', val('rc-status'));
+    let list;
+    try { list = (await api(`/recharges?${qs}`)).recharges; } catch (err) { return toast(err.message, 'error'); }
+    const tag = (x) => `<span class="px-2 py-0.5 text-[10px] font-bold ${x.status === 'done' ? 'bg-[#0038A8] text-white' : x.status === 'pending' ? 'bg-[#e6ecf8] text-[#0038A8]' : 'bg-[#fbe7e9] text-[#CE1126]'}">${x.statusLabel}</span>`;
+    const btns = (x) => (x.status === 'pending'
+      ? `<button type="button" onclick="rcSet(${x.id},'done')" class="px-2 py-1 bg-[#0038A8] text-white font-semibold">Aplicada</button>
+         <button type="button" onclick="rcSet(${x.id},'failed')" class="px-2 py-1 border border-[#CE1126] text-[#CE1126] font-semibold">Fallida</button>`
+      : x.status === 'done' ? `<button type="button" onclick="rcSet(${x.id},'void')" class="px-2 py-1 border border-[#CE1126] text-[#CE1126] font-semibold">Anular</button>` : '');
+    $('rc-list').innerHTML = `<table class="w-full text-sm border border-slate-200"><thead><tr class="bg-[#0038A8] text-white text-left">
+        <th class="py-2 px-2.5">Fecha</th><th class="py-2 px-2.5">Sucursal</th><th class="py-2 px-2.5">Compañía</th><th class="py-2 px-2.5">Teléfono</th>
+        <th class="py-2 px-2.5 text-right">Monto</th><th class="py-2 px-2.5 text-right">Comisión</th><th class="py-2 px-2.5">Estatus</th><th class="py-2 px-2.5"></th></tr></thead><tbody>
+      ${list.map((x, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-2 px-2.5">${esc(x.at)}</td><td class="py-2 px-2.5">${esc(x.banca)}</td>
+        <td class="py-2 px-2.5">${esc(x.operator)}</td><td class="py-2 px-2.5 font-mono">${esc(x.phone.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3'))}</td>
+        <td class="py-2 px-2.5 text-right font-mono">$${rcMoney(x.amount)}</td><td class="py-2 px-2.5 text-right font-mono">$${rcMoney(x.commission)}</td>
+        <td class="py-2 px-2.5">${tag(x)}</td><td class="py-2 px-2.5 whitespace-nowrap">${btns(x)}</td></tr>`).join('')
+      || '<tr><td colspan="8" class="py-6 text-center text-slate-500">No hay recargas en este rango.</td></tr>'}</tbody></table>`;
+  };
+  window.rcSet = async function (id, status) {
+    const label = { done: 'Aplicada', failed: 'Fallida', void: 'Anulada' }[status];
+    if (status !== 'done' && !confirm(`¿Marcar la recarga como ${label}? Ya no contará en el balance de la banca.`)) return;
+    try { await api(`/recharges/${id}`, { method: 'PUT', body: { status } }); toast(`Recarga marcada como ${label}.`, 'success'); window.rcLoadList(); } catch (err) { toast(err.message, 'error'); }
+  };
+
+  // ------------------------------------------------------------------ supervisores
+  let supList = []; let supId = null;
+  async function supLoad() {
+    try { supList = (await api('/supervisors')).supervisors; } catch (err) { return toast(err.message, 'error'); }
+    const gname = (id) => (db.groups || []).find((g) => g.id === id)?.name || '';
+    $('sup-tbody').innerHTML = supList.map((x, i) => `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">
+        <td class="py-2.5 px-2.5 uppercase">${esc(x.name)}</td><td class="py-2.5 px-2.5 text-right font-mono">${x.pct}%</td>
+        <td class="py-2.5 px-2.5">${x.groupIds.map((g) => esc(gname(g))).join(', ') || '<span class="text-slate-400">Sin grupos</span>'}</td>
+        <td class="py-2.5 px-2.5 text-center"><input type="checkbox" disabled ${x.active ? 'checked' : ''} class="accent-[#0038A8]"></td>
+        <td class="py-2.5 px-2.5 text-center"><button type="button" onclick="supOpen(${x.id})" title="Editar" class="text-[#0038A8] text-lg"><i class="fa-solid fa-circle-check"></i></button></td>
+      </tr>`).join('') || '<tr><td colspan="5" class="py-6 text-center text-slate-500">No hay supervisores.</td></tr>';
+  }
+  window.supOpen = function (id) {
+    supId = id || null;
+    const x = supList.find((s) => s.id === id) || { name: '', cedula: '', phone: '', pct: 0, active: true, groupIds: [] };
+    $('sup-name').value = x.name; $('sup-cedula').value = x.cedula; $('sup-phone').value = x.phone; $('sup-pct').value = x.pct;
+    $('sup-status').value = x.active ? 'Si' : 'No';
+    // un grupo solo puede tener un supervisor: se indica si ya lo tiene otro
+    const owner = {}; supList.forEach((s) => s.groupIds.forEach((g) => { owner[g] = s; }));
+    $('sup-groups').innerHTML = (db.groups || []).map((g) => {
+      const o = owner[g.id]; const other = o && o.id !== supId;
+      return `<label class="flex items-center gap-2"><input type="checkbox" class="sup-g accent-[#0038A8]" value="${g.id}" ${x.groupIds.includes(g.id) ? 'checked' : ''}>
+        ${esc(g.name)}${other ? ` <span class="text-[10px] text-[#CE1126]">(de ${esc(o.name)})</span>` : ''}</label>`;
+    }).join('') || '<span class="text-slate-400">No hay grupos.</span>';
+    $('sup-list-view').classList.add('hidden'); $('sup-form-view').classList.remove('hidden');
+  };
+  window.supBack = function () { $('sup-form-view').classList.add('hidden'); $('sup-list-view').classList.remove('hidden'); supLoad(); };
+  window.supSave = async function () {
+    const body = { name: val('sup-name').trim(), cedula: val('sup-cedula').trim(), phone: val('sup-phone').trim(), pct: Number(val('sup-pct')) || 0,
+      active: val('sup-status'), groupIds: [...document.querySelectorAll('.sup-g:checked')].map((e) => Number(e.value)) };
+    if (!body.name) return toast('Escriba el nombre.', 'error');
+    if (body.pct < 0 || body.pct > 100) return toast('El porcentaje debe estar entre 0 y 100.', 'error');
+    try {
+      await api(supId ? `/supervisors/${supId}` : '/supervisors', { method: supId ? 'PUT' : 'POST', body });
+      toast('Supervisor guardado.', 'success');
+      window.supBack();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ cuentas contables
   const ACC_TYPE = { activo: 'Activo', pasivo: 'Pasivo', capital: 'Capital', ingreso: 'Ingreso', gasto: 'Gasto' };
   let accList = []; let accEditId = null;
