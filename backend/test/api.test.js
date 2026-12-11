@@ -1228,3 +1228,49 @@ test('asistente IA: solo consulta, usa herramientas del consorcio, en el panel y
     for (const k of ['ANTHROPIC_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_APP_SECRET']) delete process.env[k];
   }
 });
+
+test('APK: código de validación del teléfono autorizado por la oficina y código de actualización', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo APK' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '951', name: 'Banca APK', groupId: g.group.id } });
+  const cashier = nb.terminal.cashier; const password = nb.terminal.initialPassword;
+  const tid = nb.terminal.id;
+  const login = (deviceId) => api('POST', '/api/pos/login', { body: { cashier, password, deviceId } });
+
+  // el código es el mismo cada vez para el mismo teléfono y tiene formato XXXX-XXXX
+  const code = deviceCode('telefono-AAA-111');
+  assert.match(code, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+  assert.equal(deviceCode('telefono-AAA-111'), code);
+  assert.notEqual(deviceCode('telefono-BBB-222'), code);
+
+  // sin autorización: no entra y el error le dice qué código mandar
+  const no = await login('telefono-AAA-111');
+  assert.equal(no.status, 403);
+  assert.match(no.body.error, new RegExp(code));
+
+  // la oficina autoriza ese código (otro consorcio no puede)
+  assert.equal((await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.adminB, body: { code } })).status, 404);
+  assert.equal((await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.admin, body: { code: '12' } })).status, 400);
+  assert.equal((await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.admin, body: { code: code.toLowerCase().replace('-', ' ') } })).status, 200);
+  // otro teléfono con el mismo usuario y clave no entra
+  assert.equal((await login('telefono-BBB-222')).status, 403);
+  // el autorizado sí, y queda enlazado
+  assert.equal((await login('telefono-AAA-111')).status, 200);
+  assert.equal((await login('telefono-AAA-111')).status, 200);
+  assert.equal((await login('telefono-BBB-222')).status, 403);
+  // cambiar de teléfono: la oficina autoriza el código nuevo y el viejo queda fuera
+  await api('POST', `/api/admin/terminals/${tid}/authorize-device`, { token: S.admin, body: { code: deviceCode('telefono-BBB-222') } });
+  assert.equal((await login('telefono-AAA-111')).status, 403);
+  assert.equal((await login('telefono-BBB-222')).status, 200);
+
+  // código de actualización: solo el superadministrador lo pone; la app lo usa para descargar
+  assert.equal((await api('POST', '/api/pos/app/update', { body: { code: 'x' } })).status, 403);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.adminB, body: { code: 'ABC123' } })).status, 403);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'a b' } })).status, 400);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'DOBET2026', version: '1.0.40' } })).status, 200);
+  assert.equal((await api('POST', '/api/pos/app/update', { body: { code: 'MAL' } })).status, 403);
+  const ok = await api('POST', '/api/pos/app/update', { body: { code: 'DOBET2026' } });
+  assert.equal(ok.status, 200);
+  assert.match(ok.url, /^https:\/\/github\.com\/.+\/releases\/latest\/download\/DObet-POS\.apk$/);
+  assert.equal(ok.version, '1.0.40');
+});

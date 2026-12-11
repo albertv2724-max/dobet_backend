@@ -5,6 +5,8 @@ on:
     paths:
       - 'apk/app/**'
       - '.github/workflows/main.yml'
+permissions:
+  contents: write   # para publicar la APK firmada como "release" y que el botón Descargar la encuentre
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -57,3 +59,15 @@ jobs:
         with:
           name: DObet-POS-${{ env.VERSION_NAME }}-firmada
           path: apk/app/android/app/build/outputs/apk/release/DObet-POS-*.apk
+
+      # Publicar la APK firmada para el botón Descargar de la app (solo desde main)
+      - name: Publicar versión para Descargar
+        if: env.HAS_KEY == 'true' && github.ref == 'refs/heads/main'
+        working-directory: apk/app/android/app/build/outputs/apk/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp DObet-POS-${VERSION_NAME}.apk DObet-POS.apk
+          gh release create "pos-v${VERSION_NAME}" DObet-POS.apk "DObet-POS-${VERSION_NAME}.apk" \
+            --repo "${{ github.repository }}" --title "DObet POS ${VERSION_NAME}" \
+            --notes "APK firmada de DObet POS, versión ${VERSION_NAME}." --latest

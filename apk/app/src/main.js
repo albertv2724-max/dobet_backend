@@ -2,7 +2,7 @@ import {
   $, esc, money, uuid, toast, openModal, closeModal, confirmModal, busy, drParts, fmt12,
 } from './util.js';
 import {
-  getPref, setPref, delPref, getDeviceId, configureApi, normalizeUrl, get, post,
+  getPref, setPref, delPref, getDeviceId, configureApi, get, post,
 } from './api.js';
 import {
   WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
@@ -12,8 +12,11 @@ const VERSION = '1.0.0';
 const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta' };
 const showNumber = (n) => n.match(/../g).join('-');
 
+// Dirección del servidor fija dentro de la app: nadie la puede cambiar desde el teléfono.
+const SERVER_URL = 'https://dobet-api.onrender.com';
+
 const S = {
-  cfg: { serverUrl: 'https://dobet-api.onrender.com', lastUser: '', printer: { type: '', address: '', name: '' } },
+  cfg: { serverUrl: SERVER_URL, lastUser: '', printer: { type: '', address: '', name: '' } },
   mode: 'pos',
   screen: 'login',
   deviceId: '',
@@ -39,13 +42,14 @@ function printerSettings() {
 // =====================================================================  arranque
 async function init() {
   S.cfg = { ...S.cfg, ...(await getPref('cfg', {})) };
+  S.cfg.serverUrl = SERVER_URL; // aunque una versión vieja haya guardado otra dirección
   S.cfg.printer = { type: '', address: '', name: '', ...(S.cfg.printer || {}) };
   S.deviceId = await getDeviceId();
   configureApi({ url: S.cfg.serverUrl, authLost });
 
   const session = await getPref('session');
-  if (session?.token && S.cfg.serverUrl) {
-    S.mode = session.mode;
+  if (session?.token && session.mode === 'pos') {
+    S.mode = 'pos';
     configureApi({ tok: session.token });
     await enterSession();
   } else {
@@ -64,12 +68,8 @@ async function authLost(msg) {
 
 async function enterSession() {
   try {
-    if (S.mode === 'pos') {
-      await loadBoot();
-      S.screen = 'pos'; S.tab = 'sell';
-    } else {
-      S.screen = 'collector'; S.tab = 'bancas';
-    }
+    await loadBoot();
+    S.screen = 'pos'; S.tab = 'sell';
     render();
   } catch (e) {
     if (e.status === 0) showOffline(e.message);
@@ -88,30 +88,101 @@ async function loadBoot() {
 // =====================================================================  acceso
 function showLogin(errMsg = '') {
   S.screen = 'login';
-  const pos = S.mode === 'pos';
+  S.mode = 'pos';
   app().innerHTML = `
     <div class="login">
+      <div class="login-top"><button class="gear" data-act="gear" aria-label="Configuración">⚙</button></div>
       <div class="logo"><div class="brand">DO<b>bet</b></div><div class="bars"></div></div>
-      <div class="seg">
-        <button data-act="mode" data-v="pos" class="${pos ? 'on' : ''}">Terminal POS</button>
-        <button data-act="mode" data-v="collector" class="${pos ? '' : 'on'}">Cobrador</button>
-      </div>
       <div class="card">
-        <label class="f">Dirección del servidor</label>
-        <input id="lg-url" class="in" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://api.tudominio.com" value="${esc(S.cfg.serverUrl)}">
-        <label class="f">${pos ? 'Usuario (código de banca)' : 'Usuario'}</label>
+        <h3>Entrar</h3>
+        <label class="f">Usuario</label>
         <input id="lg-user" class="in" autocapitalize="off" autocomplete="off" value="${esc(S.cfg.lastUser)}">
-        <label class="f">${pos ? 'Clave' : 'PIN'}</label>
-        <input id="lg-pass" class="in" type="password" autocomplete="off" ${pos ? '' : 'inputmode="numeric"'}>
-        ${pos ? `
-        <label class="f">Código de Validación</label>
-        <input id="lg-pair" class="in mono" autocapitalize="characters" autocomplete="off" placeholder="DOBET-XXXX-XXXX">
-        <div class="note">Solo se pide la primera vez, para enlazar este teléfono a la terminal. Si ya está enlazado, déjelo vacío.</div>` : ''}
+        <label class="f">Clave</label>
+        <input id="lg-pass" class="in" type="password" autocomplete="off">
         <div id="lg-err" class="err ${errMsg ? '' : 'hidden'}">${esc(errMsg)}</div>
         <button class="btn block" id="lg-go" data-act="login" style="margin-top:14px">Entrar</button>
       </div>
-      <div class="note center">v${VERSION} · ID del dispositivo:<br><span class="mono">${esc(S.deviceId)}</span></div>
+      <div class="note center">Versión ${VERSION}</div>
     </div>`;
+}
+
+// =====================================================================  menú ⚙ (impresora, descargar, código de validación)
+function gearMenu() {
+  openModal(`<h2>Configuración</h2>
+    <button class="btn block" data-act="g-printer">🖨 Impresora</button>
+    <button class="btn block" data-act="g-download" style="margin-top:8px">⬇ Descargar actualización</button>
+    <button class="btn block" data-act="g-code" style="margin-top:8px">🔑 Código de validación</button>
+    <button class="btn gray block" data-act="close-modal" style="margin-top:14px">Cerrar</button>
+    <div class="note center" style="margin-top:8px">Versión ${VERSION}</div>`);
+}
+
+function printerModal() {
+  const p = S.cfg.printer;
+  const eff = printerSettings().type;
+  const adminType = S.boot?.terminal?.printerType;
+  openModal(`<h2>Impresora</h2>
+    <label class="f">Tipo</label>
+    <select id="pm-type" class="in">
+      ${adminType ? `<option value="" ${p.type ? '' : 'selected'}>Según el administrador (${esc(PRINTER_LABELS[adminType])})</option>` : ''}
+      ${Object.entries(PRINTER_LABELS).map(([k, v]) => `<option value="${k}" ${(p.type || (!adminType && eff)) === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+    </select>
+    ${eff !== 'sunmi' ? `<label class="f">Impresora Bluetooth</label>
+      <div class="row"><div class="grow"><b>${esc(p.name || p.address || 'Ninguna enlazada')}</b></div>
+      <button class="btn sm" data-act="bt-scan">Enlazar</button></div>
+      <div class="note">Si no aparece, empareje primero la impresora en el Bluetooth del teléfono.</div>` : ''}
+    <button class="btn gray block" data-act="test-print" style="margin-top:12px">Prueba de impresión</button>
+    <button class="btn gray block" data-act="close-modal" style="margin-top:8px">Cerrar</button>`, () => {
+    $('#pm-type').addEventListener('change', async (e) => {
+      S.cfg.printer.type = e.target.value;
+      await saveCfg();
+      printerModal();
+    });
+  });
+}
+
+function downloadModal() {
+  openModal(`<h2>Actualizar</h2>
+    <p>Indique el código de actualización que le dio la oficina.</p>
+    <input id="dl-code" class="in mono" autocomplete="off" autocapitalize="characters">
+    <div id="dl-err" class="err hidden"></div>
+    <div class="row" style="margin-top:12px;gap:8px">
+      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+      <button class="btn grow" data-act="dl-go">OK</button></div>`, () => $('#dl-code').focus());
+}
+async function downloadGo(btn) {
+  const err = $('#dl-err');
+  const code = ($('#dl-code').value || '').trim();
+  if (!code) { err.textContent = 'Escriba el código'; err.classList.remove('hidden'); return; }
+  busy(btn, true, 'Verificando…');
+  try {
+    configureApi({ url: SERVER_URL });
+    const { url, version } = await post('/api/pos/app/update', { code }, { auth: false });
+    closeModal();
+    toast(version ? `Descargando la versión ${version}…` : 'Descargando la versión disponible…', 'ok');
+    // se abre en el navegador del teléfono; al terminar, toque el archivo para instalarlo
+    window.open(url, '_system') || (window.location.href = url);
+  } catch (e) {
+    err.textContent = e.message; err.classList.remove('hidden');
+    busy(btn, false);
+  }
+}
+
+// El Código de Validación sale del ID del teléfono (igual que lo calcula el servidor).
+async function myDeviceCode() {
+  const data = new TextEncoder().encode(`dobet-dispositivo:${S.deviceId}`);
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  const A = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let s = '';
+  for (let i = 0; i < 8; i++) s += A[h[i] % A.length];
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+async function codeModal() {
+  const code = await myDeviceCode();
+  openModal(`<h2>Código de validación</h2>
+    <p>Envíe este código a la oficina. Hasta que lo autoricen, este teléfono no puede entrar como terminal.</p>
+    <div class="vcode mono">${esc(code)}</div>
+    <button class="btn block" data-act="copy-code" data-code="${esc(code)}">Copiar código</button>
+    <button class="btn gray block" data-act="close-modal" style="margin-top:8px">Cerrar</button>`);
 }
 
 function showOffline(msg) {
@@ -131,26 +202,16 @@ function showOffline(msg) {
 async function doLogin(btn) {
   const err = $('#lg-err');
   err.classList.add('hidden');
-  const pos = S.mode === 'pos';
   try {
-    const url = normalizeUrl($('#lg-url').value);
     const user = $('#lg-user').value.trim();
     const pass = $('#lg-pass').value;
-    if (!user || !pass) throw new Error(pos ? 'Ingrese usuario y clave' : 'Ingrese usuario y PIN');
+    if (!user || !pass) throw new Error('Ingrese usuario y clave');
     busy(btn, true, 'Entrando…');
-    configureApi({ url, tok: '' });
-    let res;
-    if (pos) {
-      res = await post('/api/pos/login', {
-        cashier: user, password: pass, deviceId: S.deviceId,
-        pairCode: ($('#lg-pair').value || '').trim() || undefined,
-      }, { auth: false });
-    } else {
-      res = await post('/api/collector/login', { username: user, pin: pass }, { auth: false });
-    }
-    S.cfg.serverUrl = url; S.cfg.lastUser = user;
+    configureApi({ url: SERVER_URL, tok: '' });
+    const res = await post('/api/pos/login', { cashier: user, password: pass, deviceId: S.deviceId }, { auth: false });
+    S.cfg.lastUser = user;
     await saveCfg();
-    await setPref('session', { mode: S.mode, token: res.token });
+    await setPref('session', { mode: 'pos', token: res.token });
     configureApi({ tok: res.token });
     S.cart = []; S.sel = new Set(); S.clientRef = null;
     await enterSession();
@@ -176,9 +237,7 @@ function render() {
     ...(S.boot?.recharges ? [['recharges', '📱', 'Recargas']] : []),
     ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['settings', '⚙️', 'Ajustes'],
   ]);
-  else if (S.screen === 'collector') renderShell([
-    ['bancas', '🏪', 'Bancas'], ['moves', '💵', 'Movimientos'], ['out', '🚪', 'Salir'],
-  ]);
+
 }
 
 function renderShell(items) {
@@ -204,7 +263,6 @@ function renderTab() {
   S.chipSig = '';
   const fn = {
     sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, recharges: viewRecharges,
-    bancas: viewBancas, moves: viewMoves,
   }[S.tab];
   if (fn) fn();
 }
@@ -231,14 +289,10 @@ function tick() {
 }
 
 async function heartbeat() {
-  if (S.screen !== 'pos' && S.screen !== 'collector') return;
+  if (S.screen !== 'pos') return;
   try {
-    if (S.screen === 'pos') {
-      const r = await post('/api/pos/ping');
-      S.offset = new Date(r.serverTime).getTime() - Date.now();
-    } else {
-      await get('/api/collector/moves');
-    }
+    const r = await post('/api/pos/ping');
+    S.offset = new Date(r.serverTime).getTime() - Date.now();
     S.online = true;
   } catch (e) {
     if (e.status === 0) S.online = false;
@@ -528,13 +582,12 @@ function viewSettings() {
       </select>
       ${bt ? `<label class="f">Impresora Bluetooth</label>
         <div class="row"><div class="grow"><b>${esc(p.name || (p.address ? p.address : 'Ninguna seleccionada'))}</b></div>
-        <button class="btn sm" data-act="bt-scan">Buscar</button></div>
+        <button class="btn sm" data-act="bt-scan">Enlazar</button></div>
         <div class="note">Empareje primero la impresora en los ajustes Bluetooth del teléfono si no aparece.</div>` : ''}
       <button class="btn gray block" data-act="test-print" style="margin-top:12px">Prueba de impresión</button>
     </div>
     <div class="card"><h3>Terminal</h3>
       <div class="muted" style="font-size:13px;line-height:1.6">
-        Servidor: <span class="mono">${esc(S.cfg.serverUrl)}</span><br>
         Terminal: ${esc(S.boot.terminal.name)} (${esc(S.boot.terminal.cashier)})<br>
         ID del dispositivo: <span class="mono">${esc(S.deviceId)}</span><br>
         Versión ${VERSION}</div>
@@ -587,84 +640,12 @@ async function btPick(addr, name, btn) {
     await saveCfg();
     closeModal();
     toast('Impresora conectada', 'ok');
-    viewSettings();
+    if (S.screen === 'pos' && S.tab === 'settings') viewSettings(); else printerModal();
   } catch (e) { toast(e.message || 'No se pudo conectar', 'bad'); busy(btn, false); }
-}
-
-// =====================================================================  COBRADOR
-async function viewBancas() {
-  loading();
-  try {
-    const { date, bancas } = await get('/api/collector/bancas');
-    view().innerHTML = `<div class="muted" style="margin:0 2px 8px">Resultado de ayer y cobros de hoy (${esc(date)})</div>` +
-      (bancas.length ? bancas.map((b) => `
-      <div class="card"><div class="row"><div class="grow"><b>${esc(b.code)} · ${esc(b.name)}</b></div>
-        <span class="tag ${b.yesterday.net > 0 ? 'ok' : 'warn'}">Neto ${money(b.yesterday.net)}</span></div>
-        <table class="t" style="margin-top:6px"><tbody>
-          <tr><td>Ventas ayer</td><td class="right">${money(b.yesterday.sales)}</td></tr>
-          <tr><td>Premios</td><td class="right">${money(b.yesterday.prizes)}</td></tr>
-          <tr><td>Gastos aprobados</td><td class="right">${money(b.yesterday.expenses)}</td></tr>
-          <tr><td>Cobrado hoy</td><td class="right"><b>${money(b.collectedToday)}</b></td></tr>
-        </tbody></table>
-        <div class="row" style="margin-top:8px">
-          <button class="btn green grow sm" data-act="move" data-id="${b.id}" data-name="${esc(b.code + ' · ' + b.name)}" data-kind="cobro">Cobro</button>
-          <button class="btn grow sm" data-act="move" data-id="${b.id}" data-name="${esc(b.code + ' · ' + b.name)}" data-kind="entrega">Entrega</button>
-          <button class="btn gray grow sm" data-act="move" data-id="${b.id}" data-name="${esc(b.code + ' · ' + b.name)}" data-kind="gasto">Gasto</button>
-        </div></div>`).join('') : '<div class="empty">No tiene bancas asignadas a su ruta</div>');
-  } catch (e) { failed(e, 'reload'); }
-}
-
-function moveModal(id, name, kind) {
-  openModal(`
-    <h2>${esc(name || 'Gasto general')}</h2>
-    <label class="f">Tipo</label>
-    <select id="mv-kind" class="in">
-      ${[['cobro', 'Cobro (recibo dinero de la banca)'], ['entrega', 'Entrega (pago/entrega a la banca)'], ['gasto', 'Gasto (requiere aprobación)']]
-    .filter(([k]) => id || k === 'gasto').map(([k, v]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${v}</option>`).join('')}
-    </select>
-    <label class="f">Monto (RD$)</label>
-    <input id="mv-amt" class="in big" inputmode="decimal" placeholder="0.00">
-    <label class="f">Nota (opcional)</label>
-    <input id="mv-note" class="in" maxlength="300">
-    <div class="row" style="margin-top:14px">
-      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
-      <button class="btn green grow" data-act="save-move" data-id="${id || ''}">Guardar</button>
-    </div>`);
-  $('#mv-amt').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); });
-}
-
-async function saveMove(bancaId, btn) {
-  const amount = Math.round(Number(String($('#mv-amt').value).replace(',', '.')) * 100) / 100;
-  if (!Number.isFinite(amount) || amount <= 0) return toast('Ingrese un monto válido', 'bad');
-  busy(btn, true, 'Guardando…');
-  try {
-    const r = await post('/api/collector/moves', {
-      action: $('#mv-kind').value, amount, note: $('#mv-note').value.trim() || undefined,
-      bancaId: bancaId ? Number(bancaId) : undefined,
-    });
-    closeModal();
-    toast(r.status === 'pending' ? 'Gasto enviado para aprobación' : 'Movimiento registrado', 'ok');
-    if (S.tab === 'bancas') viewBancas(); else viewMoves();
-  } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
-}
-
-async function viewMoves() {
-  loading();
-  try {
-    const { moves } = await get('/api/collector/moves');
-    const st = { approved: ['ok', 'Aprobado'], pending: ['warn', 'Pendiente'], rejected: ['bad', 'Rechazado'] };
-    view().innerHTML = `<button class="btn block" data-act="move" data-id="" data-name="" data-kind="gasto" style="margin-bottom:12px">Registrar gasto general</button>
-      <div class="card"><h3>Mis movimientos</h3>${moves.length ? `<div class="list">${moves.map((m) => `
-        <div class="item"><div class="grow"><b>${{ cobro: 'Cobro', entrega: 'Entrega', gasto: 'Gasto' }[m.action]}</b> ${m.bancaCode ? `· ${esc(m.bancaCode)}` : ''}
-          <div class="muted" style="font-size:12px">${esc(m.when)}${m.note ? ` · ${esc(m.note)}` : ''}</div></div>
-          <div class="right"><b>${money(m.amount)}</b><br><span class="tag ${st[m.status][0]}">${st[m.status][1]}</span></div></div>`).join('')}</div>`
-      : '<div class="empty">Sin movimientos</div>'}</div>`;
-  } catch (e) { failed(e, 'reload'); }
 }
 
 // =====================================================================  eventos
 const actions = {
-  mode: (el) => { S.mode = el.dataset.v; showLogin(); },
   login: (el) => doLogin(el),
   retry: () => enterSession(),
   logout: () => logout(),
@@ -708,12 +689,18 @@ const actions = {
   'bt-scan': () => btScan(),
   'bt-pick': (el) => btPick(el.dataset.addr, el.dataset.name, el),
   'close-modal': () => closeModal(),
+  gear: () => gearMenu(),
+  'g-printer': () => printerModal(),
+  'g-download': () => downloadModal(),
+  'dl-go': (el) => downloadGo(el),
+  'g-code': () => codeModal(),
+  'copy-code': async (el) => {
+    try { await navigator.clipboard.writeText(el.dataset.code); toast('Código copiado', 'ok'); } catch { toast(el.dataset.code); }
+  },
   'rc-op': (el) => { RC.op = Number(el.dataset.id); RC.clientRef = null; viewRecharges(); },
   'rc-quick': (el) => { $('#rc-amt').value = el.dataset.v; },
   'rc-sell': (el) => rechargeSell(el),
   'rc-print': (el) => { const x = (RC.today || []).find((r) => r.id === Number(el.dataset.id)); if (x) printRecharge(x); },
-  move: (el) => moveModal(el.dataset.id, el.dataset.name, el.dataset.kind),
-  'save-move': (el) => saveMove(el.dataset.id, el),
 };
 
 document.addEventListener('click', (e) => {
@@ -725,7 +712,8 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
-  if (S.screen === 'login') actions.login($('#lg-go'));
+  if (e.target.id === 'dl-code') { actions['dl-go']($('[data-act="dl-go"]')); return; }
+  if (S.screen === 'login' && $('#lg-go')) actions.login($('#lg-go'));
   else if (S.screen === 'pos' && S.tab === 'sell' && e.target.id === 'amt') addPlay();
 });
 

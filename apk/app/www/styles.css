@@ -108,3 +108,8 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .toast { background: #0f172a; color: #fff; padding: 11px 14px; border-radius: 12px; font-weight: 700; font-size: 14px; max-width: 460px; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
 .toast.ok { background: var(--green); }
 .toast.bad { background: var(--red); }
+
+/* pantalla de entrada: botón de configuración arriba a la derecha */
+.login-top { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.gear { width: 46px; height: 46px; border-radius: 12px; border: 1px solid #cbd5e1; background: #fff; color: var(--blue); font-size: 26px; line-height: 1; }
+.vcode { font-size: 34px; font-weight: 800; letter-spacing: 4px; text-align: center; color: var(--blue); background: #e6ecf8; border: 2px dashed var(--blue); border-radius: 12px; padding: 14px 8px; margin: 12px 0; }

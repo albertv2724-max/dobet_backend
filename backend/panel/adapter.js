@@ -300,7 +300,7 @@
   };
 
   // ------------------------------------------------------------------ bancas
-  const secretsFor = (c) => ({ Banca: c.code, Nombre: c.name || '', Usuario: c.cashier, Clave: c.initialPassword, 'Código de Validación': c.pairCode });
+  const secretsFor = (c) => ({ Banca: c.code, Nombre: c.name || '', Usuario: c.cashier, Clave: c.initialPassword, 'Teléfono': 'Autorizar en Terminales con el código de la app' });
 
   window.handleSaveBancaSingle = async function (e) {
     e.preventDefault();
@@ -390,26 +390,31 @@
     origSelectTerm(id);
     const t = db.terminals.find((x) => x.id === id);
     if (!t) return;
-    $('edit-term-paircode').value = t.rawPair || '';
-    $('edit-term-paircode').readOnly = true;
+    $('edit-term-paircode').value = '';
+    $('edit-term-paircode').readOnly = false;
     $('edit-term-pass').value = '';
     $('edit-term-pass').placeholder = 'Vacío = no cambiar (mínimo 6 caracteres)';
     $('edit-term-banca-code').readOnly = true;
     $('edit-term-cashier').readOnly = true;
     const lbl = $('dobet-bound-note') || (() => { const d = document.createElement('div'); d.id = 'dobet-bound-note'; d.style.cssText = 'font-size:11px;font-weight:700;margin-top:4px;color:#475569'; $('edit-term-paircode').parentElement.appendChild(d); return d; })();
-    lbl.textContent = t.bound ? 'Este terminal ya está enlazado a un teléfono. Para cambiar de teléfono genere un código nuevo.' : (t.rawPair ? 'Código pendiente: se usa una sola vez al iniciar sesión en el teléfono.' : 'Sin código: genere uno para enlazar un teléfono.');
+    lbl.textContent = t.bound ? 'Enlazada a un teléfono. Para cambiar de teléfono, escriba el Código de Validación del teléfono nuevo y presione Autorizar teléfono.'
+      : t.deviceAuth ? `Autorizado el teléfono ${t.deviceAuth}: queda enlazado cuando entre por primera vez.`
+        : 'Sin autorizar: pida al encargado el Código de Validación (app → ⚙ → Código de validación), escríbalo aquí y presione Autorizar teléfono.';
   };
 
+  // La app genera el Código de Validación del teléfono; la oficina lo autoriza aquí.
   window.detectApkImeiValidationCode = async function () {
     const id = val('edit-term-id');
     const t = db.terminals.find((x) => x.id === id);
     if (!t) return;
-    if (t.bound && !confirm('Esto desvincula el teléfono actual de esta terminal. ¿Continuar?')) return;
+    const code = val('edit-term-paircode').trim().toUpperCase();
+    if (!/^[0-9A-Z]{4}-?[0-9A-Z]{4}$/.test(code)) return toast('Escriba el Código de Validación que aparece en el teléfono (ej. AB3D-7KMP).', 'error');
+    if (!confirm(`¿Autorizar el teléfono ${code} para la terminal ${t.cashier}?${t.bound ? '\n\nEl teléfono que usa ahora quedará fuera.' : ''}`)) return;
     try {
-      const out = await api(`/terminals/${t.sid}/pair-code`, { method: 'POST' });
+      const out = await api(`/terminals/${t.sid}/authorize-device`, { method: 'POST', body: { code } });
       await refresh();
       window.selectTerminalToModify(id);
-      showSecrets('Nuevo Código de Validación', [{ Terminal: t.id, Usuario: t.cashier, 'Código de Validación': out.pairCode }], 'Entregue este código al dueño del teléfono. Sirve una sola vez.');
+      toast(`Teléfono ${out.code} autorizado. Ya puede entrar con su usuario y clave.`, 'success');
     } catch (err) { toast(err.message, 'error'); }
   };
 
@@ -698,6 +703,7 @@
     if (key === 'supervisores') window.supBack();
     if (key === 'recargas') rcLoad();
     if (key === 'pizarra-auto') arLoad();
+    if (key === 'app-pos') apLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
 
@@ -1709,6 +1715,20 @@
   }
   window.openAssistant = function () { chat.open = true; chatRender(); };
   setTimeout(() => { if (token) chatRender(); }, 1200);
+
+  // ------------------------------------------------------------------ App POS: código de actualización
+  async function apLoad() {
+    try {
+      const st = (await api('/app-update')).settings;
+      $('ap-code').value = st.code || ''; $('ap-version').value = st.version || ''; $('ap-url').value = st.url || '';
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  window.apSave = async function () {
+    try {
+      await api('/app-update', { method: 'PUT', body: { code: val('ap-code').trim(), version: val('ap-version').trim(), url: val('ap-url').trim() } });
+      toast('Guardado.', 'success');
+    } catch (err) { toast(err.message, 'error'); }
+  };
 
   // ------------------------------------------------------------------ monitor por fecha
   const monCache = { date: null, list: [] };

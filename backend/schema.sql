@@ -529,3 +529,9 @@ create table if not exists assistant_messages (
   at      timestamptz not null default now()
 );
 create index if not exists assistant_messages_phone on assistant_messages (phone, at);
+-- =====================================================================
+-- APK: el teléfono genera su Código de Validación y la oficina lo autoriza
+-- (así nadie pone ni quita terminales sin permiso).
+-- =====================================================================
+alter table terminals add column if not exists device_auth    text;          -- código autorizado por la oficina
+alter table terminals add column if not exists device_auth_at timestamptz;
