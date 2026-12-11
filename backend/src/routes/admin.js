@@ -1246,6 +1246,37 @@ r.get('/reports/run/:key', h(async (req, res) => {
   const totals = rep.totals ? Object.fromEntries(rep.totals.map((k) => [k, Math.round(rows.reduce((a, x) => a + Number(x[k] || 0), 0) * 100) / 100])) : null;
   res.json({ key: req.params.key, title: rep.title, from, to, columns: rep.columns, rows, totals, generatedAt: new Date().toISOString() });
 }));
+/** Detalle de Jugadas (F10): cuánto se ha jugado a cada número en una fecha y lotería. */
+r.get('/reports/f10', h(async (req, res) => {
+  const date = req.query.date ? isoDate(req.query.date, 'fecha') : await businessDate();
+  const opt = (v) => (v && v !== 'ALL' ? Number(v) : null);
+  const lotteryId = req.query.lotteryId && req.query.lotteryId !== 'ALL' ? String(req.query.lotteryId) : null;
+  const rows = (await q(
+    `select p.play_type, p.number, sum(p.amount) as amount, count(*)::int as plays
+       from ticket_plays p join tickets t on t.id = p.ticket_id
+       join bancas b on b.id = t.banca_id
+      where b.consortium_id = $1 and t.status <> 'void' and t.business_date = $2
+        and ($3::int is null or b.group_id = $3) and ($4::int is null or b.id = $4) and ($5::text is null or p.lottery_id = $5)
+      group by 1, 2`,
+    [req.cid, date, opt(req.query.groupId), opt(req.query.bancaId), lotteryId],
+  )).rows;
+  const r2 = (n) => Math.round(Number(n) * 100) / 100;
+  const quiniela = {};
+  for (let i = 0; i < 100; i++) quiniela[String(i).padStart(2, '0')] = 0;
+  const pale = []; const tripleta = [];
+  for (const x of rows) {
+    if (x.play_type === 'quiniela') quiniela[x.number] = r2(x.amount);
+    else (x.play_type === 'pale' ? pale : tripleta).push({ number: x.number, amount: r2(x.amount), plays: x.plays });
+  }
+  const byAmount = (a, b) => b.amount - a.amount || a.number.localeCompare(b.number);
+  pale.sort(byAmount); tripleta.sort(byAmount);
+  const sum = (arr) => r2(arr.reduce((a, x) => a + x, 0));
+  res.json({
+    date, quiniela, pale, tripleta,
+    totals: { quiniela: sum(Object.values(quiniela)), pale: sum(pale.map((x) => x.amount)), tripleta: sum(tripleta.map((x) => x.amount)) },
+  });
+}));
+
 r.get('/reports/catalog', h(async (_req, res) => {
   res.json({ reports: Object.entries(REPORTS).map(([key, x]) => ({ key, title: x.title, filters: x.filters })) });
 }));

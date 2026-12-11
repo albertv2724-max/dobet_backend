@@ -2079,9 +2079,9 @@
                 <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                     <h3 class="px-4 py-3 text-lg font-semibold text-[#CE1126] border-b border-slate-200">Lotería</h3>
                     <div class="divide-y divide-slate-100 text-sm">
-                        <button type="button" onclick="openPendingReport('Detalle de Jugadas F10')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
+                        <button type="button" onclick="openF10()" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
-                            <span class="font-semibold text-[#0038A8]">Detalle de Jugadas F10</span><span class="ml-auto text-[10px] font-bold text-slate-400">En preparación</span>
+                            <span class="font-semibold text-[#0038A8]">Detalle de Jugadas F10</span><span class="ml-auto text-[10px] font-extrabold text-white bg-[#0038A8] px-2 py-0.5 rounded">Listo</span>
                         </button>
                         <button type="button" onclick="openSubmenuPage('reporte-ventas')" class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-blue-50 transition">
                             <i class="fa-solid fa-file-magnifying-glass text-[#0038A8] text-lg w-5 text-center"></i>
@@ -2222,6 +2222,27 @@
                         <button type="button" onclick="openSubmenuPage('reportes-menu')" class="h-10 px-4 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
                     </div>
                     <div id="rg-result" class="overflow-x-auto"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- DETALLE DE JUGADAS (F10) -->
+        <section id="sec-reporte-f10" class="subpage-view hidden text-xs">
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="bg-[#0038A8] text-white px-5 py-3 font-extrabold uppercase text-sm">Reporte de Detalle de Jugadas (F10)</div>
+                <div class="p-4 space-y-3">
+                    <div class="grid grid-cols-[80px_minmax(0,1fr)] gap-2 items-center max-w-2xl">
+                        <label class="font-bold">Grupo</label><select id="f10-group" class="h-10 px-2 border border-slate-300 bg-white"></select>
+                        <label class="font-bold">Banca</label><select id="f10-banca" class="h-10 px-2 border border-slate-300 bg-white"></select>
+                        <label class="font-bold">Fecha</label><input type="date" id="f10-date" class="h-10 px-2 border border-slate-300 w-44">
+                        <label class="font-bold">Lotería</label><select id="f10-lottery" class="h-10 px-2 border border-slate-300 bg-white"></select>
+                    </div>
+                    <div class="flex gap-2 justify-center">
+                        <button type="button" onclick="runF10()" class="h-10 px-8 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Ver</button>
+                        <button type="button" onclick="printF10()" class="h-10 px-6 border border-[#0038A8] text-[#0038A8] font-semibold"><i class="fa-solid fa-print"></i> Imprimir</button>
+                        <button type="button" onclick="openSubmenuPage('reportes-menu')" class="h-10 px-6 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                    </div>
+                    <div id="f10-result" class="overflow-x-auto"></div>
                 </div>
             </div>
         </section>
@@ -2970,7 +2991,8 @@
                 'reporte-ventas': ['Reportes', 'Resumen de Ventas'],
                 'reportes-menu': ['Reportes', 'Todos los Reportes'],
                 'reporte-pendiente': ['Reportes', 'Reporte'],
-                'reporte-gen': ['Reportes', 'Reporte']
+                'reporte-gen': ['Reportes', 'Reporte'],
+                'reporte-f10': ['Reportes', 'Detalle de Jugadas F10']
             };
             const [p, c] = labels[key] || ['DObet', key];
             document.getElementById('crumb-parent').textContent = p;

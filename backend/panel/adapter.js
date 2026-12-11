@@ -1190,6 +1190,48 @@
     });
   };
 
+  // ------------------------------------------------------------------ Detalle de Jugadas (F10)
+  let f10Data = null;
+  const f10Amt = (n) => (Number(n) ? Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '0');
+  window.openF10 = function () {
+    window.openSubmenuPage('reporte-f10');
+    $('f10-group').innerHTML = '<option value="">Todos...</option>' + (db.groups || []).map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+    $('f10-banca').innerHTML = '<option value="">Todas</option>' + (db.bancas || []).map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
+    $('f10-lottery').innerHTML = '<option value="">Todas</option>' + (db.lotteries || []).map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+    if (!$('f10-date').value) $('f10-date').value = iso(window.getMasterDateObject ? window.getMasterDateObject() : new Date());
+    $('f10-result').innerHTML = '';
+    window.scrollTo(0, 0);
+  };
+  window.runF10 = async function () {
+    const qs = new URLSearchParams({ date: val('f10-date') });
+    if (val('f10-group')) qs.set('groupId', val('f10-group'));
+    if (val('f10-banca')) qs.set('bancaId', val('f10-banca'));
+    if (val('f10-lottery')) qs.set('lotteryId', val('f10-lottery'));
+    try { f10Data = await api(`/reports/f10?${qs}`); } catch (err) { return toast(err.message, 'error'); }
+    const d = f10Data;
+    const th = '<th class="py-1.5 px-2 text-left font-bold">Núm.</th><th class="py-1.5 px-2 text-left font-bold">Cantidad</th>';
+    let rows = '';
+    for (let r = 1; r <= 20; r++) {
+      rows += '<tr class="border-t border-slate-200">' + [0, 20, 40, 60, 80].map((c) => {
+        const n = r + c; const key = String(n % 100).padStart(2, '0'); const v = d.quiniela[key] || 0;
+        return `<td class="py-1.5 px-2 border-l border-slate-200 font-mono">${n === 100 ? '100' : key}</td><td class="py-1.5 px-2 font-mono ${v ? 'font-bold text-[#0038A8] bg-[#e6ecf8]' : ''}">${f10Amt(v)}</td>`;
+      }).join('') + '</tr>';
+    }
+    const list = (title, arr, total) => `<h3 class="text-xl font-extrabold text-[#0038A8] mt-4 mb-1">${title} <span class="text-sm text-slate-600">Total: ${f10Amt(total)}</span></h3>`
+      + (arr.length ? `<table class="text-sm border border-slate-200"><tr class="bg-slate-200"><th class="py-1.5 px-2 text-left">Núm.</th><th class="py-1.5 px-2 text-right">Cantidad</th><th class="py-1.5 px-2 text-right">Jugadas</th></tr>${arr.map((x) => `<tr class="border-t border-slate-200"><td class="py-1.5 px-2 font-mono">${x.number.match(/.{2}/g).join('-')}</td><td class="py-1.5 px-2 text-right font-mono">${f10Amt(x.amount)}</td><td class="py-1.5 px-2 text-right">${x.plays}</td></tr>`).join('')}</table>` : '<p class="text-slate-500">Sin jugadas.</p>');
+    $('f10-result').innerHTML = `<table class="text-sm border border-slate-200"><tr class="bg-slate-200">${th.repeat(5)}</tr>`
+      + `<tr><td colspan="10" class="py-1 px-1 text-2xl font-extrabold text-[#0038A8]">Quiniela <span class="text-sm text-slate-600">Total: ${f10Amt(d.totals.quiniela)}</span></td></tr>${rows}</table>`
+      + list('Palé', d.pale, d.totals.pale) + list('Tripleta', d.tripleta, d.totals.tripleta);
+  };
+  window.printF10 = function () {
+    if (!f10Data) return toast('Presione Ver primero.', 'warning');
+    const w = window.open('', '_blank');
+    if (!w) return toast('Permita las ventanas emergentes para imprimir.', 'warning');
+    const lot = $('f10-lottery').selectedOptions[0]?.textContent || 'Todas';
+    w.document.write(`<html><head><title>Detalle de Jugadas F10</title><style>body{font-family:Arial,sans-serif;font-size:11px}h2,h3{color:#0038A8;margin:6px 0}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3px 6px}</style></head><body><h2>Detalle de Jugadas (F10)</h2><p>Fecha: ${esc(f10Data.date.split('-').reverse().join('-'))} · Lotería: ${esc(lot)}</p>${$('f10-result').innerHTML}</body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+
   // ------------------------------------------------------------------ reportes genéricos
   let rgKey = null; let rgData = null; let rgCatalog = null;
   const rgMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

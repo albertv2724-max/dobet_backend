@@ -891,3 +891,19 @@ test('reportes: los 16 reportes corren y respetan el consorcio', async () => {
   assert.equal((await api('GET', '/api/admin/reports/run/no-existe', { token: S.admin })).status, 404);
   assert.equal((await api('GET', '/api/admin/reports/run/tickets?from=2026-12-10&to=2026-12-01', { token: S.admin })).status, 400);
 });
+
+test('reporte F10: cantidad jugada por número', async () => {
+  const out = await api('GET', `/api/admin/reports/f10?date=${S.today}`, { token: S.admin });
+  assert.equal(out.status, 200);
+  assert.equal(Object.keys(out.quiniela).length, 100);
+  const all = await api('GET', `/api/admin/reports/run/tickets?from=${S.today}&to=${S.today}`, { token: S.admin });
+  assert.ok(all.rows.length > 0);
+  // la suma de todas las jugadas coincide con lo vendido (sin anulados)
+  const sold = all.rows.filter((x) => x.status !== 'Anulado').reduce((a, x) => a + x.total, 0);
+  assert.equal(Math.round((out.totals.quiniela + out.totals.pale + out.totals.tripleta) * 100) / 100, Math.round(sold * 100) / 100);
+  const one = await api('GET', `/api/admin/reports/f10?date=${S.today}&lotteryId=abierta`, { token: S.admin });
+  assert.ok(one.totals.quiniela <= out.totals.quiniela);
+  // otro consorcio no ve estas jugadas
+  const b = await api('GET', `/api/admin/reports/f10?date=${S.today}&lotteryId=abierta`, { token: S.adminB });
+  assert.ok(b.quiniela['90'] === 0 || b.totals.quiniela !== one.totals.quiniela);
+});
