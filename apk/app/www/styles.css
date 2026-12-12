@@ -2,7 +2,7 @@
   --blue: #0038a8;
   --blue-dark: #002776;
   --red: #ce1126;
-  --green: #0f7b3f;
+  --green: #0038A8; /* solo azul, rojo y blanco */
   --amber: #b45309;
   --bg: #f3f5fa;
   --card: #ffffff;
@@ -113,3 +113,36 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .login-top { display: flex; justify-content: flex-end; margin-bottom: 4px; }
 .gear { width: 46px; height: 46px; border-radius: 12px; border: 1px solid #cbd5e1; background: #fff; color: var(--blue); font-size: 26px; line-height: 1; }
 .vcode { font-size: 34px; font-weight: 800; letter-spacing: 4px; text-align: center; color: var(--blue); background: #e6ecf8; border: 2px dashed var(--blue); border-radius: 12px; padding: 14px 8px; margin: 12px 0; }
+
+/* ---------- venta con teclado propio ---------- */
+.sell { display: flex; flex-direction: column; gap: 10px; }
+.sell .card { margin: 0; }
+.row-scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.chip.pill { border-radius: 999px; padding: 7px 14px; white-space: nowrap; border-color: var(--blue); color: var(--blue); }
+.chip.pill.on { color: #fff; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.fbox { text-align: left; border: 1.5px solid #cfd6e4; border-radius: 12px; background: #fff; padding: 6px 12px; min-height: 64px; color: #0f172a; }
+.fbox span { display: block; font-size: 12px; color: var(--muted); }
+.fbox b { display: block; font-size: 28px; line-height: 1.15; font-weight: 600; min-height: 32px; }
+.fbox b.ph { color: #a3acbb; }
+.fbox small { display: block; font-size: 10px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+.fbox.on { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(0, 56, 168, .12); }
+.fbox.on span { color: var(--blue); }
+.fbox.wide { width: 100%; margin: 8px 0 4px; }
+.sumline { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; }
+.sumline span { color: var(--muted); font-size: 14px; }
+.sumline b { font-size: 20px; color: var(--blue-dark); }
+.keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.key { height: 54px; border-radius: 12px; border: 1.5px solid #d5dbe6; background: #fff; color: var(--blue-dark); font-size: 24px; font-weight: 600; }
+.key:active { transform: scale(.97); }
+.key.blue { background: var(--blue); border-color: var(--blue); color: #fff; font-size: 18px; font-weight: 800; }
+.key.line { border-color: var(--blue); color: var(--blue); font-size: 16px; font-weight: 800; }
+.key.red { background: var(--red); border-color: var(--red); color: #fff; font-size: 20px; font-weight: 800; }
+.combo { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.combo span { border: 1.5px solid var(--blue); color: var(--blue-dark); border-radius: 8px; padding: 3px 10px; font-size: 15px; }
+.btn.outline-red { background: #fff; color: var(--red); border: 1.5px solid var(--red); }
+.item.editing { background: #e6ecf8; border-radius: 10px; }
+.ib { width: 40px; height: 40px; border-radius: 10px; font-size: 17px; margin-left: 6px; background: #fff; }
+.ib.blue { background: var(--blue); color: #fff; border: 0; }
+.ib.blue-line { border: 1.5px solid var(--blue); color: var(--blue); }
+.ib.red-line { border: 1.5px solid var(--red); color: var(--red); }

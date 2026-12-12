@@ -307,33 +307,57 @@ function isOpen(l) {
   return l.open && `${p.hh}:${p.mm}` < l.closeTime;
 }
 
+// =====================================================================  VENTA con teclado propio
+// El teclado del celular no aparece: los números se marcan en el teclado de la app.
+//  JU jugadas · GP generar palés · GT generar tripletas · SP super palé · L loterías
+//  RP reimprimir el último · CT copiar ticket · 🖨 vender e imprimir · E Enter
+const KP = { f: 'num', num: '', amt: '', mode: null, gen: null, edit: null };
+const TYPE_BY_LEN = { 2: 'quiniela', 4: 'pale', 6: 'tripleta' };
+
 function viewSell() {
+  KP.mode = null; KP.gen = null; KP.edit = null;
   view().innerHTML = `
-    <div class="card"><h3>Loterías</h3>
-      <div class="chips" id="chips"></div>
-      <div class="quick"><button data-act="sel-all">Todas abiertas</button><button data-act="sel-none">Ninguna</button></div>
-    </div>
-    <div class="card"><h3>Jugada</h3>
-      <div class="row">
-        <input id="num" class="in big mono" inputmode="numeric" maxlength="6" placeholder="Número" autocomplete="off">
-        <input id="amt" class="in big" inputmode="decimal" placeholder="Monto" autocomplete="off">
+    <div class="sell">
+      <div class="card sell-top">
+        <div class="chips row-scroll" id="chips"></div>
+        <div class="fields">
+          <button class="fbox" id="fb-num" data-act="kp-field" data-f="num"><span>Número</span><b class="mono" id="kp-num"></b><small id="kp-type"></small></button>
+          <button class="fbox" id="fb-amt" data-act="kp-field" data-f="amt"><span>Monto</span><b id="kp-amt"></b></button>
+        </div>
+        <div class="sumline"><span id="kp-count">0 jugadas</span><b id="kp-total">Total: 0.00</b></div>
       </div>
-      <div class="note" id="numhint">2 dígitos = Quiniela · 4 = Palé · 6 = Tripleta</div>
-      <div class="quick">${[5, 10, 20, 50, 100].map((v) => `<button data-act="quick" data-v="${v}">${v}</button>`).join('')}</div>
-      <button class="btn block" data-act="add" style="margin-top:10px">Agregar jugada</button>
-    </div>
-    <div class="card"><h3>Ticket</h3><div id="cart"></div></div>`;
+      <div id="kp-panel"></div>
+      <div class="keypad">
+        <button class="key blue" data-act="kp-ju">JU</button><button class="key blue" data-act="kp-gp">GP</button>
+        <button class="key blue" data-act="kp-gt">GT</button><button class="key blue" data-act="kp-sp">SP</button>
+        ${[7, 8, 9].map((d) => `<button class="key" data-act="kp-d" data-d="${d}">${d}</button>`).join('')}<button class="key line" data-act="kp-l">L</button>
+        ${[4, 5, 6].map((d) => `<button class="key" data-act="kp-d" data-d="${d}">${d}</button>`).join('')}<button class="key line" data-act="kp-rp">RP</button>
+        ${[1, 2, 3].map((d) => `<button class="key" data-act="kp-d" data-d="${d}">${d}</button>`).join('')}<button class="key red" data-act="kp-del" aria-label="Borrar">⌫</button>
+        <button class="key" data-act="kp-d" data-d="0">0</button><button class="key line" data-act="kp-ct">CT</button>
+        <button class="key blue" data-act="sell" id="sell-btn" aria-label="Vender e imprimir">🖨</button><button class="key red" data-act="kp-e">E</button>
+      </div>
+    </div>`;
   updateChips();
-  updateCart();
-  $('#num').addEventListener('input', (e) => {
-    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
-    const n = e.target.value.length;
-    $('#numhint').textContent = n === 0 ? '2 dígitos = Quiniela · 4 = Palé · 6 = Tripleta'
-      : [2, 4, 6].includes(n) ? `${TYPE_LABEL[{ 2: 'quiniela', 4: 'pale', 6: 'tripleta' }[n]]}: ${showNumber(e.target.value)}`
-        : 'Complete 2, 4 o 6 dígitos';
-  });
-  $('#amt').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); });
+  kpRender();
 }
+
+function kpRender() {
+  if (!$('#kp-num')) return;
+  const n = KP.num.length;
+  $('#kp-num').textContent = KP.num ? showNumber(KP.num.padEnd(n + (n % 2), '_')) : '';
+  $('#kp-type').textContent = n === 0 ? '' : TYPE_BY_LEN[n] ? TYPE_LABEL[TYPE_BY_LEN[n]] : 'incompleto';
+  $('#kp-amt').textContent = KP.amt || '0';
+  $('#kp-amt').classList.toggle('ph', !KP.amt);
+  $('#fb-num').classList.toggle('on', !KP.mode && KP.f === 'num');
+  $('#fb-amt').classList.toggle('on', !KP.mode && KP.f === 'amt');
+  $('#kp-count').textContent = `${S.cart.length} jugada${S.cart.length === 1 ? '' : 's'}`;
+  $('#kp-total').textContent = `Total: ${money(cartTotal())}`;
+  kpPanel();
+}
+// compatibilidad: otras partes llaman updateCart()
+function updateCart() { kpRender(); }
+
+function cartTotal() { return Math.round(S.cart.reduce((s, p) => s + p.amount, 0) * 100) / 100; }
 
 function updateChips() {
   const box = $('#chips');
@@ -343,61 +367,216 @@ function updateChips() {
   if (sig === S.chipSig) return;
   S.chipSig = sig;
   for (const l of lots) if (!isOpen(l)) S.sel.delete(l.id);
-  box.innerHTML = lots.map((l) => {
-    const open = isOpen(l);
-    return `<button class="chip ${S.sel.has(l.id) ? 'on' : ''} ${open ? '' : 'closed'}" data-act="chip" data-id="${esc(l.id)}" ${open ? '' : 'disabled'}>
-      ${esc(l.name)}<small>${open ? 'Cierra ' : 'Cerró '}${fmt12(l.closeTime)}</small></button>`;
-  }).join('');
+  const open = lots.filter(isOpen);
+  box.innerHTML = open.length ? open.map((l) => `<button class="chip pill ${S.sel.has(l.id) ? 'on' : ''}" data-act="chip" data-id="${esc(l.id)}">${esc(l.name)}</button>`).join('')
+    : '<span class="muted">No hay loterías abiertas</span>';
+  if (S.lotModal && document.querySelector('#modal .sheet, .sheet')) lotteryModal(); else S.lotModal = false;
 }
 
-function cartTotal() { return Math.round(S.cart.reduce((s, p) => s + p.amount, 0) * 100) / 100; }
-
-function updateCart() {
-  const box = $('#cart');
+// ---- panel entre el total y el teclado: JU (lista) o GP/GT (generar)
+function lotNames() { return Object.fromEntries(S.boot.lotteries.map((l) => [l.id, l.name])); }
+function kpPanel() {
+  const box = $('#kp-panel');
   if (!box) return;
-  if (!S.cart.length) { box.innerHTML = '<div class="empty">Aún no hay jugadas</div>'; return; }
-  const names = Object.fromEntries(S.boot.lotteries.map((l) => [l.id, l.name]));
-  box.innerHTML = `<div class="list">${S.cart.map((p, i) => `
-    <div class="item"><div class="grow"><b class="mono">${esc(showNumber(p.number))}</b> <span class="tag">${TYPE_LABEL[p.type]}</span>
-      <div class="muted" style="font-size:12px">${esc(names[p.lotteryId] || p.lotteryId)}</div></div>
-      <div><b>${money(p.amount)}</b></div>
-      <button class="btn gray sm" data-act="rm" data-i="${i}" aria-label="Quitar">✕</button></div>`).join('')}</div>
-    <div class="total"><span>TOTAL</span><span>RD$ ${money(cartTotal())}</span></div>
-    <div class="row" style="margin-top:10px">
-      <button class="btn gray" data-act="clear">Vaciar</button>
-      <button class="btn green grow" data-act="sell" id="sell-btn">Vender e imprimir</button>
-    </div>`;
+  if (KP.mode === 'gen') {
+    const g = KP.gen; const lots = S.sel.size || 0;
+    const amt = Number(g.amt || 0);
+    box.innerHTML = `<div class="card"><h3>${g.type === 'pale' ? 'Generar palé (GP)' : 'Generar tripleta (GT)'}</h3>
+      <div class="muted">Se van a generar:</div>
+      <div class="combo">${g.combos.map((c) => `<span class="mono">${esc(showNumber(c))}</span>`).join('')}</div>
+      <div class="fbox on wide"><span>Monto por ${g.type === 'pale' ? 'palé' : 'tripleta'}</span><b>${esc(g.amt || '0')}</b></div>
+      <div class="muted">Total: ${g.combos.length} × ${amt}${lots > 1 ? ` × ${lots} loterías` : ''} = ${money(g.combos.length * amt * Math.max(lots, 1))}</div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        <button class="btn outline-red grow" data-act="kp-cancel">Cancelar</button>
+        <button class="btn grow" data-act="kp-e">Generar</button></div></div>`;
+    return;
+  }
+  if (KP.mode === 'ju') {
+    const names = lotNames();
+    box.innerHTML = `<div class="card"><h3>Jugadas (JU)</h3>${S.cart.length ? `<div class="list">${S.cart.map((p, i) => {
+      const ed = KP.edit && KP.edit.i === i;
+      return `<div class="item ${ed ? 'editing' : ''}"><div class="grow">
+          <b class="mono" ${ed ? 'data-act="kp-edit-f" data-f="number"' : ''}>${esc(showNumber(ed && KP.edit.f === 'number' ? KP.edit.v : p.number))}</b>
+          <div class="muted" style="font-size:12px" ${ed ? 'data-act="kp-edit-f" data-f="amount"' : ''}>${TYPE_LABEL[p.type]} · ${esc(names[p.lotteryId] || p.lotteryId)} · ${ed ? `editando ${KP.edit.f === 'number' ? 'número' : 'monto'}: <b>${esc(KP.edit.v || '0')}</b>` : money(p.amount)}</div></div>
+        ${ed ? `<button class="ib blue" data-act="kp-e" aria-label="Guardar">✓</button><button class="ib red-line" data-act="kp-edit-x" aria-label="Cancelar">✕</button>`
+          : `<button class="ib blue-line" data-act="kp-edit" data-i="${i}" aria-label="Modificar">✎</button><button class="ib red-line" data-act="rm" data-i="${i}" aria-label="Eliminar">🗑</button>`}</div>`;
+    }).join('')}</div><div class="total"><span>Total</span><span>${money(cartTotal())}</span></div>
+      ${KP.edit ? '<div class="note">Toque el número o el monto para cambiar qué edita. Use el teclado y presione E.</div>' : ''}`
+      : '<div class="empty">Aún no hay jugadas</div>'}
+      <button class="btn gray block" data-act="kp-ju" style="margin-top:8px">Cerrar jugadas</button></div>`;
+    return;
+  }
+  box.innerHTML = '';
+}
+
+// ---- teclado
+function kpDigit(d) {
+  if (KP.mode === 'gen') { if (KP.gen.amt.length < 6) KP.gen.amt = (KP.gen.amt === '0' ? '' : KP.gen.amt) + d; return kpRender(); }
+  if (KP.edit) {
+    const max = KP.edit.f === 'number' ? 6 : 6;
+    if (KP.edit.v.length < max) KP.edit.v += d;
+    return kpRender();
+  }
+  if (KP.f === 'num') { if (KP.num.length < 6) KP.num += d; } else if (KP.amt.length < 6) KP.amt = (KP.amt === '0' ? '' : KP.amt) + d;
+  kpRender();
+}
+function kpDel() {
+  if (KP.mode === 'gen') KP.gen.amt = KP.gen.amt.slice(0, -1);
+  else if (KP.edit) KP.edit.v = KP.edit.v.slice(0, -1);
+  else if (KP.f === 'amt' && KP.amt) KP.amt = KP.amt.slice(0, -1);
+  else if (KP.f === 'amt') KP.f = 'num';
+  else KP.num = KP.num.slice(0, -1);
+  kpRender();
+}
+function kpEnter() {
+  if (KP.mode === 'gen') return genConfirm();
+  if (KP.edit) return editConfirm();
+  if (KP.f === 'num') {
+    if (!TYPE_BY_LEN[KP.num.length]) return toast('El número debe tener 2, 4 o 6 dígitos', 'bad');
+    KP.f = 'amt';
+    return kpRender();
+  }
+  addPlay();
+}
+
+function validPlay(number, amount) {
+  if (!TYPE_BY_LEN[number.length]) return 'El número debe tener 2, 4 o 6 dígitos';
+  const parts = number.match(/../g);
+  if (new Set(parts).size !== parts.length) return 'No se pueden repetir números dentro de la jugada';
+  if (!Number.isFinite(amount) || amount < 1) return 'Ingrese un monto válido (mínimo 1)';
+  const max = S.boot.banca.maxPlay;
+  if (max > 0 && amount > max) return `El monto máximo por jugada es ${money(max)}`;
+  return null;
+}
+function pushPlays(list) {
+  const lots = [...S.sel];
+  if (!lots.length) { toast('Seleccione al menos una lotería (botón L)', 'bad'); return false; }
+  if (S.cart.length + list.length * lots.length > 60) { toast('Máximo 60 jugadas por ticket', 'bad'); return false; }
+  for (const { number, amount } of list) for (const lotteryId of lots) S.cart.push({ lotteryId, number, type: TYPE_BY_LEN[number.length], amount });
+  S.clientRef = null;
+  return true;
 }
 
 function addPlay() {
-  const number = $('#num').value;
-  const amount = Math.round(Number(String($('#amt').value).replace(',', '.')) * 100) / 100;
-  if (![2, 4, 6].includes(number.length)) return toast('El número debe tener 2, 4 o 6 dígitos', 'bad');
-  const parts = number.match(/../g);
-  if (new Set(parts).size !== parts.length) return toast('No se pueden repetir números dentro de la jugada', 'bad');
-  if (!Number.isFinite(amount) || amount < 1) return toast('Ingrese un monto válido (mínimo 1)', 'bad');
-  const max = S.boot.banca.maxPlay;
-  if (max > 0 && amount > max) return toast(`El monto máximo por jugada es ${money(max)}`, 'bad');
-  const lots = [...S.sel];
-  if (!lots.length) return toast('Seleccione al menos una lotería', 'bad');
-  if (S.cart.length + lots.length > 60) return toast('Máximo 60 jugadas por ticket', 'bad');
-  const type = { 2: 'quiniela', 4: 'pale', 6: 'tripleta' }[number.length];
-  for (const lotteryId of lots) S.cart.push({ lotteryId, number, type, amount });
-  S.clientRef = null;
-  $('#num').value = '';
-  $('#numhint').textContent = '2 dígitos = Quiniela · 4 = Palé · 6 = Tripleta';
-  $('#num').focus();
-  updateCart();
+  const amount = Number(KP.amt);
+  const err = validPlay(KP.num, amount);
+  if (err) { toast(err, 'bad'); if (!TYPE_BY_LEN[KP.num.length]) KP.f = 'num'; return kpRender(); }
+  if (!pushPlays([{ number: KP.num, amount }])) return;
+  KP.num = ''; KP.f = 'num'; // el monto se queda para la próxima jugada
+  kpRender();
+}
+
+// ---- GP / GT: combinan las quinielas que ya están en el ticket
+function combos(arr, k) {
+  const out = [];
+  const go = (start, acc) => {
+    if (acc.length === k) { out.push(acc.join('')); return; }
+    for (let i = start; i < arr.length; i++) go(i + 1, [...acc, arr[i]]);
+  };
+  go(0, []);
+  return out;
+}
+function genStart(type) {
+  const nums = [...new Set(S.cart.filter((p) => p.type === 'quiniela').map((p) => p.number))].sort();
+  const k = type === 'pale' ? 2 : 3;
+  if (nums.length < k) return toast(`Para ${type === 'pale' ? 'GP' : 'GT'} necesita al menos ${k} quinielas en el ticket`, 'bad');
+  const list = combos(nums, k);
+  if (list.length > 30) return toast('Demasiadas combinaciones: deje menos quinielas en el ticket', 'bad');
+  KP.mode = 'gen'; KP.edit = null; KP.gen = { type, combos: list, amt: '' };
+  kpRender();
+}
+function genConfirm() {
+  const amount = Number(KP.gen.amt);
+  for (const c of KP.gen.combos) { const err = validPlay(c, amount); if (err) return toast(err, 'bad'); }
+  if (!pushPlays(KP.gen.combos.map((number) => ({ number, amount })))) return;
+  toast(`${KP.gen.combos.length} ${KP.gen.type === 'pale' ? 'palé(s)' : 'tripleta(s)'} agregado(s)`, 'ok');
+  KP.mode = null; KP.gen = null;
+  kpRender();
+}
+
+// ---- JU: modificar
+function editStart(i) {
+  const p = S.cart[i];
+  if (!p) return;
+  KP.edit = { i, f: 'amount', v: String(p.amount) };
+  kpRender();
+}
+function editConfirm() {
+  const p = S.cart[KP.edit.i];
+  const number = KP.edit.f === 'number' ? KP.edit.v : p.number;
+  const amount = KP.edit.f === 'amount' ? Number(KP.edit.v) : p.amount;
+  const err = validPlay(number, amount);
+  if (err) return toast(err, 'bad');
+  Object.assign(p, { number, amount, type: TYPE_BY_LEN[number.length] });
+  S.clientRef = null; KP.edit = null;
+  kpRender();
+}
+
+// ---- L: todas las loterías
+function lotteryModal() {
+  S.lotModal = true;
+  const lots = S.boot.lotteries;
+  openModal(`<h2>Loterías</h2>
+    <div class="chips">${lots.map((l) => {
+      const open = isOpen(l);
+      return `<button class="chip ${S.sel.has(l.id) ? 'on' : ''} ${open ? '' : 'closed'}" data-act="chip" data-id="${esc(l.id)}" ${open ? '' : 'disabled'}>
+        ${esc(l.name)}<small>${open ? 'Cierra ' : 'Cerró '}${fmt12(l.closeTime)}</small></button>`;
+    }).join('')}</div>
+    <div class="quick" style="margin-top:10px"><button data-act="sel-all">Todas abiertas</button><button data-act="sel-none">Ninguna</button></div>
+    <button class="btn block" data-act="lot-close" style="margin-top:12px">Listo</button>`);
+}
+
+// ---- RP: reimprimir el último ticket
+async function reprintLast() {
+  try {
+    let serial = S.lastSerial;
+    if (!serial) {
+      const { tickets } = await get('/api/pos/tickets');
+      serial = tickets.find((t) => t.status !== 'void')?.serial;
+    }
+    if (!serial) return toast('Todavía no hay tickets hoy', 'bad');
+    const { ticket } = await get(`/api/pos/tickets/${encodeURIComponent(serial)}`);
+    await printTicket(ticket, true);
+    toast(`Reimpreso ${ticket.serial}`, 'ok');
+  } catch (e) { toast(e.message, 'bad'); }
+}
+
+// ---- CT: copiar las jugadas de un ticket de hoy
+async function copyTicketModal() {
+  let tickets;
+  try { ({ tickets } = await get('/api/pos/tickets')); } catch (e) { return toast(e.message, 'bad'); }
+  openModal(`<h2>Copiar ticket</h2>
+    ${tickets.length ? `<div class="list" style="max-height:55vh;overflow:auto">${tickets.map((t) => `
+      <div class="item" data-act="ct-pick" data-serial="${esc(t.serial)}" style="cursor:pointer">
+        <div class="grow"><b class="mono" style="font-size:13px">${esc(t.serial)}</b><div class="muted" style="font-size:12px">${esc(t.printedAt)}</div></div>
+        <div class="right"><b>${money(t.total)}</b></div></div>`).join('')}</div>` : '<div class="empty">No hay tickets hoy</div>'}
+    <button class="btn gray block" data-act="close-modal" style="margin-top:10px">Cerrar</button>`);
+}
+async function copyTicket(serial) {
+  try {
+    const { ticket } = await get(`/api/pos/tickets/${encodeURIComponent(serial)}`);
+    const openIds = new Set(S.boot.lotteries.filter(isOpen).map((l) => l.id));
+    const plays = (ticket.plays || []).filter((p) => openIds.has(p.lotteryId));
+    const skipped = (ticket.plays || []).length - plays.length;
+    if (!plays.length) { closeModal(); return toast('Las loterías de ese ticket ya cerraron', 'bad'); }
+    if (S.cart.length + plays.length > 60) return toast('Máximo 60 jugadas por ticket', 'bad');
+    for (const p of plays) S.cart.push({ lotteryId: p.lotteryId, number: p.number, type: TYPE_BY_LEN[p.number.length], amount: Number(p.amount) });
+    S.clientRef = null;
+    closeModal();
+    toast(`${plays.length} jugada(s) copiadas${skipped ? ` · ${skipped} de loterías cerradas no se copiaron` : ''}`, 'ok');
+    kpRender();
+  } catch (e) { toast(e.message, 'bad'); }
 }
 
 async function sell(btn) {
-  if (!S.cart.length) return;
+  if (!S.cart.length) return toast('El ticket no tiene jugadas', 'bad');
   if (!S.clientRef) S.clientRef = uuid();
   busy(btn, true, 'Procesando…');
   try {
     const plays = S.cart.map(({ lotteryId, number, amount }) => ({ lotteryId, number, amount }));
     const { ticket } = await post('/api/pos/tickets', { clientRef: S.clientRef, plays });
-    S.clientRef = null; S.cart = [];
+    S.clientRef = null; S.cart = []; S.lastSerial = ticket.serial;
+    KP.mode = null; KP.edit = null; KP.num = ''; KP.f = 'num';
     updateCart();
     toast(`Ticket ${ticket.serial} vendido`, 'ok');
     await printTicket(ticket, false);
@@ -658,10 +837,25 @@ const actions = {
   },
   'sel-all': () => { S.boot.lotteries.filter(isOpen).forEach((l) => S.sel.add(l.id)); S.chipSig = ''; updateChips(); },
   'sel-none': () => { S.sel.clear(); S.chipSig = ''; updateChips(); },
-  quick: (el) => { $('#amt').value = el.dataset.v; },
-  add: () => addPlay(),
-  rm: (el) => { S.cart.splice(Number(el.dataset.i), 1); S.clientRef = null; updateCart(); },
-  clear: () => { S.cart = []; S.clientRef = null; updateCart(); },
+  'kp-d': (el) => kpDigit(el.dataset.d),
+  'kp-del': () => kpDel(),
+  'kp-e': () => kpEnter(),
+  'kp-field': (el) => { if (KP.mode === 'gen') return; KP.edit = null; KP.f = el.dataset.f; kpRender(); },
+  'kp-ju': () => { KP.mode = KP.mode === 'ju' ? null : 'ju'; KP.edit = null; KP.gen = null; kpRender(); },
+  'kp-gp': () => genStart('pale'),
+  'kp-gt': () => genStart('tripleta'),
+  'kp-sp': () => toast('Super Palé: todavía no está activo en el sistema', 'bad'),
+  'kp-l': () => lotteryModal(),
+  'lot-close': () => { S.lotModal = false; closeModal(); },
+  'kp-rp': () => reprintLast(),
+  'kp-ct': () => copyTicketModal(),
+  'ct-pick': (el) => copyTicket(el.dataset.serial),
+  'kp-cancel': () => { KP.mode = null; KP.gen = null; kpRender(); },
+  'kp-edit': (el) => editStart(Number(el.dataset.i)),
+  'kp-edit-f': (el) => { const p = S.cart[KP.edit.i]; KP.edit.f = el.dataset.f; KP.edit.v = el.dataset.f === 'number' ? p.number : String(p.amount); kpRender(); },
+  'kp-edit-x': () => { KP.edit = null; kpRender(); },
+  rm: (el) => { S.cart.splice(Number(el.dataset.i), 1); S.clientRef = null; KP.edit = null; updateCart(); },
+  clear: () => { S.cart = []; S.clientRef = null; KP.edit = null; updateCart(); },
   sell: (el) => sell(el),
   search: async () => {
     const s = $('#srch').value.trim();
@@ -711,10 +905,15 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (S.screen === 'pos' && S.tab === 'sell' && !document.querySelector('.sheet') && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) {
+    if (/^\d$/.test(e.key)) { kpDigit(e.key); e.preventDefault(); return; }
+    if (e.key === 'Backspace') { kpDel(); e.preventDefault(); return; }
+    if (e.key === 'Enter') { kpEnter(); e.preventDefault(); return; }
+  }
   if (e.key !== 'Enter') return;
   if (e.target.id === 'dl-code') { actions['dl-go']($('[data-act="dl-go"]')); return; }
   if (S.screen === 'login' && $('#lg-go')) actions.login($('#lg-go'));
-  else if (S.screen === 'pos' && S.tab === 'sell' && e.target.id === 'amt') addPlay();
+
 });
 
 init().catch((e) => {
