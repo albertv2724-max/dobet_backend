@@ -793,7 +793,7 @@ async function viewMove(kind) {
     ${kind === 'gasto' ? '<label class="f">Concepto</label><input id="mv-note" class="in" style="width:100%" maxlength="200" placeholder="Ej. Luz, agua, papel" autocomplete="off">' : ''}
     <label class="f">Monto</label><input id="mv-amt" class="in big" style="width:100%" inputmode="decimal" placeholder="0.00" autocomplete="off">
     ${kind !== 'gasto' ? '<label class="f">Nota (opcional)</label><input id="mv-note" class="in" style="width:100%" maxlength="200" autocomplete="off">' : ''}
-    <button class="btn block ${ui.btn}" data-act="mv-save" style="margin-top:14px">${kind === 'efectivo' ? 'Recibir' : 'Guardar e imprimir'}</button>`;
+    <button class="btn block ${ui.btn}" data-act="mv-save" style="margin-top:14px">${kind === 'efectivo' ? 'Recibir' : 'Guardar'}</button>`;
 }
 async function moveSave(btn) {
   const ui = MOVE_UI[MV.kind];
@@ -801,10 +801,10 @@ async function moveSave(btn) {
   if (!(amount >= 1)) return toast('Escriba un monto válido', 'bad');
   const note = ($('#mv-note')?.value || '').trim();
   if (MV.kind === 'gasto' && !note) return toast('Escriba el concepto del gasto', 'bad');
-  if (MV.kind === 'efectivo') {
-    // Recibir Efectivo: solo con el token del mensajero
+  {
+    // Recibir Efectivo y Registrar Gasto: solo con el token del mensajero
     openModal(`<h2>Token del mensajero</h2>
-      <p class="muted">Recibir RD$ ${money(amount)}${note ? ` · ${esc(note)}` : ''}</p>
+      <p class="muted">${MV.kind === 'gasto' ? 'Gasto' : 'Recibir'} RD$ ${money(amount)}${note ? ` · ${esc(note)}` : ''}</p>
       <input id="mv-token" class="in big mono" style="width:100%" type="password" inputmode="numeric" autocomplete="off" placeholder="Token">
       <div class="row" style="gap:8px;margin-top:12px">
         <button class="btn gray grow" data-act="close-modal">Cancelar</button>
@@ -816,20 +816,16 @@ async function moveSave(btn) {
     MV.pending = { amount, note };
     return;
   }
-  const ok = await confirmModal(ui.title, `RD$ ${money(amount)}${note ? ` · ${note}` : ''}. ¿Guardar?`, 'Guardar');
-  if (!ok) return;
-  MV.pending = { amount, note };
-  await moveSend(btn);
 }
 async function moveSend(btn) {
   const ui = MOVE_UI[MV.kind];
   const { amount, note } = MV.pending;
-  const token = MV.kind === 'efectivo' ? ($('#mv-token')?.value || '').trim() : undefined;
-  if (MV.kind === 'efectivo' && !token) return toast('Escriba el token del mensajero', 'bad');
+  const token = ($('#mv-token')?.value || '').trim();
+  if (!token) return toast('Escriba el token del mensajero', 'bad');
   busy(btn, true, 'Guardando…');
   try {
     const { move } = await post('/api/pos/moves', { kind: MV.kind, amount, note, token, clientRef: MV.ref });
-    if (MV.kind === 'efectivo') closeModal();
+    closeModal();
     MV.ref = uuid();
     toast(`${ui.title}: RD$ ${money(move.amount)}${move.collector ? ` · ${move.collector}` : ''}`, 'ok');
     try { const s = printerSettings(); await printLines(moveReceipt(move, S.boot, WIDTH[s.type]), s); } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }

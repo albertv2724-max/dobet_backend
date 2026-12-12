@@ -616,7 +616,7 @@ const moveOut = (x) => ({
 const MOVE_SELECT = `
   select m.id, m.action, m.amount, m.note, m.business_date, c.name as collector,
          to_char(m.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at
-    from collector_moves m left join collectors c on c.id = m.collector_id`;
+    from collector_moves m left join collectors c on c.id = coalesce(m.collector_id, m.authorized_by)`;
 
 r.post('/moves', requireTerminal, h(async (req, res) => {
   const t = req.terminal;
@@ -632,8 +632,9 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
       if (dup) return dup;
     }
     let collectorId = null;
-    if (kind.action !== 'gasto') {
-      // Entregar Cuadre y Recibir Efectivo: solo se guardan con el token del mensajero (cobrador)
+    let authorizedBy = null;
+    {
+      // Entregar Cuadre, Recibir Efectivo y Registrar Gasto: solo se guardan con el token del mensajero
       const token = String(req.body.token || '').trim();
       if (!token) throw bad('Escriba el token del mensajero');
       tokenGuard(t.id);
@@ -643,12 +644,14 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
       )).rows[0]?.id || null;
       if (!collectorId) { tokenFail(t.id); throw forbidden('Token incorrecto'); }
       TOKEN_FAILS.delete(t.id);
+      // el gasto no se le carga al mensajero: solo queda quién lo autorizó
+      if (kind.action === 'gasto') { authorizedBy = collectorId; collectorId = null; }
     }
     const date = await businessDate(c);
     const id = (await c.query(
-      `insert into collector_moves (business_date, collector_id, banca_id, terminal_id, action, amount, note, status, label, decided_by, decided_at, client_ref)
-       values ($1,$2,$3,$4,$5,$6,$7,'approved',$8,$9, now(), $10) returning id`,
-      [date, collectorId, t.banca_id, t.id, kind.action, amount, note || null, kind.label, `terminal:${t.cashier}`, clientRef],
+      `insert into collector_moves (business_date, collector_id, banca_id, terminal_id, action, amount, note, status, label, decided_by, decided_at, client_ref, authorized_by)
+       values ($1,$2,$3,$4,$5,$6,$7,'approved',$8,$9, now(), $10, $11) returning id`,
+      [date, collectorId, t.banca_id, t.id, kind.action, amount, note || null, kind.label, `terminal:${t.cashier}`, clientRef, authorizedBy],
     )).rows[0].id;
     await audit(`terminal:${t.cashier}`, `pos.move.${req.body.kind}`, { id, amount, collectorId }, c, t.consortium_id);
     return (await c.query(`${MOVE_SELECT} where m.id = $1`, [id])).rows[0];

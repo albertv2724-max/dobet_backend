@@ -166,7 +166,7 @@ export function moveReceipt(mv, boot, w) {
     line(cols('Fecha', mv.at, w)),
     line(cols('Terminal', `${boot.terminal.terminalNo} (${boot.terminal.cashier})`, w)),
   ];
-  if (mv.collector) out.push(line(cols('Mensajero', mv.collector, w)));
+  if (mv.collector) out.push(line(cols(mv.kind === 'gasto' ? 'Autorizado por' : 'Mensajero', mv.collector, w)));
   if (mv.note) out.push(line(`${mv.kind === 'gasto' ? 'Concepto' : 'Nota'}: ${mv.note}`));
   out.push(line(rule(w)));
   if (mv.kind === 'entrega') {

@@ -542,6 +542,8 @@ alter table terminals add column if not exists device_auth_at timestamptz;
 alter table collector_moves alter column collector_id drop not null;
 alter table collector_moves add column if not exists terminal_id int references terminals(id);
 alter table collector_moves add column if not exists client_ref  text;
+-- gasto de la banca: lo autoriza un mensajero con su token, pero no se le carga a él
+alter table collector_moves add column if not exists authorized_by int references collectors(id);
 create unique index if not exists collector_moves_client_ref on collector_moves (terminal_id, client_ref) where client_ref is not null;
 create index if not exists collector_moves_banca on collector_moves (banca_id, business_date);
 

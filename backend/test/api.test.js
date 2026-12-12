@@ -1304,7 +1304,8 @@ test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes',
 
   // cobrador de otro consorcio no; gasto sin concepto no
   assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 100, token: '779' } })).status, 403);
-  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 50 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 50, token: '778' } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 50, note: 'Luz' } })).status, 400);
   const c1 = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, token: '778', clientRef: 'r1' } });
   assert.equal(c1.status, 201);
   assert.equal(c1.move.collector, 'Cobrador Menú');
@@ -1314,7 +1315,11 @@ test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes',
   assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300 } })).status, 400);
   const ef = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300, token: '778' } });
   assert.equal(ef.move.collector, 'Cobrador Menú');
-  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 75, note: 'Papel' } });
+  const gs = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 75, note: 'Papel', token: '778' } });
+  assert.equal(gs.status, 201);
+  assert.equal(gs.move.collector, 'Cobrador Menú'); // quién lo autorizó
+  // el gasto no se le carga al mensajero
+  assert.equal((await q(`select collector_id from collector_moves where id = $1`, [gs.move.id])).rows[0].collector_id, null);
   const tr = await api('GET', '/api/pos/moves', { token: tok });
   assert.equal(tr.moves.length, 3);
   assert.deepEqual(tr.totals, { cobro: 1000, entrega: 300, gasto: 75 });
@@ -1366,7 +1371,7 @@ test('POS Entregar Cuadre: Monto en Caja = Balance Anterior y se guarda con el t
   const yesterday = new Date(new Date(S.today).getTime() - 864e5).toISOString().slice(0, 10);
   await q(`insert into collector_moves (business_date, collector_id, banca_id, action, amount, status) values ($1,$2,$3,'entrega',1000,'approved')`,
     [yesterday, col.collector.id, nb.banca.id]);
-  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 120, note: 'Agua' } }); // hoy: no toca el anterior
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 120, note: 'Agua', token: '78012' } }); // hoy: no toca el anterior
   const cu = await api('GET', '/api/pos/cuadre', { token: tok });
   assert.equal(cu.status, 200);
   const bal = (await api('GET', '/api/admin/balance/branches', { token: S.admin })).rows.find((x) => x.code === '954');
