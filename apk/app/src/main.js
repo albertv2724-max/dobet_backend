@@ -232,8 +232,8 @@ async function logout() {
 // =====================================================================  estructura
 function render() {
   if (S.screen === 'pos') renderShell([
-    ['sell', '🎟', 'Vender'], ['tickets', '🧾', 'Tickets'],
-    // la pestaña de recargas solo aparece si el consorcio las tiene activadas
+    ['sell', '🎟', 'Vender'],
+    // Recargas va donde estaba Tickets (Tickets pasó al Menú); solo aparece si el consorcio las tiene activadas
     ...(S.boot?.recharges ? [['recharges', '📱', 'Recargas']] : []),
     ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['menu', '☰', 'Menú'],
   ]);
@@ -601,7 +601,8 @@ async function printTicket(ticket, copy) {
 
 // =====================================================================  TICKETS
 async function viewTickets() {
-  view().innerHTML = `
+  S.inTickets = true;
+  view().innerHTML = `${backBar('Tickets')}
     <div class="card"><h3>Buscar ticket</h3>
       <div class="row"><input id="srch" class="in mono" placeholder="Número de ticket" autocapitalize="off" autocomplete="off">
       <button class="btn" data-act="search">Buscar</button></div></div>
@@ -659,7 +660,8 @@ async function ticketAction(kind, serial, amt) {
   try {
     const r = await post(`/api/pos/tickets/${encodeURIComponent(serial)}/${kind}`);
     toast(kind === 'void' ? 'Ticket anulado' : `Pagado RD$ ${money(r.paid)}`, 'ok');
-    if (S.tab === 'tickets') viewTickets();
+    if (S.tab === 'menu' && S.inTickets && $('#tk-list')) viewTickets();
+    else if (S.tab === 'menu' && $('.backbar h3')?.textContent === 'Ticket Pendiente') viewPending();
   } catch (e) { toast(e.message, 'bad'); }
 }
 
@@ -720,11 +722,12 @@ function summaryPaint() {
 
 // =====================================================================  MENÚ
 const MENU = [
-  ['Manejo de Tickets', [['m-void', 'Anular Ticket'], ['m-pay', 'Pagar Ticket'], ['m-summary', 'Resumen de Ventas'], ['m-pending', 'Ticket Pendiente']]],
+  ['Manejo de Tickets', [['m-tickets', 'Tickets'], ['m-void', 'Anular Ticket'], ['m-pay', 'Pagar Ticket'], ['m-summary', 'Resumen de Ventas'], ['m-pending', 'Ticket Pendiente']]],
   ['Administrativo', [['m-cuadre', 'Entregar Cuadre'], ['m-efectivo', 'Recibir Efectivo'], ['m-gasto', 'Registrar Gasto'], ['m-trans', 'Listado Transacciones']]],
   ['Generales', [['m-msgs', 'Ver Mensajes'], ['m-send', 'Enviar Mensajes'], ['m-exit', 'Salir']]],
 ];
 async function viewMenu() {
+  S.inTickets = false;
   view().innerHTML = `<div class="menu">${MENU.map(([sec, items]) => `<div class="menu-sec">${sec}</div>
     ${items.map(([act, t]) => `<button class="menu-item ${act === 'm-exit' ? 'exit' : ''}" data-act="${act}">${t}
       ${act === 'm-msgs' ? '<span class="badge hidden" id="msg-badge"></span>' : ''}<span class="chev">›</span></button>`).join('')}`).join('')}</div>`;
@@ -1145,6 +1148,7 @@ const actions = {
   pay: (el) => { closeModal(); ticketAction('pay', el.dataset.serial, el.dataset.amt); },
   'sum-run': () => summaryRun(),
   'm-back': () => viewMenu(),
+  'm-tickets': () => viewTickets(),
   'm-void': () => serialModal('void'),
   'm-pay': () => serialModal('pay'),
   'm-find': () => findSerial(),
