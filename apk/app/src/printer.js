@@ -61,24 +61,71 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   return out;
 }
 
-export function summaryReceipt(sum, boot, w) {
+export const SUMMARY_SECTIONS = [
+  ['premios', 'Premios'], ['recargas', 'Recargas'], ['final', 'Resumen Final'],
+  ['loteria', 'Resumen Por Loteria'], ['ganadores', 'Ticket Ganadores'], ['nulos', 'Ticket Nulo'], ['pagados', 'Ticket Pagados'],
+];
+export const SUMMARY_DEFAULT = ['premios', 'recargas', 'final', 'ganadores', 'nulos', 'pagados'];
+const dmy = (iso) => iso.split('-').reverse().join('-');
+
+/** Resumen del POS. `show` = secciones marcadas. Sirve para imprimir y para verlo en pantalla. */
+export function summaryReceipt(sum, boot, w, show = SUMMARY_DEFAULT) {
   const b = boot.banca;
-  return [
+  const on = new Set(show);
+  const out = [
     line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }),
     line(`${b.code} - ${b.name}`, { align: 'center' }),
-    line('CIERRE / RESUMEN DEL DIA', { align: 'center', bold: true }),
-    line(`Fecha: ${sum.date}  Terminal: ${boot.terminal.terminalNo}`),
-    line(rule(w)),
-    line(cols('Tickets vendidos', String(sum.tickets), w)),
-    line(cols('Ventas RD$', money(sum.sales), w), { bold: true }),
-    line(cols('Anulados', String(sum.voids), w)),
-    line(cols('Monto anulado', money(sum.voidAmount), w)),
-    line(rule(w)),
-    line(cols('Premios pagados', String(sum.paidCount), w)),
-    line(cols('Total pagado RD$', money(sum.paidPrizes), w), { bold: true }),
-    line(rule(w)),
-    line(cols('NETO RD$', money(sum.sales - sum.paidPrizes), w), { bold: true, big: true }),
+    line('RESUMEN DE VENTAS', { align: 'center', bold: true }),
+    line(sum.from === sum.to ? `Fecha: ${dmy(sum.from)}` : `Desde ${dmy(sum.from)} hasta ${dmy(sum.to)}`, { align: 'center' }),
+    line(`Terminal: ${boot.terminal.terminalNo}  Cajero: ${boot.terminal.cashier}`, { align: 'center' }),
   ];
+  const head = (t) => { out.push(line(rule(w))); out.push(line(t, { align: 'center', bold: true })); out.push(line(rule(w))); };
+  const tickets = (rows, val) => {
+    if (!rows.length) { out.push(line('Ninguno', { align: 'center' })); return; }
+    for (const t of rows) out.push(line(cols(t.serial, money(val(t)), w)));
+    out.push(line(cols(`Cantidad: ${rows.length}`, money(rows.reduce((s, t) => s + val(t), 0)), w), { bold: true }));
+  };
+
+  if (on.has('premios')) {
+    head('Premios');
+    out.push(line(cols('Tickets ganadores', String(sum.prizes.winners), w)));
+    out.push(line(cols('Premios', money(sum.prizes.won), w)));
+    out.push(line(cols('Pagados', money(sum.prizes.paid), w)));
+    out.push(line(cols('Pendientes de pago', money(sum.prizes.pending), w), { bold: true }));
+  }
+  if (on.has('recargas')) {
+    head('Recargas');
+    if (!sum.recharges.length) out.push(line('Ninguna', { align: 'center' }));
+    for (const r of sum.recharges) out.push(line(cols(`${r.operator} (${r.count})`, money(r.amount), w)));
+    if (sum.recharges.length) out.push(line(cols('Total', money(sum.final.recharges), w), { bold: true }));
+  }
+  if (on.has('final')) {
+    const f = sum.final;
+    head('Resumen Final');
+    out.push(line(cols('Ventas', money(f.sales), w)));
+    out.push(line(cols('Premios', money(f.prizes), w)));
+    out.push(line(cols('Comision', money(f.commission), w)));
+    out.push(line(cols('Balance', money(f.balance), w)));
+    out.push(line(cols('Recargas', money(f.recharges), w)));
+    out.push(line(rule(w)));
+    out.push(line(cols('Total', money(f.total), w), { bold: true, big: true }));
+  }
+  if (on.has('loteria')) {
+    head('Resumen Por Loteria');
+    if (!sum.byLottery.length) out.push(line('Sin ventas', { align: 'center' }));
+    for (const l of sum.byLottery) {
+      out.push(line(l.lottery.toUpperCase(), { bold: true }));
+      out.push(line(cols(' Ventas', money(l.sales), w)));
+      out.push(line(cols(' Premios', money(l.prizes), w)));
+      out.push(line(cols(' Comision', money(l.commission), w)));
+      out.push(line(cols(' Balance', money(l.balance), w)));
+    }
+  }
+  if (on.has('ganadores')) { head('Ticket Ganadores'); tickets(sum.winners, (t) => t.prize); }
+  if (on.has('nulos')) { head('Ticket Nulo'); tickets(sum.voided, (t) => t.total); }
+  if (on.has('pagados')) { head('Ticket Pagados'); tickets(sum.paid, (t) => t.prize); }
+  out.push(line(rule(w)));
+  return out;
 }
 
 export function rechargeReceipt(rc, boot, w) {

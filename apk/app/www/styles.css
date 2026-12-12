@@ -151,3 +151,16 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .sell { flex: 1; min-height: 100%; }
 .keypad { flex: 1; grid-auto-rows: minmax(54px, 1fr); max-height: 520px; }
 .key { height: auto; min-height: 54px; font-size: 28px; }
+
+/* ---------- resumen ---------- */
+.sum-form .dates { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
+.sum-form .dates label { font-size: 13px; line-height: 1.15; color: var(--muted); }
+.sum-form .dates input { width: 100%; }
+.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 12px; }
+.ck { display: flex; align-items: center; gap: 8px; padding: 8px 0; font-size: 15px; }
+.ck input { width: 20px; height: 20px; accent-color: var(--blue); }
+.btn.line { background: #fff; color: var(--blue); border: 1.5px solid var(--blue); }
+.receipt { font-family: ui-monospace, 'Roboto Mono', Menlo, monospace; font-size: 12.5px; line-height: 1.45; white-space: pre; overflow-x: auto; }
+.receipt .rl.c { text-align: center; }
+.receipt .rl.b { font-weight: 700; }
+.receipt .rl.big { font-size: 15px; }

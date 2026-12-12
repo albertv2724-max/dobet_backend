@@ -5,7 +5,7 @@ import {
   getPref, setPref, delPref, getDeviceId, configureApi, get, post,
 } from './api.js';
 import {
-  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
+  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
 } from './printer.js';
 
 const VERSION = '1.0.0';
@@ -679,21 +679,43 @@ async function viewResults() {
 }
 
 let lastSummary = null;
+const SUMQ = { from: null, to: null };
+const sumShow = () => (Array.isArray(S.cfg.summaryShow) ? S.cfg.summaryShow : SUMMARY_DEFAULT);
+// Muestra el recibo en pantalla tal como sale impreso
+function receiptHtml(lines) {
+  return lines.filter((l) => l.text !== undefined).map((l) => `<div class="rl ${l.align === 'center' ? 'c' : ''} ${l.bold ? 'b' : ''} ${l.big ? 'big' : ''}">${esc(l.text)}</div>`).join('');
+}
 async function viewSummary() {
-  loading();
+  if (!SUMQ.from) { SUMQ.from = S.boot?.businessDate || new Date().toISOString().slice(0, 10); SUMQ.to = SUMQ.from; }
+  const show = new Set(sumShow());
+  view().innerHTML = `<div class="card sum-form">
+      <div class="dates">
+        <label>Fecha<br>Desde</label><input type="date" id="sum-from" class="in" value="${SUMQ.from}">
+        <label>Fecha<br>Hasta</label><input type="date" id="sum-to" class="in" value="${SUMQ.to}">
+      </div>
+      <div class="checks">${SUMMARY_SECTIONS.map(([k, t]) => `<label class="ck"><input type="checkbox" data-sec="${k}" ${show.has(k) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+      <div class="row" style="gap:8px;margin-top:12px">
+        <button class="btn line grow" data-act="sum-run">Ver resumen</button>
+        <button class="btn grow" data-act="print-summary" id="sum-print">Imprimir</button></div>
+    </div>
+    <div class="card receipt" id="sum-out"><div class="empty">Cargando…</div></div>`;
+  await summaryRun();
+}
+async function summaryRun() {
+  const from = $('#sum-from')?.value; const to = $('#sum-to')?.value;
+  if (!from || !to) return toast('Elija las fechas', 'bad');
+  SUMQ.from = from; SUMQ.to = to;
+  const box = $('#sum-out');
+  box.innerHTML = '<div class="empty">Cargando…</div>';
   try {
-    const s = await get('/api/pos/summary');
-    lastSummary = s;
-    view().innerHTML = `<div class="card"><h3>Resumen del día · ${esc(s.date)}</h3>
-      <table class="t"><tbody>
-        <tr><td>Tickets vendidos</td><td class="right"><b>${s.tickets}</b></td></tr>
-        <tr><td>Ventas</td><td class="right"><b>RD$ ${money(s.sales)}</b></td></tr>
-        <tr><td>Tickets anulados</td><td class="right">${s.voids} · ${money(s.voidAmount)}</td></tr>
-        <tr><td>Premios pagados (${s.paidCount})</td><td class="right"><b>RD$ ${money(s.paidPrizes)}</b></td></tr>
-      </tbody></table>
-      <div class="total"><span>NETO</span><span>RD$ ${money(s.sales - s.paidPrizes)}</span></div>
-      <button class="btn block" data-act="print-summary" style="margin-top:12px">Imprimir resumen</button></div>`;
-  } catch (e) { failed(e, 'reload'); }
+    lastSummary = await get(`/api/pos/summary?from=${from}&to=${to}`);
+    summaryPaint();
+  } catch (e) { lastSummary = null; box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+function summaryPaint() {
+  const box = $('#sum-out');
+  if (!box || !lastSummary) return;
+  box.innerHTML = receiptHtml(summaryReceipt(lastSummary, S.boot, 32, sumShow()));
 }
 
 // =====================================================================  RECARGAS
@@ -870,12 +892,13 @@ const actions = {
   },
   void: (el) => { closeModal(); ticketAction('void', el.dataset.serial); },
   pay: (el) => { closeModal(); ticketAction('pay', el.dataset.serial, el.dataset.amt); },
+  'sum-run': () => summaryRun(),
   'print-summary': async (el) => {
-    if (!lastSummary) return;
+    if (!lastSummary) return toast('Primero vea el resumen', 'bad');
     busy(el, true, 'Imprimiendo…');
     try {
       const s = printerSettings();
-      await printLines(summaryReceipt(lastSummary, S.boot, WIDTH[s.type]), s);
+      await printLines(summaryReceipt(lastSummary, S.boot, WIDTH[s.type], sumShow()), s);
     } catch (e) { toast(`No se pudo imprimir: ${e.message || e}`, 'bad'); }
     busy(el, false);
   },
@@ -902,6 +925,18 @@ document.addEventListener('click', (e) => {
   if (!el || el.disabled) return;
   const fn = actions[el.dataset.act];
   if (fn) fn(el, e);
+});
+
+// Resumen: casillas y fechas
+document.addEventListener('change', (e) => {
+  if (e.target.dataset?.sec) {
+    S.cfg.summaryShow = [...document.querySelectorAll('[data-sec]')].filter((x) => x.checked).map((x) => x.dataset.sec);
+    saveCfg();
+    summaryPaint();
+  } else if (e.target.id === 'sum-from' || e.target.id === 'sum-to') {
+    if (e.target.id === 'sum-from' && $('#sum-to').value < e.target.value) $('#sum-to').value = e.target.value;
+    summaryRun();
+  }
 });
 
 document.addEventListener('keydown', (e) => {

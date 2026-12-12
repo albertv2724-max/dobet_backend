@@ -468,22 +468,73 @@ r.get('/results', requireTerminal, h(async (req, res) => {
   res.json({ date, results: rows });
 }));
 
+// Resumen del POS (lo que vendió esta terminal) con rango de fechas.
+//  Resumen final: Ventas, Premios, Comisión, Balance (= ventas − comisión − premios), Recargas, Total (= balance + recargas)
 r.get('/summary', requireTerminal, h(async (req, res) => {
-  const date = await businessDate();
-  const s = (await q(
-    `select count(*) filter (where status <> 'void') as tickets,
-            coalesce(sum(total) filter (where status <> 'void'), 0) as sales,
-            count(*) filter (where status = 'void') as voids,
+  const today = await businessDate();
+  const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
+  const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : from;
+  if (from > to) throw bad('La fecha desde no puede ser mayor que la fecha hasta');
+  if ((new Date(to) - new Date(from)) / 864e5 > 62) throw bad('El rango máximo es de 2 meses');
+  const tid = req.terminal.id;
+  const args = [tid, from, to];
+
+  const byLottery = (await q(
+    `select l.name as lottery, sum(p.amount) as sales, sum(coalesce(p.prize,0)) as prizes,
+            sum(p.amount * coalesce(cv.pct, 0) / 100) as commission
+       from tickets t
+       join ticket_plays p on p.ticket_id = t.id
+       join lotteries l on l.id = p.lottery_id
+       join bancas b on b.id = t.banca_id
+       join groups g on g.id = b.group_id
+       left join payout_profiles pp on pp.id = coalesce(b.payout_profile_id, g.payout_profile_id)
+       left join commission_values cv
+              on cv.profile_id = coalesce(b.commission_profile_id, g.commission_profile_id, pp.commission_profile_id)
+             and cv.lottery_id = p.lottery_id and cv.play_type = p.play_type
+      where t.terminal_id = $1 and t.business_date between $2 and $3 and t.status <> 'void'
+      group by l.name, l.sort, l.close_time order by l.sort, l.close_time`, args,
+  )).rows.map((x) => {
+    const o = { lottery: x.lottery, sales: +x.sales, prizes: +x.prizes, commission: Math.round(x.commission * 100) / 100 };
+    o.balance = Math.round((o.sales - o.commission - o.prizes) * 100) / 100;
+    return o;
+  });
+
+  const tk = (await q(
+    `select count(*) filter (where status <> 'void')::int as tickets,
+            count(*) filter (where status = 'void')::int as voids,
             coalesce(sum(total) filter (where status = 'void'), 0) as "voidAmount"
-       from tickets where terminal_id = $1 and business_date = $2`,
-    [req.terminal.id, date],
+       from tickets where terminal_id = $1 and business_date between $2 and $3`, args,
   )).rows[0];
-  const paid = (await q(
-    `select coalesce(sum(prize_total),0) as s, count(*) as n
-       from tickets where paid_terminal = $1 and (paid_at at time zone $3)::date = $2`,
-    [req.terminal.id, date, TZ],
-  )).rows[0];
-  res.json({ date, ...s, paidPrizes: paid.s, paidCount: paid.n });
+
+  const list = async (where, order = 'created_at') => (await q(
+    `select serial, total, prize_total as prize, status,
+            to_char(created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "printedAt",
+            to_char(paid_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "paidAt"
+       from tickets where ${where} order by ${order}`, args,
+  )).rows.map((x) => ({ ...x, total: +x.total, prize: +x.prize }));
+  const winners = await list(`terminal_id = $1 and business_date between $2 and $3 and status <> 'void' and prize_total > 0`);
+  const voided = await list(`terminal_id = $1 and business_date between $2 and $3 and status = 'void'`);
+  const paid = await list(`paid_terminal = $1 and (paid_at at time zone '${TZ}')::date between $2 and $3`, 'paid_at');
+
+  const recharges = (await q(
+    `select o.name as operator, count(*)::int as count, sum(x.amount) as amount
+       from recharges x join recharge_operators o on o.id = x.operator_id
+      where x.terminal_id = $1 and x.business_date between $2 and $3 and x.status in ('pending','done')
+      group by o.name order by o.name`, args,
+  )).rows.map((x) => ({ ...x, amount: +x.amount }));
+
+  const sum = (arr, k) => Math.round(arr.reduce((s, x) => s + x[k], 0) * 100) / 100;
+  const final = { sales: sum(byLottery, 'sales'), prizes: sum(byLottery, 'prizes'), commission: sum(byLottery, 'commission'), recharges: sum(recharges, 'amount') };
+  final.balance = Math.round((final.sales - final.commission - final.prizes) * 100) / 100;
+  final.total = Math.round((final.balance + final.recharges) * 100) / 100;
+  const prizesPaid = sum(winners.filter((w) => w.status === 'paid'), 'prize');
+
+  res.json({
+    from, to, date: from, ...tk, final, byLottery, recharges, winners, voided, paid,
+    prizes: { won: final.prizes, winners: winners.length, paid: prizesPaid, pending: Math.round((final.prizes - prizesPaid) * 100) / 100 },
+    // compatibilidad con la APK anterior
+    sales: final.sales, paidPrizes: sum(paid, 'prize'), paidCount: paid.length,
+  });
 }));
 
 export default r;
