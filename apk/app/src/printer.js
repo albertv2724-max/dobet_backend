@@ -142,7 +142,7 @@ export function cuadreReceipt(mv, cu, boot, w, { copy = false } = {}) {
     line(cols('Fecha', mv.at, w)),
     line(cols('Fecha desde', dmy(cu.lastCuadre), w)),
     line(cols('Terminal', `${boot.terminal.terminalNo} (${boot.terminal.cashier})`, w)),
-    line(cols('Cobrador', mv.collector, w)),
+    ...(mv.collector ? [line(cols('Cobrador', mv.collector, w))] : []),
     line(rule(w)),
     line(cols('Loteria', money(cu.sales.lottery), w)),
     line(cols('TK Pend/Otra', money(cu.sales.pending), w)),
@@ -158,7 +158,7 @@ export function cuadreReceipt(mv, cu, boot, w, { copy = false } = {}) {
     line(cols('ENTREGADO RD$', money(mv.amount), w), { bold: true, big: true }),
     line(''), line(''),
     line('____________________', { align: 'center' }),
-    line('Firma del cobrador', { align: 'center' }),
+    line('Firma', { align: 'center' }),
   ];
 }
 

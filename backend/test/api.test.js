@@ -1369,7 +1369,8 @@ test('POS Entregar Cuadre: Monto en Caja = balance de la banca', async () => {
   assert.equal(cu.balance, 380);
   assert.equal(cu.lastCuadre, null);
   // al cuadrar, el balance baja lo entregado
-  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 380, collectorId: col.collector.id } });
+  const cq = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 380 } });
+  assert.equal(cq.status, 201);
   assert.equal((await api('GET', '/api/pos/cuadre', { token: tok })).balance, 0);
   // fecha futura no
   assert.equal((await api('GET', '/api/pos/cuadre?date=2099-01-01', { token: tok })).status, 400);

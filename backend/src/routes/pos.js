@@ -619,7 +619,14 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
       if (dup) return dup;
     }
     let collectorId = null;
-    if (kind.action !== 'gasto') {
+    if (kind.action === 'cobro' && !req.body.collectorId) {
+      // Entregar Cuadre no pide cobrador: se le carga al cobrador de la ruta de la banca, si tiene uno
+      collectorId = (await c.query(
+        `select c.id from collectors c join bancas b on b.id = $1
+          where c.consortium_id = $2 and c.active and c.kind = 'custodio' and c.route_id is not null and c.route_id = b.route_id
+          order by c.id limit 1`, [t.banca_id, t.consortium_id],
+      )).rows[0]?.id || null;
+    } else if (kind.action !== 'gasto') {
       collectorId = num(req.body.collectorId, 'cobrador', { min: 1 });
       const ok = (await c.query(`select 1 from collectors where id = $1 and consortium_id = $2 and active and kind = 'custodio'`, [collectorId, t.consortium_id])).rows[0];
       if (!ok) throw bad('Cobrador no válido');

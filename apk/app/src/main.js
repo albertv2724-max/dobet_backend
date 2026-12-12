@@ -823,21 +823,19 @@ async function moveSave(btn) {
 }
 
 // ---- Entregar Cuadre: Monto en Caja = balance de la banca
-const CU = { date: null, data: null, ref: null, cols: null };
+const CU = { date: null, data: null, ref: null };
 async function viewCuadre() {
   CU.ref = uuid();
   if (!CU.date) CU.date = S.boot?.businessDate || new Date().toISOString().slice(0, 10);
   view().innerHTML = `${backBar('Entrega de Cuadre')}<div class="card"><div class="empty">Cargando…</div></div>`;
   try {
-    const [cu, { collectors }] = await Promise.all([get(`/api/pos/cuadre?date=${CU.date}`), CU.cols ? { collectors: CU.cols } : get('/api/pos/collectors')]);
-    CU.data = cu; CU.cols = collectors;
+    CU.data = await get(`/api/pos/cuadre?date=${CU.date}`);
   } catch (e) { return failed(e, 'm-cuadre'); }
   const cu = CU.data;
   const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : 'Sin cuadres');
   view().querySelector('.card').outerHTML = `<div class="card cuadre">
       <div class="kv"><span>Fecha Desde</span><b>${dmy(cu.lastCuadre)}</b></div>
       <label class="f">Fecha Cuadre</label><input type="date" id="cu-date" class="in" style="width:100%" value="${cu.date}" max="${cu.today}">
-      ${CU.cols.length ? `<label class="f">Cobrador</label><select id="cu-col" class="in" style="width:100%">${CU.cols.map((c) => `<option value="${c.id}">${esc(c.name)}${c.sameRoute ? ' (su ruta)' : ''}</option>`).join('')}</select>` : '<div class="note">No hay cobradores registrados. Pida a la oficina que los registre.</div>'}
       <label class="f">Monto en Caja</label>
       <input id="cu-amt" class="in big" style="width:100%" inputmode="decimal" autocomplete="off" value="${cu.balance > 0 ? cu.balance.toFixed(2) : '0'}">
       <label class="ck" style="margin-top:6px"><input type="checkbox" id="cu-copy" ${S.cfg.cuadreCopy === false ? '' : 'checked'}><span>Imprimir Copia</span></label>
@@ -858,7 +856,7 @@ async function viewCuadre() {
     ${cu.canCuadrar ? '' : '<div class="note center">Está viendo un día anterior. Para cuadrar, elija la fecha de hoy.</div>'}
     <div class="row" style="gap:8px;margin-bottom:12px">
       <button class="btn line grow" data-act="cu-clear">Limpiar</button>
-      <button class="btn grow" data-act="cu-go" ${cu.canCuadrar && CU.cols.length ? '' : 'disabled'}>Cuadrar</button></div>`;
+      <button class="btn grow" data-act="cu-go" ${cu.canCuadrar ? '' : 'disabled'}>Cuadrar</button></div>`;
   cuadreDiff();
   $('#cu-amt').addEventListener('input', cuadreDiff);
 }
@@ -873,17 +871,15 @@ function cuadreDiff() {
 async function cuadreGo(btn) {
   const amount = cuadreAmt();
   if (!(amount >= 1)) return toast('Escriba el monto en caja', 'bad');
-  const col = $('#cu-col');
-  const who = col.options[col.selectedIndex].text.replace(' (su ruta)', '');
   const d = Math.round((amount - CU.data.balance) * 100) / 100;
-  const ok = await confirmModal('Entregar Cuadre', `Entregar RD$ ${money(amount)} a ${who}.${d ? ` Diferencia: ${money(d)}.` : ''} ¿Cuadrar?`, 'Cuadrar');
+  const ok = await confirmModal('Entregar Cuadre', `Entregar RD$ ${money(amount)}.${d ? ` Diferencia: ${money(d)}.` : ''} ¿Cuadrar?`, 'Cuadrar');
   if (!ok) return;
   const copy = $('#cu-copy').checked;
   S.cfg.cuadreCopy = copy; saveCfg();
   busy(btn, true, 'Cuadrando…');
   try {
     const cu = CU.data;
-    const { move } = await post('/api/pos/moves', { kind: 'cuadre', amount, collectorId: col.value, note: d ? `Diferencia ${money(d)}` : '', clientRef: CU.ref });
+    const { move } = await post('/api/pos/moves', { kind: 'cuadre', amount, note: d ? `Diferencia ${money(d)}` : '', clientRef: CU.ref });
     CU.ref = uuid();
     toast(`Cuadre entregado: RD$ ${money(move.amount)}`, 'ok');
     try {
