@@ -778,6 +778,64 @@ async function viewPending() {
   } catch (e) { failed(e, 'm-pending'); }
 }
 
+// ---- Entregar Cuadre / Recibir Efectivo / Registrar Gasto
+const MOVE_UI = {
+  cuadre: { title: 'Entregar Cuadre', help: 'Dinero que la banca le entrega al cobrador. Resta del balance de la banca.', btn: '' },
+  efectivo: { title: 'Recibir Efectivo', help: 'Dinero que el cobrador le entrega a la banca. Suma al balance de la banca.', btn: '' },
+  gasto: { title: 'Registrar Gasto', help: 'Gasto pagado con dinero de la banca. Resta del balance.', btn: 'red' },
+};
+const MV = { kind: null, ref: null, pending: null };
+async function viewMove(kind) {
+  const ui = MOVE_UI[kind];
+  MV.kind = kind; MV.ref = uuid();
+  view().innerHTML = `${backBar(ui.title)}<div class="card"><div class="empty">Cargando…</div></div>`;
+  view().querySelector('.card').innerHTML = `<div class="note" style="margin-top:0">${ui.help}</div>
+    ${kind === 'gasto' ? '<label class="f">Concepto</label><input id="mv-note" class="in" style="width:100%" maxlength="200" placeholder="Ej. Luz, agua, papel" autocomplete="off">' : ''}
+    <label class="f">Monto</label><input id="mv-amt" class="in big" style="width:100%" inputmode="decimal" placeholder="0.00" autocomplete="off">
+    ${kind !== 'gasto' ? '<label class="f">Nota (opcional)</label><input id="mv-note" class="in" style="width:100%" maxlength="200" autocomplete="off">' : ''}
+    <button class="btn block ${ui.btn}" data-act="mv-save" style="margin-top:14px">${kind === 'efectivo' ? 'Recibir' : 'Guardar'}</button>`;
+}
+async function moveSave(btn) {
+  const ui = MOVE_UI[MV.kind];
+  const amount = Number(($('#mv-amt').value || '').replace(/,/g, ''));
+  if (!(amount >= 1)) return toast('Escriba un monto válido', 'bad');
+  const note = ($('#mv-note')?.value || '').trim();
+  if (MV.kind === 'gasto' && !note) return toast('Escriba el concepto del gasto', 'bad');
+  {
+    // Recibir Efectivo y Registrar Gasto: solo con el token del mensajero
+    openModal(`<h2>Token del mensajero</h2>
+      <p class="muted">${MV.kind === 'gasto' ? 'Gasto' : 'Recibir'} RD$ ${money(amount)}${note ? ` · ${esc(note)}` : ''}</p>
+      <input id="mv-token" class="in big mono" style="width:100%" type="password" inputmode="numeric" autocomplete="off" placeholder="Token">
+      <div class="row" style="gap:8px;margin-top:12px">
+        <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+        <button class="btn grow" data-act="mv-token-go">Guardar</button></div>`, (sh) => {
+      const inp = sh.querySelector('#mv-token');
+      inp.focus();
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') moveSend(sh.querySelector('[data-act="mv-token-go"]')); });
+    });
+    MV.pending = { amount, note };
+    return;
+  }
+}
+async function moveSend(btn) {
+  const ui = MOVE_UI[MV.kind];
+  const { amount, note } = MV.pending;
+  const token = ($('#mv-token')?.value || '').trim();
+  if (!token) return toast('Escriba el token del mensajero', 'bad');
+  busy(btn, true, 'Guardando…');
+  try {
+    const { move } = await post('/api/pos/moves', { kind: MV.kind, amount, note, token, clientRef: MV.ref });
+    closeModal();
+    MV.ref = uuid();
+    toast(`${ui.title}: RD$ ${money(move.amount)}${move.collector ? ` · ${move.collector}` : ''}`, 'ok');
+    try { const s = printerSettings(); await printLines(moveReceipt(move, S.boot, WIDTH[s.type]), s); } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
+    viewTransactions();
+  } catch (e) {
+    toast(e.message, 'bad'); busy(btn, false);
+    const inp = $('#mv-token'); if (inp) { inp.value = ''; inp.focus(); }
+  }
+}
+
 // ---- Entregar Cuadre: Monto en Caja = Balance Anterior; se guarda solo con el token del mensajero
 const CU = { data: null, ref: null };
 async function viewCuadre() {
@@ -1099,6 +1157,7 @@ const actions = {
   'm-efectivo': () => viewMove('efectivo'),
   'm-gasto': () => viewMove('gasto'),
   'mv-save': (el) => moveSave(el),
+  'mv-token-go': (el) => moveSend(el),
   'm-trans': () => viewTransactions(),
   'm-msgs': () => viewMessages(),
   'm-send': () => viewSendMessage(),

@@ -154,7 +154,7 @@ export function cuadreReceipt(mv, cu, boot, w, { copy = false } = {}) {
   ];
 }
 
-/** Comprobante de Entregar Cuadre / Recibir Efectivo / Gasto */
+/** Comprobante de Recibir Efectivo / Gasto */
 export function moveReceipt(mv, boot, w) {
   const b = boot.banca;
   const out = [
@@ -166,14 +166,19 @@ export function moveReceipt(mv, boot, w) {
     line(cols('Fecha', mv.at, w)),
     line(cols('Terminal', `${boot.terminal.terminalNo} (${boot.terminal.cashier})`, w)),
   ];
-  if (mv.collector) out.push(line(cols('Cobrador', mv.collector, w)));
-  if (mv.note) out.push(line(`Concepto: ${mv.note}`));
+  if (mv.collector) out.push(line(cols(mv.kind === 'gasto' ? 'Autorizado por' : 'Mensajero', mv.collector, w)));
+  if (mv.note) out.push(line(`${mv.kind === 'gasto' ? 'Concepto' : 'Nota'}: ${mv.note}`));
   out.push(line(rule(w)));
-  out.push(line(cols('MONTO RD$', money(mv.amount), w), { bold: true, big: true }));
+  if (mv.kind === 'entrega') {
+    out.push(line('Esta sucursal ha recibido', { align: 'center', bold: true }));
+    out.push(line(`RD$ ${money(mv.amount)}`, { align: 'center', bold: true, big: true }));
+  } else {
+    out.push(line(cols('MONTO RD$', money(mv.amount), w), { bold: true, big: true }));
+  }
   out.push(line(''));
   out.push(line(''));
   out.push(line('____________________', { align: 'center' }));
-  out.push(line(mv.kind === 'gasto' ? 'Firma' : 'Firma del cobrador', { align: 'center' }));
+  out.push(line(mv.kind === 'gasto' ? 'Firma' : 'Firma del mensajero', { align: 'center' }));
   return out;
 }
 
