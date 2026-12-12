@@ -556,19 +556,20 @@ r.get('/tickets-pending', requireTerminal, h(async (req, res) => {
 r.get('/cuadre', requireTerminal, h(async (req, res) => {
   const t = req.terminal;
   const today = await businessDate();
-  const date = req.query.date ? isoDate(req.query.date, 'fecha del cuadre') : today;
-  if (date > today) throw bad('La fecha del cuadre no puede ser futura');
   const { branchBalances } = await import('./admin.js');
-  const b = (await branchBalances(t.consortium_id, date, { bancaId: t.banca_id }))[0];
+  const b = (await branchBalances(t.consortium_id, today, { bancaId: t.banca_id }))[0];
   if (!b) throw notFound('Banca no encontrada');
-  const last = (await q(
-    `select max(business_date) as d from collector_moves
-      where banca_id = $1 and action = 'cobro' and status = 'approved' and business_date < $2`, [t.banca_id, date],
-  )).rows[0].d;
+  const mv = (await q(
+    `select max(business_date) filter (where action = 'cobro') as last,
+            coalesce(sum(amount) filter (where action = 'cobro' and business_date = $2), 0) as cuadrado_hoy
+       from collector_moves where banca_id = $1 and status = 'approved'`, [t.banca_id, today],
+  )).rows[0];
+  // Balance Anterior = lo que la banca debe hasta ayer (columna de Monitorear Balance),
+  // menos lo que ya entregó hoy en cuadres
+  const prev = Math.round((b.prev - Number(mv.cuadrado_hoy)) * 100) / 100;
   const salesTotal = Math.round((b.sales + b.pendingSales + b.rechargeSales + b.otherSales) * 100) / 100;
   res.json({
-    date, today, canCuadrar: date === today, lastCuadre: last,
-    prev: b.prev, expenses: b.expenses, paid: b.paid, received: b.received, balance: b.balance,
+    date: today, lastCuadre: mv.last, prev, prevFull: b.prev, cuadradoHoy: +mv.cuadrado_hoy, balance: b.balance,
     sales: { lottery: b.sales, pending: b.pendingSales, recharges: b.rechargeSales, other: b.otherSales, total: salesTotal },
   });
 }));
@@ -577,6 +578,18 @@ r.get('/cuadre', requireTerminal, h(async (req, res) => {
 // cuadre = la banca entrega el cuadre al cobrador (cobro, resta del balance de la banca)
 // efectivo = la banca recibe efectivo del cobrador (entrega, suma)
 // gasto = gasto de la banca (resta). Todo se guarda al instante.
+// 5 tokens malos seguidos bloquean el cuadre de esa terminal por 15 minutos
+const TOKEN_FAILS = new Map();
+function tokenGuard(tid) {
+  const f = TOKEN_FAILS.get(tid);
+  if (f && f.until > Date.now()) throw forbidden('Demasiados intentos. Espere 15 minutos.');
+}
+function tokenFail(tid) {
+  const f = TOKEN_FAILS.get(tid) || { n: 0, until: 0 };
+  f.n += 1;
+  if (f.n >= 5) { f.until = Date.now() + 15 * 60 * 1000; f.n = 0; }
+  TOKEN_FAILS.set(tid, f);
+}
 const POS_MOVE = {
   cuadre: { action: 'cobro', label: 'Cobro Terminal', title: 'Entregar Cuadre' },
   efectivo: { action: 'entrega', label: 'Entrega Custodio', title: 'Recibir Efectivo' },
@@ -619,13 +632,17 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
       if (dup) return dup;
     }
     let collectorId = null;
-    if (kind.action === 'cobro' && !req.body.collectorId) {
-      // Entregar Cuadre no pide cobrador: se le carga al cobrador de la ruta de la banca, si tiene uno
+    if (kind.action === 'cobro') {
+      // Entregar Cuadre: solo se guarda con el token del mensajero (cobrador)
+      const token = String(req.body.token || '').trim();
+      if (!token) throw bad('Escriba el token del mensajero');
+      tokenGuard(t.id);
       collectorId = (await c.query(
-        `select c.id from collectors c join bancas b on b.id = $1
-          where c.consortium_id = $2 and c.active and c.kind = 'custodio' and c.route_id is not null and c.route_id = b.route_id
-          order by c.id limit 1`, [t.banca_id, t.consortium_id],
+        `select id from collectors where consortium_id = $1 and active and kind = 'custodio' and token = $2 limit 1`,
+        [t.consortium_id, token],
       )).rows[0]?.id || null;
+      if (!collectorId) { tokenFail(t.id); throw forbidden('Token incorrecto'); }
+      TOKEN_FAILS.delete(t.id);
     } else if (kind.action !== 'gasto') {
       collectorId = num(req.body.collectorId, 'cobrador', { min: 1 });
       const ok = (await c.query(`select 1 from collectors where id = $1 and consortium_id = $2 and active and kind = 'custodio'`, [collectorId, t.consortium_id])).rows[0];

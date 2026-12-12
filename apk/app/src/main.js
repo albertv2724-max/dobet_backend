@@ -778,117 +778,85 @@ async function viewPending() {
   } catch (e) { failed(e, 'm-pending'); }
 }
 
-// ---- Entregar Cuadre / Recibir Efectivo / Registrar Gasto
-const MOVE_UI = {
-  cuadre: { title: 'Entregar Cuadre', help: 'Dinero que la banca le entrega al cobrador. Resta del balance de la banca.', btn: '' },
-  efectivo: { title: 'Recibir Efectivo', help: 'Dinero que el cobrador le entrega a la banca. Suma al balance de la banca.', btn: '' },
-  gasto: { title: 'Registrar Gasto', help: 'Gasto pagado con dinero de la banca. Resta del balance.', btn: 'red' },
-};
-const MV = { kind: null, ref: null };
-async function viewMove(kind) {
-  const ui = MOVE_UI[kind];
-  MV.kind = kind; MV.ref = uuid();
-  view().innerHTML = `${backBar(ui.title)}<div class="card"><div class="empty">Cargando…</div></div>`;
-  let collectors = [];
-  if (kind !== 'gasto') {
-    try { ({ collectors } = await get('/api/pos/collectors')); } catch (e) { return failed(e, `m-${kind}`); }
-    if (!collectors.length) { view().querySelector('.card').innerHTML = '<div class="empty">No hay cobradores registrados. Pida a la oficina que los registre.</div>'; return; }
-  }
-  view().querySelector('.card').innerHTML = `<div class="note" style="margin-top:0">${ui.help}</div>
-    ${kind !== 'gasto' ? `<label class="f">Cobrador</label><select id="mv-col" class="in" style="width:100%">
-      ${collectors.map((c) => `<option value="${c.id}">${esc(c.name)}${c.sameRoute ? ' (su ruta)' : ''}</option>`).join('')}</select>`
-      : '<label class="f">Concepto</label><input id="mv-note" class="in" style="width:100%" maxlength="200" placeholder="Ej. Luz, agua, papel" autocomplete="off">'}
-    <label class="f">Monto</label><input id="mv-amt" class="in big" style="width:100%" inputmode="decimal" placeholder="0.00" autocomplete="off">
-    ${kind !== 'gasto' ? '<label class="f">Nota (opcional)</label><input id="mv-note" class="in" style="width:100%" maxlength="200" autocomplete="off">' : ''}
-    <button class="btn block ${ui.btn}" data-act="mv-save" style="margin-top:14px">Guardar e imprimir</button>`;
-}
-async function moveSave(btn) {
-  const ui = MOVE_UI[MV.kind];
-  const amount = Number(($('#mv-amt').value || '').replace(/,/g, ''));
-  if (!(amount >= 1)) return toast('Escriba un monto válido', 'bad');
-  const note = ($('#mv-note')?.value || '').trim();
-  if (MV.kind === 'gasto' && !note) return toast('Escriba el concepto del gasto', 'bad');
-  const col = $('#mv-col');
-  const who = col ? col.options[col.selectedIndex].text.replace(' (su ruta)', '') : '';
-  const ok = await confirmModal(ui.title, `${who ? `${who} · ` : ''}RD$ ${money(amount)}${note ? ` · ${note}` : ''}. ¿Guardar?`, 'Guardar');
-  if (!ok) return;
-  busy(btn, true, 'Guardando…');
-  try {
-    const { move } = await post('/api/pos/moves', { kind: MV.kind, amount, note, collectorId: col ? col.value : undefined, clientRef: MV.ref });
-    MV.ref = uuid();
-    toast(`${ui.title}: RD$ ${money(move.amount)} guardado`, 'ok');
-    try { const s = printerSettings(); await printLines(moveReceipt(move, S.boot, WIDTH[s.type]), s); } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
-    viewTransactions();
-  } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
-}
-
-// ---- Entregar Cuadre: Monto en Caja = balance de la banca
-const CU = { date: null, data: null, ref: null };
+// ---- Entregar Cuadre: Monto en Caja = Balance Anterior; se guarda solo con el token del mensajero
+const CU = { data: null, ref: null };
 async function viewCuadre() {
   CU.ref = uuid();
-  if (!CU.date) CU.date = S.boot?.businessDate || new Date().toISOString().slice(0, 10);
   view().innerHTML = `${backBar('Entrega de Cuadre')}<div class="card"><div class="empty">Cargando…</div></div>`;
-  try {
-    CU.data = await get(`/api/pos/cuadre?date=${CU.date}`);
-  } catch (e) { return failed(e, 'm-cuadre'); }
+  try { CU.data = await get('/api/pos/cuadre'); } catch (e) { return failed(e, 'm-cuadre'); }
   const cu = CU.data;
   const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : 'Sin cuadres');
   view().querySelector('.card').outerHTML = `<div class="card cuadre">
-      <div class="kv"><span>Fecha Desde</span><b>${dmy(cu.lastCuadre)}</b></div>
-      <label class="f">Fecha Cuadre</label><input type="date" id="cu-date" class="in" style="width:100%" value="${cu.date}" max="${cu.today}">
+      <div class="kv"><span>Fecha último cuadre</span><b>${dmy(cu.lastCuadre)}</b></div>
       <label class="f">Monto en Caja</label>
-      <input id="cu-amt" class="in big" style="width:100%" inputmode="decimal" autocomplete="off" value="${cu.balance > 0 ? cu.balance.toFixed(2) : '0'}">
+      <input id="cu-amt" class="in big" style="width:100%" inputmode="decimal" autocomplete="off" value="${cu.prev > 0 ? cu.prev.toFixed(2) : '0'}">
       <label class="ck" style="margin-top:6px"><input type="checkbox" id="cu-copy" ${S.cfg.cuadreCopy === false ? '' : 'checked'}><span>Imprimir Copia</span></label>
       <div class="kv diff"><span>Diferencia</span><b id="cu-diff"></b></div>
-      <div class="kv"><span>Balance Anterior</span><b>${money(cu.prev)}</b></div>
-      <div class="kv"><span>Gastos</span><b>${money(cu.expenses)}</b></div>
-      ${cu.paid ? `<div class="kv"><span>Entregado hoy</span><b class="neg">−${money(cu.paid)}</b></div>` : ''}
-      ${cu.received ? `<div class="kv"><span>Recibido hoy</span><b class="pos">+${money(cu.received)}</b></div>` : ''}
-      <div class="kv big"><span>Balance Día</span><b>${money(cu.balance)}</b></div>
+      <div class="kv big"><span>Balance Anterior</span><b>${money(cu.prev)}</b></div>
+      ${cu.cuadradoHoy ? `<div class="note" style="margin-top:0">Ya entregó ${money(cu.cuadradoHoy)} hoy.</div>` : ''}
+      <div class="kv"><span>Balance Día</span><b>${money(cu.balance)}</b></div>
     </div>
-    <div class="card cuadre"><h3 class="bar">Resumen de Ventas</h3>
+    <div class="card cuadre"><h3 class="bar">Resumen de Ventas (hoy)</h3>
       <div class="kv"><span>Lotería</span><b>${money(cu.sales.lottery)}</b></div>
       <div class="kv"><span>TK Pend/Otra</span><b>${money(cu.sales.pending)}</b></div>
       <div class="kv"><span>Ventas Recargas</span><b>${money(cu.sales.recharges)}</b></div>
       <div class="kv"><span>Otras Ventas</span><b>${money(cu.sales.other)}</b></div>
       <div class="kv big"><span>Total</span><b>${money(cu.sales.total)}</b></div>
     </div>
-    ${cu.canCuadrar ? '' : '<div class="note center">Está viendo un día anterior. Para cuadrar, elija la fecha de hoy.</div>'}
     <div class="row" style="gap:8px;margin-bottom:12px">
       <button class="btn line grow" data-act="cu-clear">Limpiar</button>
-      <button class="btn grow" data-act="cu-go" ${cu.canCuadrar ? '' : 'disabled'}>Cuadrar</button></div>`;
+      <button class="btn grow" data-act="cu-go">Cuadrar</button></div>`;
   cuadreDiff();
   $('#cu-amt').addEventListener('input', cuadreDiff);
 }
 function cuadreAmt() { return Number(($('#cu-amt')?.value || '0').replace(/,/g, '')) || 0; }
+// Diferencia = Balance Anterior − Monto en Caja (lo que se queda sin entregar)
 function cuadreDiff() {
   const el = $('#cu-diff');
   if (!el || !CU.data) return;
-  const d = Math.round((cuadreAmt() - CU.data.balance) * 100) / 100;
+  const d = Math.round((CU.data.prev - cuadreAmt()) * 100) / 100;
   el.textContent = money(d);
-  el.className = d < 0 ? 'neg' : 'pos';
+  el.className = d > 0 ? 'neg' : 'pos';
 }
-async function cuadreGo(btn) {
+function cuadreGo() {
   const amount = cuadreAmt();
   if (!(amount >= 1)) return toast('Escriba el monto en caja', 'bad');
-  const d = Math.round((amount - CU.data.balance) * 100) / 100;
-  const ok = await confirmModal('Entregar Cuadre', `Entregar RD$ ${money(amount)}.${d ? ` Diferencia: ${money(d)}.` : ''} ¿Cuadrar?`, 'Cuadrar');
-  if (!ok) return;
+  const d = Math.round((CU.data.prev - amount) * 100) / 100;
+  openModal(`<h2>Token del mensajero</h2>
+    <p class="muted">Entregar RD$ ${money(amount)}${d ? ` · Diferencia ${money(d)}` : ''}</p>
+    <input id="cu-token" class="in big mono" style="width:100%" type="password" inputmode="numeric" autocomplete="off" placeholder="Token">
+    <div class="row" style="gap:8px;margin-top:12px">
+      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+      <button class="btn grow" data-act="cu-save">Guardar cuadre</button></div>`, (sh) => {
+    const inp = sh.querySelector('#cu-token');
+    inp.focus();
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') cuadreSave(sh.querySelector('[data-act="cu-save"]')); });
+  });
+}
+async function cuadreSave(btn) {
+  const token = ($('#cu-token')?.value || '').trim();
+  if (!token) return toast('Escriba el token del mensajero', 'bad');
+  const amount = cuadreAmt();
+  const cu = CU.data;
+  const d = Math.round((cu.prev - amount) * 100) / 100;
   const copy = $('#cu-copy').checked;
   S.cfg.cuadreCopy = copy; saveCfg();
-  busy(btn, true, 'Cuadrando…');
+  busy(btn, true, 'Guardando…');
   try {
-    const cu = CU.data;
-    const { move } = await post('/api/pos/moves', { kind: 'cuadre', amount, note: d ? `Diferencia ${money(d)}` : '', clientRef: CU.ref });
+    const { move } = await post('/api/pos/moves', { kind: 'cuadre', amount, token, note: d ? `Diferencia ${money(d)}` : '', clientRef: CU.ref });
+    closeModal();
     CU.ref = uuid();
-    toast(`Cuadre entregado: RD$ ${money(move.amount)}`, 'ok');
+    toast(`Cuadre guardado: RD$ ${money(move.amount)} · ${move.collector}`, 'ok');
     try {
       const s = printerSettings();
       await printLines(cuadreReceipt(move, cu, S.boot, WIDTH[s.type]), s);
       if (copy) await printLines(cuadreReceipt(move, cu, S.boot, WIDTH[s.type], { copy: true }), s);
     } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
     viewCuadre();
-  } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+  } catch (e) {
+    toast(e.message, 'bad'); busy(btn, false);
+    const inp = $('#cu-token'); if (inp) { inp.value = ''; inp.focus(); }
+  }
 }
 
 // ---- Listado de transacciones
@@ -1124,9 +1092,10 @@ const actions = {
   'm-find': () => findSerial(),
   'm-summary': () => setTab('summary'),
   'm-pending': () => viewPending(),
-  'm-cuadre': () => { CU.date = null; viewCuadre(); },
-  'cu-go': (el) => cuadreGo(el),
-  'cu-clear': () => { $('#cu-amt').value = CU.data.balance > 0 ? CU.data.balance.toFixed(2) : '0'; cuadreDiff(); },
+  'm-cuadre': () => viewCuadre(),
+  'cu-go': () => cuadreGo(),
+  'cu-save': (el) => cuadreSave(el),
+  'cu-clear': () => { $('#cu-amt').value = CU.data.prev > 0 ? CU.data.prev.toFixed(2) : '0'; cuadreDiff(); },
   'm-efectivo': () => viewMove('efectivo'),
   'm-gasto': () => viewMove('gasto'),
   'mv-save': (el) => moveSave(el),
@@ -1175,8 +1144,6 @@ document.addEventListener('change', (e) => {
     S.cfg.summaryShow = [...document.querySelectorAll('[data-sec]')].filter((x) => x.checked).map((x) => x.dataset.sec);
     saveCfg();
     summaryPaint();
-  } else if (e.target.id === 'cu-date') {
-    CU.date = e.target.value || null; viewCuadre();
   } else if (e.target.id === 'tr-from' || e.target.id === 'tr-to') {
     if (e.target.id === 'tr-from' && $('#tr-to').value < e.target.value) $('#tr-to').value = e.target.value;
     transRun();

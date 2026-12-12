@@ -1303,13 +1303,13 @@ test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes',
   assert.ok(!collectors.some((c) => c.name === 'Cobrador Otro'));
 
   // cobrador de otro consorcio no; gasto sin concepto no
-  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 100, collectorId: colB.collector.id } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 100, token: '779' } })).status, 403);
   assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 50 } })).status, 400);
-  const c1 = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, collectorId: col.collector.id, clientRef: 'r1' } });
+  const c1 = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, token: '778', clientRef: 'r1' } });
   assert.equal(c1.status, 201);
   assert.equal(c1.move.collector, 'Cobrador Menú');
   // reintento con el mismo clientRef no duplica
-  const c1b = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, collectorId: col.collector.id, clientRef: 'r1' } });
+  const c1b = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, token: '778', clientRef: 'r1' } });
   assert.equal(c1b.move.id, c1.move.id);
   await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300, collectorId: col.collector.id } });
   await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 75, note: 'Papel' } });
@@ -1351,29 +1351,44 @@ test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes',
   assert.ok(!(await api('GET', '/api/admin/pos-messages', { token: S.adminB })).messages.some((m) => m.body === 'Recibido, gracias'));
 });
 
-test('POS Entregar Cuadre: Monto en Caja = balance de la banca', async () => {
+test('POS Entregar Cuadre: Monto en Caja = Balance Anterior y se guarda con el token del mensajero', async () => {
   const { deviceCode } = await import('../src/device-code.js');
   const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Cuadre' } });
   const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '954', name: 'Banca Cuadre', groupId: g.group.id } });
   await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-cuadre-1') } });
   const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-cuadre-1' } })).token;
-  const col = await api('POST', '/api/admin/collectors', { token: S.admin, body: { name: 'Cobrador Cuadre', token: '780', pin: '4324' } });
+  const col = await api('POST', '/api/admin/collectors', { token: S.admin, body: { name: 'Mensajero Cuadre', token: '78012', pin: '4324' } });
+  await api('POST', '/api/admin/collectors', { token: S.adminB, body: { name: 'Mensajero Otro', token: '99887', pin: '4325' } });
 
-  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 500, collectorId: col.collector.id } });
-  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 120, note: 'Agua' } });
+  // movimiento de ayer: le da Balance Anterior a la banca
+  const yesterday = new Date(new Date(S.today).getTime() - 864e5).toISOString().slice(0, 10);
+  await q(`insert into collector_moves (business_date, collector_id, banca_id, action, amount, status) values ($1,$2,$3,'entrega',1000,'approved')`,
+    [yesterday, col.collector.id, nb.banca.id]);
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 120, note: 'Agua' } }); // hoy: no toca el anterior
   const cu = await api('GET', '/api/pos/cuadre', { token: tok });
   assert.equal(cu.status, 200);
-  assert.equal(cu.canCuadrar, true);
   const bal = (await api('GET', '/api/admin/balance/branches', { token: S.admin })).rows.find((x) => x.code === '954');
-  assert.equal(cu.balance, bal.balance);
-  assert.equal(cu.balance, 380);
+  assert.equal(cu.prev, bal.prev);
+  assert.equal(cu.prev, 1000);
   assert.equal(cu.lastCuadre, null);
-  // al cuadrar, el balance baja lo entregado
-  const cq = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 380 } });
-  assert.equal(cq.status, 201);
-  assert.equal((await api('GET', '/api/pos/cuadre', { token: tok })).balance, 0);
-  // fecha futura no
-  assert.equal((await api('GET', '/api/pos/cuadre?date=2099-01-01', { token: tok })).status, 400);
-  const past = await api('GET', '/api/pos/cuadre?date=2020-01-01', { token: tok });
-  assert.equal(past.canCuadrar, false);
+
+  // sin token, token malo o de otro consorcio: no se guarda
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500, token: '00000' } })).status, 403);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500, token: '99887' } })).status, 403);
+  assert.equal((await api('GET', '/api/pos/moves', { token: tok })).totals.cobro, 0);
+  // con el token del mensajero sí, y queda a su nombre
+  const ok = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500, token: '78012' } });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.move.collector, 'Mensajero Cuadre');
+  // quedan 500 de diferencia: el Balance Anterior baja lo entregado hoy
+  const cu2 = await api('GET', '/api/pos/cuadre', { token: tok });
+  assert.equal(cu2.prev, 500);
+  assert.equal(cu2.cuadradoHoy, 500);
+  assert.equal(cu2.lastCuadre, S.today);
+  // 5 tokens malos bloquean
+  for (let i = 0; i < 5; i++) await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 10, token: 'x' } });
+  const blocked = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 10, token: '78012' } });
+  assert.equal(blocked.status, 403);
+  assert.match(blocked.body.error, /intentos/);
 });
