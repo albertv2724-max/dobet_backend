@@ -537,4 +537,131 @@ r.get('/summary', requireTerminal, h(async (req, res) => {
   });
 }));
 
+// ---------------------------------------------------------------- menú: tickets pendientes
+// Ticket Pendiente = ganadores de la banca que todavía no se han pagado
+r.get('/tickets-pending', requireTerminal, h(async (req, res) => {
+  const rows = (await q(
+    `select t.serial, t.total, t.prize_total as prize, t.business_date as "businessDate",
+            to_char(t.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "printedAt"
+       from tickets t
+      where t.banca_id = $1 and t.status = 'valid' and t.prize_total > 0
+        and t.business_date >= (current_date - 90)
+      order by t.created_at desc limit 200`, [req.terminal.banca_id],
+  )).rows.map((x) => ({ ...x, total: +x.total, prize: +x.prize }));
+  res.json({ tickets: rows });
+}));
+
+// ---------------------------------------------------------------- menú: administrativo
+// cuadre = la banca entrega el cuadre al cobrador (cobro, resta del balance de la banca)
+// efectivo = la banca recibe efectivo del cobrador (entrega, suma)
+// gasto = gasto de la banca (resta). Todo se guarda al instante.
+const POS_MOVE = {
+  cuadre: { action: 'cobro', label: 'Cobro Terminal', title: 'Entregar Cuadre' },
+  efectivo: { action: 'entrega', label: 'Entrega Custodio', title: 'Recibir Efectivo' },
+  gasto: { action: 'gasto', label: 'Gasto', title: 'Registrar Gasto' },
+};
+const MOVE_TITLE = { cobro: 'Entregar Cuadre', entrega: 'Recibir Efectivo', gasto: 'Gasto' };
+
+r.get('/collectors', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const rows = (await q(
+    `select c.id, c.name, (c.route_id is not null and c.route_id = b.route_id) as "sameRoute"
+       from collectors c, bancas b
+      where b.id = $2 and c.consortium_id = $1 and c.active and c.kind = 'custodio'
+      order by (c.route_id is not null and c.route_id = b.route_id) desc, c.name`, [t.consortium_id, t.banca_id],
+  )).rows;
+  res.json({ collectors: rows });
+}));
+
+const moveOut = (x) => ({
+  id: String(x.id), kind: x.action, title: MOVE_TITLE[x.action], amount: +x.amount, note: x.note || '',
+  collector: x.collector || '', businessDate: x.business_date, at: x.at,
+  sign: x.action === 'entrega' ? 1 : -1,
+});
+const MOVE_SELECT = `
+  select m.id, m.action, m.amount, m.note, m.business_date, c.name as collector,
+         to_char(m.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at
+    from collector_moves m left join collectors c on c.id = m.collector_id`;
+
+r.post('/moves', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const kind = POS_MOVE[req.body.kind];
+  if (!kind) throw bad('Tipo de movimiento inválido');
+  const amount = num(req.body.amount, 'monto', { min: 1, max: 10_000_000 });
+  const note = req.body.note ? String(req.body.note).trim().slice(0, 200) : '';
+  if (kind.action === 'gasto' && !note) throw bad('Escriba el concepto del gasto');
+  const clientRef = req.body.clientRef ? String(req.body.clientRef).slice(0, 60) : null;
+  const out = await tx(async (c) => {
+    if (clientRef) {
+      const dup = (await c.query(`${MOVE_SELECT} where m.terminal_id = $1 and m.client_ref = $2`, [t.id, clientRef])).rows[0];
+      if (dup) return dup;
+    }
+    let collectorId = null;
+    if (kind.action !== 'gasto') {
+      collectorId = num(req.body.collectorId, 'cobrador', { min: 1 });
+      const ok = (await c.query(`select 1 from collectors where id = $1 and consortium_id = $2 and active and kind = 'custodio'`, [collectorId, t.consortium_id])).rows[0];
+      if (!ok) throw bad('Cobrador no válido');
+    }
+    const date = await businessDate(c);
+    const id = (await c.query(
+      `insert into collector_moves (business_date, collector_id, banca_id, terminal_id, action, amount, note, status, label, decided_by, decided_at, client_ref)
+       values ($1,$2,$3,$4,$5,$6,$7,'approved',$8,$9, now(), $10) returning id`,
+      [date, collectorId, t.banca_id, t.id, kind.action, amount, note || null, kind.label, `terminal:${t.cashier}`, clientRef],
+    )).rows[0].id;
+    await audit(`terminal:${t.cashier}`, `pos.move.${req.body.kind}`, { id, amount, collectorId }, c, t.consortium_id);
+    return (await c.query(`${MOVE_SELECT} where m.id = $1`, [id])).rows[0];
+  });
+  res.status(201).json({ move: moveOut(out) });
+}));
+
+// Listado de transacciones de la banca
+r.get('/moves', requireTerminal, h(async (req, res) => {
+  const today = await businessDate();
+  const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
+  const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : from;
+  if (from > to) throw bad('La fecha desde no puede ser mayor que la fecha hasta');
+  if ((new Date(to) - new Date(from)) / 864e5 > 62) throw bad('El rango máximo es de 2 meses');
+  const rows = (await q(
+    `${MOVE_SELECT} where m.banca_id = $1 and m.status = 'approved' and m.business_date between $2 and $3 order by m.created_at desc`,
+    [req.terminal.banca_id, from, to],
+  )).rows.map(moveOut);
+  const tot = (k) => Math.round(rows.filter((x) => x.kind === k).reduce((s, x) => s + x.amount, 0) * 100) / 100;
+  res.json({ from, to, moves: rows, totals: { cobro: tot('cobro'), entrega: tot('entrega'), gasto: tot('gasto') } });
+}));
+
+// ---------------------------------------------------------------- menú: mensajes
+// La oficina manda avisos (a una banca o a todas); la banca los lee y puede responder.
+r.get('/messages', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const rows = (await q(
+    `select m.id, m.from_office as "fromOffice", m.body, m.banca_id is null as "toAll",
+            to_char(m.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at,
+            (m.from_office and r.message_id is null) as unread
+       from pos_messages m
+       left join pos_message_reads r on r.message_id = m.id and r.banca_id = $2
+      where m.consortium_id = $1 and (m.banca_id = $2 or (m.banca_id is null and m.from_office))
+        and m.created_at > now() - interval '60 days'
+      order by m.created_at desc limit 100`, [t.consortium_id, t.banca_id],
+  )).rows.map((x) => ({ ...x, id: String(x.id) }));
+  if (req.query.markRead !== '0') {
+    await q(
+      `insert into pos_message_reads (message_id, banca_id)
+       select m.id, $2 from pos_messages m
+        where m.consortium_id = $1 and m.from_office and (m.banca_id = $2 or m.banca_id is null)
+       on conflict do nothing`, [t.consortium_id, t.banca_id],
+    );
+  }
+  res.json({ messages: rows, unread: rows.filter((x) => x.unread).length });
+}));
+
+r.post('/messages', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const body = str(req.body.body, 'mensaje', { max: 500 });
+  const row = (await q(
+    `insert into pos_messages (consortium_id, banca_id, from_office, body, created_by) values ($1,$2,false,$3,$4)
+     returning id`, [t.consortium_id, t.banca_id, body, `terminal:${t.cashier}`],
+  )).rows[0];
+  res.status(201).json({ id: String(row.id) });
+}));
+
 export default r;

@@ -702,6 +702,7 @@
     if (key === 'cuentas-contables') { window.accReset(); accLoad(); }
     if (key === 'supervisores') window.supBack();
     if (key === 'recargas') rcLoad();
+    if (key === 'mensajes-pos') mpLoad();
     if (key === 'pizarra-auto') arLoad();
     if (key === 'app-pos') apLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
@@ -1864,6 +1865,39 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ mensajes POS
+  async function mpLoad() {
+    try {
+      if ($('mp-to').options.length <= 1) {
+        const { bancas } = await api('/bancas');
+        $('mp-to').innerHTML = '<option value="">Todas las bancas</option>' + bancas.map((b) => `<option value="${b.id}">${esc(b.code)} - ${esc(b.name)}</option>`).join('');
+      }
+      const { messages } = await api('/pos-messages');
+      mpBadge(0);
+      $('mp-list').innerHTML = messages.length ? `<table class="w-full text-sm border border-slate-200">
+        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2.5">Fecha</th><th class="py-2 px-2.5">De</th><th class="py-2 px-2.5">Para</th><th class="py-2 px-2.5">Mensaje</th><th class="py-2 px-2.5"></th></tr></thead>
+        <tbody>${messages.map((m) => `<tr class="border-t border-slate-200 ${m.fromOffice ? '' : 'bg-[#e6ecf8]'}">
+          <td class="py-1.5 px-2.5 whitespace-nowrap">${esc(m.at)}</td>
+          <td class="py-1.5 px-2.5 whitespace-nowrap font-semibold ${m.fromOffice ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${m.fromOffice ? 'Oficina' : esc(m.banca || 'Banca')}</td>
+          <td class="py-1.5 px-2.5 whitespace-nowrap">${m.fromOffice ? (m.bancaId ? esc(m.banca) : 'Todas') + ` <span class="text-slate-400">(leído por ${m.reads})</span>` : 'Oficina'}</td>
+          <td class="py-1.5 px-2.5">${esc(m.body)}</td>
+          <td class="py-1.5 px-2.5 whitespace-nowrap">${m.fromOffice ? `<button type="button" onclick="mpDelete('${m.id}')" class="px-2 py-1 border border-[#CE1126] text-[#CE1126] font-semibold">Borrar</button>`
+            : `<button type="button" onclick="mpReply('${m.bancaId}')" class="px-2 py-1 border border-[#0038A8] text-[#0038A8] font-semibold">Responder</button>`}</td></tr>`).join('')}</tbody></table>`
+        : '<p class="text-slate-500">No hay mensajes.</p>';
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  function mpBadge(n) { const b = $('mp-badge'); if (!b) return; b.textContent = n; b.classList.toggle('hidden', !n); }
+  window.mpSend = async function () {
+    const body = $('mp-body').value.trim();
+    if (!body) return toast('Escriba el mensaje.', 'error');
+    try { await api('/pos-messages', { method: 'POST', body: { body, bancaId: $('mp-to').value || null } }); $('mp-body').value = ''; toast('Mensaje enviado.', 'success'); mpLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
+  window.mpReply = function (bancaId) { $('mp-to').value = bancaId; $('mp-body').focus(); };
+  window.mpDelete = async function (id) {
+    if (!confirm('¿Borrar este aviso?')) return;
+    try { await api(`/pos-messages/${id}`, { method: 'DELETE' }); mpLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ recargas
   let rcOps = [];
   const rcMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

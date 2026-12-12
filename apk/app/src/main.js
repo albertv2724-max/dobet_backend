@@ -5,7 +5,7 @@ import {
   getPref, setPref, delPref, getDeviceId, configureApi, get, post,
 } from './api.js';
 import {
-  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
+  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
 } from './printer.js';
 
 const VERSION = '1.0.0';
@@ -235,7 +235,7 @@ function render() {
     ['sell', '🎟', 'Vender'], ['tickets', '🧾', 'Tickets'],
     // la pestaña de recargas solo aparece si el consorcio las tiene activadas
     ...(S.boot?.recharges ? [['recharges', '📱', 'Recargas']] : []),
-    ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['settings', '⚙️', 'Ajustes'],
+    ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['menu', '☰', 'Menú'],
   ]);
 
 }
@@ -262,7 +262,7 @@ function renderShell(items) {
 function renderTab() {
   S.chipSig = '';
   const fn = {
-    sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, recharges: viewRecharges,
+    sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, menu: viewMenu, recharges: viewRecharges,
   }[S.tab];
   if (fn) fn();
 }
@@ -718,6 +718,162 @@ function summaryPaint() {
   box.innerHTML = receiptHtml(summaryReceipt(lastSummary, S.boot, 32, sumShow()));
 }
 
+// =====================================================================  MENÚ
+const MENU = [
+  ['Manejo de Tickets', [['m-void', 'Anular Ticket'], ['m-pay', 'Pagar Ticket'], ['m-summary', 'Resumen de Ventas'], ['m-pending', 'Ticket Pendiente']]],
+  ['Administrativo', [['m-cuadre', 'Entregar Cuadre'], ['m-efectivo', 'Recibir Efectivo'], ['m-gasto', 'Registrar Gasto'], ['m-trans', 'Listado Transacciones']]],
+  ['Generales', [['m-msgs', 'Ver Mensajes'], ['m-send', 'Enviar Mensajes'], ['m-exit', 'Salir']]],
+];
+async function viewMenu() {
+  view().innerHTML = `<div class="menu">${MENU.map(([sec, items]) => `<div class="menu-sec">${sec}</div>
+    ${items.map(([act, t]) => `<button class="menu-item ${act === 'm-exit' ? 'exit' : ''}" data-act="${act}">${t}
+      ${act === 'm-msgs' ? '<span class="badge hidden" id="msg-badge"></span>' : ''}<span class="chev">›</span></button>`).join('')}`).join('')}</div>`;
+  try {
+    const { unread } = await get('/api/pos/messages?markRead=0');
+    const bd = $('#msg-badge');
+    if (bd && unread) { bd.textContent = unread; bd.classList.remove('hidden'); }
+  } catch { /* sin conexión: el menú funciona igual */ }
+}
+function backBar(title) {
+  return `<div class="backbar"><button class="btn line sm" data-act="m-back">‹ Menú</button><h3>${esc(title)}</h3></div>`;
+}
+
+// ---- Anular / Pagar: buscar por número de ticket
+function serialModal(kind) {
+  openModal(`<h2>${kind === 'void' ? 'Anular Ticket' : 'Pagar Ticket'}</h2>
+    <label class="f">Número del ticket</label>
+    <input id="m-serial" class="in big mono" style="width:100%" inputmode="numeric" autocomplete="off" placeholder="0000000000-0000">
+    <div class="row" style="gap:8px;margin-top:12px">
+      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+      <button class="btn grow ${kind === 'void' ? 'red' : ''}" data-act="m-find">Buscar</button></div>`, (sh) => {
+    const inp = sh.querySelector('#m-serial');
+    inp.focus();
+    inp.addEventListener('input', () => {
+      const d = inp.value.replace(/\D/g, '').slice(0, 14);
+      inp.value = d.length > 10 ? `${d.slice(0, 10)}-${d.slice(10)}` : d;
+    });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') findSerial(); });
+  });
+}
+function findSerial() {
+  const v = ($('#m-serial')?.value || '').trim();
+  if (v.replace(/\D/g, '').length < 6) return toast('Escriba el número del ticket', 'bad');
+  closeModal();
+  showTicket(v);
+}
+
+// ---- Ticket Pendiente: ganadores sin pagar
+async function viewPending() {
+  view().innerHTML = `${backBar('Ticket Pendiente')}<div class="card"><div class="empty">Cargando…</div></div>`;
+  try {
+    const { tickets } = await get('/api/pos/tickets-pending');
+    const tot = tickets.reduce((s, t) => s + t.prize, 0);
+    view().querySelector('.card').innerHTML = tickets.length ? `<div class="list">${tickets.map((t) => `
+      <div class="item" data-act="open-ticket" data-serial="${esc(t.serial)}" style="cursor:pointer">
+        <div class="grow"><b class="mono" style="font-size:13px">${esc(t.serial)}</b><div class="muted" style="font-size:12px">${esc(t.printedAt)}</div></div>
+        <div class="right"><b>${money(t.prize)}</b><div class="muted" style="font-size:11px">premio</div></div></div>`).join('')}</div>
+      <div class="total"><span>${tickets.length} pendiente${tickets.length === 1 ? '' : 's'}</span><span>${money(tot)}</span></div>
+      <div class="note">Toque un ticket para pagarlo.</div>`
+      : '<div class="empty">No hay premios pendientes de pago</div>';
+  } catch (e) { failed(e, 'm-pending'); }
+}
+
+// ---- Entregar Cuadre / Recibir Efectivo / Registrar Gasto
+const MOVE_UI = {
+  cuadre: { title: 'Entregar Cuadre', help: 'Dinero que la banca le entrega al cobrador. Resta del balance de la banca.', btn: '' },
+  efectivo: { title: 'Recibir Efectivo', help: 'Dinero que el cobrador le entrega a la banca. Suma al balance de la banca.', btn: '' },
+  gasto: { title: 'Registrar Gasto', help: 'Gasto pagado con dinero de la banca. Resta del balance.', btn: 'red' },
+};
+const MV = { kind: null, ref: null };
+async function viewMove(kind) {
+  const ui = MOVE_UI[kind];
+  MV.kind = kind; MV.ref = uuid();
+  view().innerHTML = `${backBar(ui.title)}<div class="card"><div class="empty">Cargando…</div></div>`;
+  let collectors = [];
+  if (kind !== 'gasto') {
+    try { ({ collectors } = await get('/api/pos/collectors')); } catch (e) { return failed(e, `m-${kind}`); }
+    if (!collectors.length) { view().querySelector('.card').innerHTML = '<div class="empty">No hay cobradores registrados. Pida a la oficina que los registre.</div>'; return; }
+  }
+  view().querySelector('.card').innerHTML = `<div class="note" style="margin-top:0">${ui.help}</div>
+    ${kind !== 'gasto' ? `<label class="f">Cobrador</label><select id="mv-col" class="in" style="width:100%">
+      ${collectors.map((c) => `<option value="${c.id}">${esc(c.name)}${c.sameRoute ? ' (su ruta)' : ''}</option>`).join('')}</select>`
+      : '<label class="f">Concepto</label><input id="mv-note" class="in" style="width:100%" maxlength="200" placeholder="Ej. Luz, agua, papel" autocomplete="off">'}
+    <label class="f">Monto</label><input id="mv-amt" class="in big" style="width:100%" inputmode="decimal" placeholder="0.00" autocomplete="off">
+    ${kind !== 'gasto' ? '<label class="f">Nota (opcional)</label><input id="mv-note" class="in" style="width:100%" maxlength="200" autocomplete="off">' : ''}
+    <button class="btn block ${ui.btn}" data-act="mv-save" style="margin-top:14px">Guardar e imprimir</button>`;
+}
+async function moveSave(btn) {
+  const ui = MOVE_UI[MV.kind];
+  const amount = Number(($('#mv-amt').value || '').replace(/,/g, ''));
+  if (!(amount >= 1)) return toast('Escriba un monto válido', 'bad');
+  const note = ($('#mv-note')?.value || '').trim();
+  if (MV.kind === 'gasto' && !note) return toast('Escriba el concepto del gasto', 'bad');
+  const col = $('#mv-col');
+  const who = col ? col.options[col.selectedIndex].text.replace(' (su ruta)', '') : '';
+  const ok = await confirmModal(ui.title, `${who ? `${who} · ` : ''}RD$ ${money(amount)}${note ? ` · ${note}` : ''}. ¿Guardar?`, 'Guardar');
+  if (!ok) return;
+  busy(btn, true, 'Guardando…');
+  try {
+    const { move } = await post('/api/pos/moves', { kind: MV.kind, amount, note, collectorId: col ? col.value : undefined, clientRef: MV.ref });
+    MV.ref = uuid();
+    toast(`${ui.title}: RD$ ${money(move.amount)} guardado`, 'ok');
+    try { const s = printerSettings(); await printLines(moveReceipt(move, S.boot, WIDTH[s.type]), s); } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
+    viewTransactions();
+  } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+}
+
+// ---- Listado de transacciones
+const TQ = { from: null, to: null };
+async function viewTransactions() {
+  if (!TQ.from) { TQ.from = S.boot?.businessDate || new Date().toISOString().slice(0, 10); TQ.to = TQ.from; }
+  view().innerHTML = `${backBar('Listado Transacciones')}
+    <div class="card sum-form"><div class="dates">
+      <label>Fecha<br>Desde</label><input type="date" id="tr-from" class="in" value="${TQ.from}">
+      <label>Fecha<br>Hasta</label><input type="date" id="tr-to" class="in" value="${TQ.to}"></div></div>
+    <div class="card" id="tr-out"><div class="empty">Cargando…</div></div>`;
+  await transRun();
+}
+async function transRun() {
+  TQ.from = $('#tr-from').value; TQ.to = $('#tr-to').value;
+  const box = $('#tr-out');
+  try {
+    const { moves, totals } = await get(`/api/pos/moves?from=${TQ.from}&to=${TQ.to}`);
+    box.innerHTML = moves.length ? `<div class="list">${moves.map((m) => `<div class="item">
+        <div class="grow"><b>${esc(m.title)}</b><div class="muted" style="font-size:12px">${esc(m.at)}${m.collector ? ` · ${esc(m.collector)}` : ''}${m.note ? ` · ${esc(m.note)}` : ''}</div></div>
+        <div class="right"><b class="${m.sign > 0 ? 'pos' : 'neg'}">${m.sign > 0 ? '+' : '−'}${money(m.amount)}</b></div></div>`).join('')}</div>
+      <table class="t" style="margin-top:8px"><tbody>
+        <tr><td>Entregado (cuadre)</td><td class="right neg">−${money(totals.cobro)}</td></tr>
+        <tr><td>Recibido (efectivo)</td><td class="right pos">+${money(totals.entrega)}</td></tr>
+        <tr><td>Gastos</td><td class="right neg">−${money(totals.gasto)}</td></tr></tbody></table>`
+      : '<div class="empty">No hay transacciones en esas fechas</div>';
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// ---- Mensajes
+async function viewMessages() {
+  view().innerHTML = `${backBar('Ver Mensajes')}<div class="card"><div class="empty">Cargando…</div></div>`;
+  try {
+    const { messages } = await get('/api/pos/messages');
+    view().querySelector('.card').innerHTML = messages.length ? messages.map((m) => `
+      <div class="msg ${m.fromOffice ? 'in' : 'out'} ${m.unread ? 'new' : ''}">
+        <div class="who">${m.fromOffice ? `Oficina${m.toAll ? ' · a todas las bancas' : ''}` : 'Usted'} <span>${esc(m.at)}</span></div>
+        <div>${esc(m.body)}</div></div>`).join('')
+      : '<div class="empty">No hay mensajes</div>';
+  } catch (e) { failed(e, 'm-msgs'); }
+}
+function viewSendMessage() {
+  view().innerHTML = `${backBar('Enviar Mensajes')}<div class="card">
+    <label class="f">Mensaje para la oficina</label>
+    <textarea id="msg-body" class="in" rows="5" maxlength="500" style="width:100%;resize:vertical" placeholder="Escriba su mensaje…"></textarea>
+    <button class="btn block" data-act="msg-send" style="margin-top:12px">Enviar</button></div>`;
+}
+async function sendMessage(btn) {
+  const body = ($('#msg-body').value || '').trim();
+  if (!body) return toast('Escriba el mensaje', 'bad');
+  busy(btn, true, 'Enviando…');
+  try { await post('/api/pos/messages', { body }); toast('Mensaje enviado a la oficina', 'ok'); viewMessages(); } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+}
+
 // =====================================================================  RECARGAS
 const RC = { ops: [], op: null, clientRef: null };
 async function viewRecharges() {
@@ -893,6 +1049,21 @@ const actions = {
   void: (el) => { closeModal(); ticketAction('void', el.dataset.serial); },
   pay: (el) => { closeModal(); ticketAction('pay', el.dataset.serial, el.dataset.amt); },
   'sum-run': () => summaryRun(),
+  'm-back': () => viewMenu(),
+  'm-void': () => serialModal('void'),
+  'm-pay': () => serialModal('pay'),
+  'm-find': () => findSerial(),
+  'm-summary': () => setTab('summary'),
+  'm-pending': () => viewPending(),
+  'm-cuadre': () => viewMove('cuadre'),
+  'm-efectivo': () => viewMove('efectivo'),
+  'm-gasto': () => viewMove('gasto'),
+  'mv-save': (el) => moveSave(el),
+  'm-trans': () => viewTransactions(),
+  'm-msgs': () => viewMessages(),
+  'm-send': () => viewSendMessage(),
+  'msg-send': (el) => sendMessage(el),
+  'm-exit': async () => { if (await confirmModal('Salir', '¿Cerrar la sesión de esta terminal?', 'Salir')) logout(); },
   'print-summary': async (el) => {
     if (!lastSummary) return toast('Primero vea el resumen', 'bad');
     busy(el, true, 'Imprimiendo…');
@@ -933,6 +1104,9 @@ document.addEventListener('change', (e) => {
     S.cfg.summaryShow = [...document.querySelectorAll('[data-sec]')].filter((x) => x.checked).map((x) => x.dataset.sec);
     saveCfg();
     summaryPaint();
+  } else if (e.target.id === 'tr-from' || e.target.id === 'tr-to') {
+    if (e.target.id === 'tr-from' && $('#tr-to').value < e.target.value) $('#tr-to').value = e.target.value;
+    transRun();
   } else if (e.target.id === 'sum-from' || e.target.id === 'sum-to') {
     if (e.target.id === 'sum-from' && $('#sum-to').value < e.target.value) $('#sum-to').value = e.target.value;
     summaryRun();

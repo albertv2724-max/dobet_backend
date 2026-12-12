@@ -371,6 +371,10 @@
                             <strong class="block text-slate-900">Pizarra Automática</strong>
                             <span class="text-[10px] text-slate-500">Programa e IA</span>
                         </button>
+                        <button type="button" onclick="openSubmenuPage('mensajes-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                            <strong class="block text-slate-900">Mensajes POS <span id="mp-badge" class="hidden ml-1 text-[10px] font-extrabold text-white bg-[#CE1126] px-1.5 py-0.5 rounded-full"></span></strong>
+                            <span class="text-[10px] text-slate-500">Avisos a las bancas y respuestas</span>
+                        </button>
                         <button type="button" onclick="openSubmenuPage('recargas')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Recargas</strong>
                             <span class="text-[10px] text-slate-500">Compañías y ventas</span>
@@ -2062,6 +2066,23 @@
             </div>
         </section>
 
+        <section id="sec-mensajes-pos" class="subpage-view hidden text-xs space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <h2 class="text-xl font-semibold text-[#CE1126]">Mensajes POS</h2>
+                <p class="text-slate-500 mb-3">Los avisos salen en el POS en <b>Menú → Ver Mensajes</b>. Las bancas responden desde <b>Enviar Mensajes</b>.</p>
+                <div class="flex flex-wrap gap-3 items-end">
+                    <div><label class="block font-bold mb-1">Para</label><select id="mp-to" class="h-10 px-2 border border-slate-300 bg-white min-w-[220px]"><option value="">Todas las bancas</option></select></div>
+                    <div class="grow min-w-[260px]"><label class="block font-bold mb-1">Mensaje</label><textarea id="mp-body" maxlength="500" rows="2" class="w-full px-2 py-1.5 border border-slate-300" placeholder="Escriba el aviso…"></textarea></div>
+                    <button type="button" onclick="mpSend()" class="h-10 px-5 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold"><i class="fa-solid fa-paper-plane"></i> Enviar</button>
+                    <button type="button" onclick="goHomeMenu()" class="h-10 px-5 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>
+                </div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <h3 class="text-lg font-semibold text-[#0038A8] mb-2">Últimos 60 días</h3>
+                <div id="mp-list" class="overflow-x-auto"></div>
+            </div>
+        </section>
+
         <section id="sec-recargas" class="subpage-view hidden text-xs space-y-4">
             <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
                 <h2 class="text-xl font-semibold text-[#CE1126]">Recargas</h2>
@@ -3100,6 +3121,7 @@
                 'cuentas-contables': ['Administrativo', 'Cuentas Contables'],
                 'supervisores': ['Administrativo', 'Supervisores'],
                 'recargas': ['Administrativo', 'Recargas'],
+                'mensajes-pos': ['Administrativo', 'Mensajes POS'],
                 'pizarra-auto': ['Administrativo', 'Pizarra Automática'],
                 'app-pos': ['Administrativo', 'App POS'],
                 'monitorear-balance': ['Administrativo', 'Monitorear Balance'],
