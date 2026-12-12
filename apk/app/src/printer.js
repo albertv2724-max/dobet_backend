@@ -128,6 +128,55 @@ export function summaryReceipt(sum, boot, w, show = SUMMARY_DEFAULT) {
   return out;
 }
 
+/** Comprobante de Entrega de Cuadre con el balance de la banca */
+export function cuadreReceipt(mv, cu, boot, w, { copy = false } = {}) {
+  const b = boot.banca;
+  const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : '-');
+  return [
+    line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }),
+    line(`${b.code} - ${b.name}`, { align: 'center' }),
+    line('ENTREGA DE CUADRE', { align: 'center', bold: true }),
+    ...(copy ? [line('*** COPIA ***', { align: 'center', bold: true })] : []),
+    line(rule(w)),
+    line(cols('No.', mv.id, w)),
+    line(cols('Fecha', mv.at, w)),
+    line(cols('Ultimo cuadre', dmy(cu.lastCuadre), w)),
+    line(cols('Terminal', `${boot.terminal.terminalNo} (${boot.terminal.cashier})`, w)),
+    line(cols('Mensajero', mv.collector, w)),
+    line(rule(w)),
+    line(cols('Balance Anterior', money(cu.prev), w)),
+    line(cols('Monto en Caja', money(mv.amount), w), { bold: true, big: true }),
+    line(cols('Diferencia', money(Math.round((cu.prev - mv.amount) * 100) / 100), w), { bold: true }),
+    line(rule(w)),
+    line(''), line(''),
+    line('____________________', { align: 'center' }),
+    line('Firma del mensajero', { align: 'center' }),
+  ];
+}
+
+/** Comprobante de Entregar Cuadre / Recibir Efectivo / Gasto */
+export function moveReceipt(mv, boot, w) {
+  const b = boot.banca;
+  const out = [
+    line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }),
+    line(`${b.code} - ${b.name}`, { align: 'center' }),
+    line(mv.title.toUpperCase(), { align: 'center', bold: true }),
+    line(rule(w)),
+    line(cols('No.', mv.id, w)),
+    line(cols('Fecha', mv.at, w)),
+    line(cols('Terminal', `${boot.terminal.terminalNo} (${boot.terminal.cashier})`, w)),
+  ];
+  if (mv.collector) out.push(line(cols('Cobrador', mv.collector, w)));
+  if (mv.note) out.push(line(`Concepto: ${mv.note}`));
+  out.push(line(rule(w)));
+  out.push(line(cols('MONTO RD$', money(mv.amount), w), { bold: true, big: true }));
+  out.push(line(''));
+  out.push(line(''));
+  out.push(line('____________________', { align: 'center' }));
+  out.push(line(mv.kind === 'gasto' ? 'Firma' : 'Firma del cobrador', { align: 'center' }));
+  return out;
+}
+
 export function rechargeReceipt(rc, boot, w) {
   const b = boot.banca;
   return [

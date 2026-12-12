@@ -5,7 +5,7 @@ import {
   getPref, setPref, delPref, getDeviceId, configureApi, get, post,
 } from './api.js';
 import {
-  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
+  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, cuadreReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
 } from './printer.js';
 
 const VERSION = '1.0.0';
@@ -235,7 +235,7 @@ function render() {
     ['sell', '🎟', 'Vender'], ['tickets', '🧾', 'Tickets'],
     // la pestaña de recargas solo aparece si el consorcio las tiene activadas
     ...(S.boot?.recharges ? [['recharges', '📱', 'Recargas']] : []),
-    ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['settings', '⚙️', 'Ajustes'],
+    ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['menu', '☰', 'Menú'],
   ]);
 
 }
@@ -262,7 +262,7 @@ function renderShell(items) {
 function renderTab() {
   S.chipSig = '';
   const fn = {
-    sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, recharges: viewRecharges,
+    sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, menu: viewMenu, recharges: viewRecharges,
   }[S.tab];
   if (fn) fn();
 }
@@ -718,6 +718,199 @@ function summaryPaint() {
   box.innerHTML = receiptHtml(summaryReceipt(lastSummary, S.boot, 32, sumShow()));
 }
 
+// =====================================================================  MENÚ
+const MENU = [
+  ['Manejo de Tickets', [['m-void', 'Anular Ticket'], ['m-pay', 'Pagar Ticket'], ['m-summary', 'Resumen de Ventas'], ['m-pending', 'Ticket Pendiente']]],
+  ['Administrativo', [['m-cuadre', 'Entregar Cuadre'], ['m-efectivo', 'Recibir Efectivo'], ['m-gasto', 'Registrar Gasto'], ['m-trans', 'Listado Transacciones']]],
+  ['Generales', [['m-msgs', 'Ver Mensajes'], ['m-send', 'Enviar Mensajes'], ['m-exit', 'Salir']]],
+];
+async function viewMenu() {
+  view().innerHTML = `<div class="menu">${MENU.map(([sec, items]) => `<div class="menu-sec">${sec}</div>
+    ${items.map(([act, t]) => `<button class="menu-item ${act === 'm-exit' ? 'exit' : ''}" data-act="${act}">${t}
+      ${act === 'm-msgs' ? '<span class="badge hidden" id="msg-badge"></span>' : ''}<span class="chev">›</span></button>`).join('')}`).join('')}</div>`;
+  try {
+    const { unread } = await get('/api/pos/messages?markRead=0');
+    const bd = $('#msg-badge');
+    if (bd && unread) { bd.textContent = unread; bd.classList.remove('hidden'); }
+  } catch { /* sin conexión: el menú funciona igual */ }
+}
+function backBar(title) {
+  return `<div class="backbar"><button class="btn line sm" data-act="m-back">‹ Menú</button><h3>${esc(title)}</h3></div>`;
+}
+
+// ---- Anular / Pagar: buscar por número de ticket
+function serialModal(kind) {
+  openModal(`<h2>${kind === 'void' ? 'Anular Ticket' : 'Pagar Ticket'}</h2>
+    <label class="f">Número del ticket</label>
+    <input id="m-serial" class="in big mono" style="width:100%" inputmode="numeric" autocomplete="off" placeholder="0000000000-0000">
+    <div class="row" style="gap:8px;margin-top:12px">
+      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+      <button class="btn grow ${kind === 'void' ? 'red' : ''}" data-act="m-find">Buscar</button></div>`, (sh) => {
+    const inp = sh.querySelector('#m-serial');
+    inp.focus();
+    inp.addEventListener('input', () => {
+      const d = inp.value.replace(/\D/g, '').slice(0, 14);
+      inp.value = d.length > 10 ? `${d.slice(0, 10)}-${d.slice(10)}` : d;
+    });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') findSerial(); });
+  });
+}
+function findSerial() {
+  const v = ($('#m-serial')?.value || '').trim();
+  if (v.replace(/\D/g, '').length < 6) return toast('Escriba el número del ticket', 'bad');
+  closeModal();
+  showTicket(v);
+}
+
+// ---- Ticket Pendiente: ganadores sin pagar
+async function viewPending() {
+  view().innerHTML = `${backBar('Ticket Pendiente')}<div class="card"><div class="empty">Cargando…</div></div>`;
+  try {
+    const { tickets } = await get('/api/pos/tickets-pending');
+    const tot = tickets.reduce((s, t) => s + t.prize, 0);
+    view().querySelector('.card').innerHTML = tickets.length ? `<div class="list">${tickets.map((t) => `
+      <div class="item" data-act="open-ticket" data-serial="${esc(t.serial)}" style="cursor:pointer">
+        <div class="grow"><b class="mono" style="font-size:13px">${esc(t.serial)}</b><div class="muted" style="font-size:12px">${esc(t.printedAt)}</div></div>
+        <div class="right"><b>${money(t.prize)}</b><div class="muted" style="font-size:11px">premio</div></div></div>`).join('')}</div>
+      <div class="total"><span>${tickets.length} pendiente${tickets.length === 1 ? '' : 's'}</span><span>${money(tot)}</span></div>
+      <div class="note">Toque un ticket para pagarlo.</div>`
+      : '<div class="empty">No hay premios pendientes de pago</div>';
+  } catch (e) { failed(e, 'm-pending'); }
+}
+
+// ---- Entregar Cuadre: Monto en Caja = Balance Anterior; se guarda solo con el token del mensajero
+const CU = { data: null, ref: null };
+async function viewCuadre() {
+  CU.ref = uuid();
+  view().innerHTML = `${backBar('Entrega de Cuadre')}<div class="card"><div class="empty">Cargando…</div></div>`;
+  try { CU.data = await get('/api/pos/cuadre'); } catch (e) { return failed(e, 'm-cuadre'); }
+  const cu = CU.data;
+  const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : 'Sin cuadres');
+  view().querySelector('.card').outerHTML = `<div class="card cuadre">
+      <div class="kv"><span>Fecha último cuadre</span><b>${dmy(cu.lastCuadre)}</b></div>
+      <label class="f">Monto en Caja</label>
+      <input id="cu-amt" class="in big" style="width:100%" inputmode="decimal" autocomplete="off" value="${cu.prev > 0 ? cu.prev.toFixed(2) : '0'}">
+      <label class="ck" style="margin-top:6px"><input type="checkbox" id="cu-copy" ${S.cfg.cuadreCopy === false ? '' : 'checked'}><span>Imprimir Copia</span></label>
+      <div class="kv diff"><span>Diferencia</span><b id="cu-diff"></b></div>
+      <div class="kv big"><span>Balance Anterior</span><b>${money(cu.prev)}</b></div>
+      ${cu.cuadradoHoy ? `<div class="note" style="margin-top:0">Ya entregó ${money(cu.cuadradoHoy)} hoy.</div>` : ''}
+      <div class="kv"><span>Balance Día</span><b>${money(cu.balance)}</b></div>
+    </div>
+    <div class="card cuadre"><h3 class="bar">Resumen de Ventas (hoy)</h3>
+      <div class="kv"><span>Lotería</span><b>${money(cu.sales.lottery)}</b></div>
+      <div class="kv"><span>TK Pend/Otra</span><b>${money(cu.sales.pending)}</b></div>
+      <div class="kv"><span>Ventas Recargas</span><b>${money(cu.sales.recharges)}</b></div>
+      <div class="kv"><span>Otras Ventas</span><b>${money(cu.sales.other)}</b></div>
+      <div class="kv big"><span>Total</span><b>${money(cu.sales.total)}</b></div>
+    </div>
+    <div class="row" style="gap:8px;margin-bottom:12px">
+      <button class="btn line grow" data-act="cu-clear">Limpiar</button>
+      <button class="btn grow" data-act="cu-go">Cuadrar</button></div>`;
+  cuadreDiff();
+  $('#cu-amt').addEventListener('input', cuadreDiff);
+}
+function cuadreAmt() { return Number(($('#cu-amt')?.value || '0').replace(/,/g, '')) || 0; }
+// Diferencia = Balance Anterior − Monto en Caja (lo que se queda sin entregar)
+function cuadreDiff() {
+  const el = $('#cu-diff');
+  if (!el || !CU.data) return;
+  const d = Math.round((CU.data.prev - cuadreAmt()) * 100) / 100;
+  el.textContent = money(d);
+  el.className = d > 0 ? 'neg' : 'pos';
+}
+function cuadreGo() {
+  const amount = cuadreAmt();
+  if (!(amount >= 1)) return toast('Escriba el monto en caja', 'bad');
+  const d = Math.round((CU.data.prev - amount) * 100) / 100;
+  openModal(`<h2>Token del mensajero</h2>
+    <p class="muted">Entregar RD$ ${money(amount)}${d ? ` · Diferencia ${money(d)}` : ''}</p>
+    <input id="cu-token" class="in big mono" style="width:100%" type="password" inputmode="numeric" autocomplete="off" placeholder="Token">
+    <div class="row" style="gap:8px;margin-top:12px">
+      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+      <button class="btn grow" data-act="cu-save">Guardar cuadre</button></div>`, (sh) => {
+    const inp = sh.querySelector('#cu-token');
+    inp.focus();
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') cuadreSave(sh.querySelector('[data-act="cu-save"]')); });
+  });
+}
+async function cuadreSave(btn) {
+  const token = ($('#cu-token')?.value || '').trim();
+  if (!token) return toast('Escriba el token del mensajero', 'bad');
+  const amount = cuadreAmt();
+  const cu = CU.data;
+  const d = Math.round((cu.prev - amount) * 100) / 100;
+  const copy = $('#cu-copy').checked;
+  S.cfg.cuadreCopy = copy; saveCfg();
+  busy(btn, true, 'Guardando…');
+  try {
+    const { move } = await post('/api/pos/moves', { kind: 'cuadre', amount, token, note: d ? `Diferencia ${money(d)}` : '', clientRef: CU.ref });
+    closeModal();
+    CU.ref = uuid();
+    toast(`Cuadre guardado: RD$ ${money(move.amount)} · ${move.collector}`, 'ok');
+    try {
+      const s = printerSettings();
+      await printLines(cuadreReceipt(move, cu, S.boot, WIDTH[s.type]), s);
+      if (copy) await printLines(cuadreReceipt(move, cu, S.boot, WIDTH[s.type], { copy: true }), s);
+    } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
+    viewCuadre();
+  } catch (e) {
+    toast(e.message, 'bad'); busy(btn, false);
+    const inp = $('#cu-token'); if (inp) { inp.value = ''; inp.focus(); }
+  }
+}
+
+// ---- Listado de transacciones
+const TQ = { from: null, to: null };
+async function viewTransactions() {
+  if (!TQ.from) { TQ.from = S.boot?.businessDate || new Date().toISOString().slice(0, 10); TQ.to = TQ.from; }
+  view().innerHTML = `${backBar('Listado Transacciones')}
+    <div class="card sum-form"><div class="dates">
+      <label>Fecha<br>Desde</label><input type="date" id="tr-from" class="in" value="${TQ.from}">
+      <label>Fecha<br>Hasta</label><input type="date" id="tr-to" class="in" value="${TQ.to}"></div></div>
+    <div class="card" id="tr-out"><div class="empty">Cargando…</div></div>`;
+  await transRun();
+}
+async function transRun() {
+  TQ.from = $('#tr-from').value; TQ.to = $('#tr-to').value;
+  const box = $('#tr-out');
+  try {
+    const { moves, totals } = await get(`/api/pos/moves?from=${TQ.from}&to=${TQ.to}`);
+    box.innerHTML = moves.length ? `<div class="list">${moves.map((m) => `<div class="item">
+        <div class="grow"><b>${esc(m.title)}</b><div class="muted" style="font-size:12px">${esc(m.at)}${m.collector ? ` · ${esc(m.collector)}` : ''}${m.note ? ` · ${esc(m.note)}` : ''}</div></div>
+        <div class="right"><b class="${m.sign > 0 ? 'pos' : 'neg'}">${m.sign > 0 ? '+' : '−'}${money(m.amount)}</b></div></div>`).join('')}</div>
+      <table class="t" style="margin-top:8px"><tbody>
+        <tr><td>Entregado (cuadre)</td><td class="right neg">−${money(totals.cobro)}</td></tr>
+        <tr><td>Recibido (efectivo)</td><td class="right pos">+${money(totals.entrega)}</td></tr>
+        <tr><td>Gastos</td><td class="right neg">−${money(totals.gasto)}</td></tr></tbody></table>`
+      : '<div class="empty">No hay transacciones en esas fechas</div>';
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// ---- Mensajes
+async function viewMessages() {
+  view().innerHTML = `${backBar('Ver Mensajes')}<div class="card"><div class="empty">Cargando…</div></div>`;
+  try {
+    const { messages } = await get('/api/pos/messages');
+    view().querySelector('.card').innerHTML = messages.length ? messages.map((m) => `
+      <div class="msg ${m.fromOffice ? 'in' : 'out'} ${m.unread ? 'new' : ''}">
+        <div class="who">${m.fromOffice ? `Oficina${m.toAll ? ' · a todas las bancas' : ''}` : 'Usted'} <span>${esc(m.at)}</span></div>
+        <div>${esc(m.body)}</div></div>`).join('')
+      : '<div class="empty">No hay mensajes</div>';
+  } catch (e) { failed(e, 'm-msgs'); }
+}
+function viewSendMessage() {
+  view().innerHTML = `${backBar('Enviar Mensajes')}<div class="card">
+    <label class="f">Mensaje para la oficina</label>
+    <textarea id="msg-body" class="in" rows="5" maxlength="500" style="width:100%;resize:vertical" placeholder="Escriba su mensaje…"></textarea>
+    <button class="btn block" data-act="msg-send" style="margin-top:12px">Enviar</button></div>`;
+}
+async function sendMessage(btn) {
+  const body = ($('#msg-body').value || '').trim();
+  if (!body) return toast('Escriba el mensaje', 'bad');
+  busy(btn, true, 'Enviando…');
+  try { await post('/api/pos/messages', { body }); toast('Mensaje enviado a la oficina', 'ok'); viewMessages(); } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+}
+
 // =====================================================================  RECARGAS
 const RC = { ops: [], op: null, clientRef: null };
 async function viewRecharges() {
@@ -893,6 +1086,24 @@ const actions = {
   void: (el) => { closeModal(); ticketAction('void', el.dataset.serial); },
   pay: (el) => { closeModal(); ticketAction('pay', el.dataset.serial, el.dataset.amt); },
   'sum-run': () => summaryRun(),
+  'm-back': () => viewMenu(),
+  'm-void': () => serialModal('void'),
+  'm-pay': () => serialModal('pay'),
+  'm-find': () => findSerial(),
+  'm-summary': () => setTab('summary'),
+  'm-pending': () => viewPending(),
+  'm-cuadre': () => viewCuadre(),
+  'cu-go': () => cuadreGo(),
+  'cu-save': (el) => cuadreSave(el),
+  'cu-clear': () => { $('#cu-amt').value = CU.data.prev > 0 ? CU.data.prev.toFixed(2) : '0'; cuadreDiff(); },
+  'm-efectivo': () => viewMove('efectivo'),
+  'm-gasto': () => viewMove('gasto'),
+  'mv-save': (el) => moveSave(el),
+  'm-trans': () => viewTransactions(),
+  'm-msgs': () => viewMessages(),
+  'm-send': () => viewSendMessage(),
+  'msg-send': (el) => sendMessage(el),
+  'm-exit': async () => { if (await confirmModal('Salir', '¿Cerrar la sesión de esta terminal?', 'Salir')) logout(); },
   'print-summary': async (el) => {
     if (!lastSummary) return toast('Primero vea el resumen', 'bad');
     busy(el, true, 'Imprimiendo…');
@@ -933,6 +1144,9 @@ document.addEventListener('change', (e) => {
     S.cfg.summaryShow = [...document.querySelectorAll('[data-sec]')].filter((x) => x.checked).map((x) => x.dataset.sec);
     saveCfg();
     summaryPaint();
+  } else if (e.target.id === 'tr-from' || e.target.id === 'tr-to') {
+    if (e.target.id === 'tr-from' && $('#tr-to').value < e.target.value) $('#tr-to').value = e.target.value;
+    transRun();
   } else if (e.target.id === 'sum-from' || e.target.id === 'sum-to') {
     if (e.target.id === 'sum-from' && $('#sum-to').value < e.target.value) $('#sum-to').value = e.target.value;
     summaryRun();

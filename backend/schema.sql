@@ -535,3 +535,31 @@ create index if not exists assistant_messages_phone on assistant_messages (phone
 -- =====================================================================
 alter table terminals add column if not exists device_auth    text;          -- código autorizado por la oficina
 alter table terminals add column if not exists device_auth_at timestamptz;
+-- =====================================================================
+-- MENÚ DEL POS: la banca registra Entregar Cuadre (cobro), Recibir Efectivo (entrega) y Gastos
+-- al instante. Un gasto de la banca no lleva cobrador.
+-- =====================================================================
+alter table collector_moves alter column collector_id drop not null;
+alter table collector_moves add column if not exists terminal_id int references terminals(id);
+alter table collector_moves add column if not exists client_ref  text;
+create unique index if not exists collector_moves_client_ref on collector_moves (terminal_id, client_ref) where client_ref is not null;
+create index if not exists collector_moves_banca on collector_moves (banca_id, business_date);
+
+-- Avisos de la oficina a las bancas (banca_id nulo = a todas) y respuestas de las bancas
+create table if not exists pos_messages (
+  id            bigserial primary key,
+  consortium_id int  not null references consortiums(id),
+  banca_id      int  references bancas(id) on delete cascade,
+  from_office   boolean not null,
+  body          text not null,
+  created_by    text,
+  created_at    timestamptz not null default now(),
+  read_at       timestamptz              -- respuestas: cuando la oficina la leyó
+);
+create index if not exists pos_messages_cid on pos_messages (consortium_id, created_at desc);
+create table if not exists pos_message_reads (
+  message_id  bigint not null references pos_messages(id) on delete cascade,
+  banca_id    int    not null references bancas(id) on delete cascade,
+  read_at     timestamptz not null default now(),
+  primary key (message_id, banca_id)
+);

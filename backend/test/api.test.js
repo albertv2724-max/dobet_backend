@@ -1287,3 +1287,108 @@ test('APK: código de validación del teléfono autorizado por la oficina y cód
   assert.match(ok.url, /^https:\/\/github\.com\/.+\/releases\/latest\/download\/DObet-POS\.apk$/);
   assert.equal(ok.version, '1.0.40');
 });
+
+test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Menú' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '952', name: 'Banca Menú', groupId: g.group.id } });
+  await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-menu-1') } });
+  const lg = await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-menu-1' } });
+  const tok = lg.token;
+  const col = await api('POST', '/api/admin/collectors', { token: S.admin, body: { name: 'Cobrador Menú', token: '778', pin: '4322' } });
+  const colB = await api('POST', '/api/admin/collectors', { token: S.adminB, body: { name: 'Cobrador Otro', token: '779', pin: '4323' } });
+
+  const { collectors } = await api('GET', '/api/pos/collectors', { token: tok });
+  assert.ok(collectors.some((c) => c.name === 'Cobrador Menú'));
+  assert.ok(!collectors.some((c) => c.name === 'Cobrador Otro'));
+
+  // cobrador de otro consorcio no; gasto sin concepto no
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 100, token: '779' } })).status, 403);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 50 } })).status, 400);
+  const c1 = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, token: '778', clientRef: 'r1' } });
+  assert.equal(c1.status, 201);
+  assert.equal(c1.move.collector, 'Cobrador Menú');
+  // reintento con el mismo clientRef no duplica
+  const c1b = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, token: '778', clientRef: 'r1' } });
+  assert.equal(c1b.move.id, c1.move.id);
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300, collectorId: col.collector.id } });
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 75, note: 'Papel' } });
+  const tr = await api('GET', '/api/pos/moves', { token: tok });
+  assert.equal(tr.moves.length, 3);
+  assert.deepEqual(tr.totals, { cobro: 1000, entrega: 300, gasto: 75 });
+
+  // se guardan al instante: el balance de la banca ya los cuenta (pagado, recibido, gastos)
+  const bal = await api('GET', '/api/admin/balance/branches', { token: S.admin });
+  const row = bal.rows.find((x) => x.code === '952');
+  assert.ok(row, 'la banca sale en el balance');
+  assert.equal(row.paid, 1000);
+  assert.equal(row.received, 300);
+  assert.equal(row.expenses, 75);
+  // el gasto sin cobrador aparece en la lista de movimientos de la oficina
+  const mv = await api('GET', '/api/admin/moves', { token: S.admin });
+  assert.ok(mv.moves.some((m) => m.action === 'gasto' && Number(m.amount) === 75));
+  assert.ok(!(await api('GET', '/api/admin/moves', { token: S.adminB })).moves.some((m) => Number(m.amount) === 75 && m.action === 'gasto'));
+
+  // pendientes: ganadores sin pagar de la banca
+  const pend = await api('GET', '/api/pos/tickets-pending', { token: tok });
+  assert.equal(pend.status, 200);
+  assert.ok(Array.isArray(pend.tickets));
+
+  // mensajes: aviso a todas, aviso a esta banca, aviso a otra banca; la banca responde
+  await api('POST', '/api/admin/pos-messages', { token: S.admin, body: { body: 'Aviso general' } });
+  await api('POST', '/api/admin/pos-messages', { token: S.admin, body: { body: 'Solo para 952', bancaId: nb.banca.id } });
+  const other = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '953', name: 'Otra', groupId: g.group.id } });
+  await api('POST', '/api/admin/pos-messages', { token: S.admin, body: { body: 'Solo para 953', bancaId: other.banca.id } });
+  assert.equal((await api('POST', '/api/admin/pos-messages', { token: S.adminB, body: { body: 'x', bancaId: nb.banca.id } })).status, 404);
+  const m1 = await api('GET', '/api/pos/messages?markRead=0', { token: tok });
+  assert.deepEqual(m1.messages.map((m) => m.body).sort(), ['Aviso general', 'Solo para 952']);
+  assert.equal(m1.unread, 2);
+  await api('GET', '/api/pos/messages', { token: tok });
+  assert.equal((await api('GET', '/api/pos/messages?markRead=0', { token: tok })).unread, 0);
+  assert.equal((await api('POST', '/api/pos/messages', { token: tok, body: { body: 'Recibido, gracias' } })).status, 201);
+  const off = await api('GET', '/api/admin/pos-messages', { token: S.admin });
+  assert.ok(off.messages.some((m) => !m.fromOffice && m.body === 'Recibido, gracias' && m.banca.startsWith('952')));
+  assert.ok(!(await api('GET', '/api/admin/pos-messages', { token: S.adminB })).messages.some((m) => m.body === 'Recibido, gracias'));
+});
+
+test('POS Entregar Cuadre: Monto en Caja = Balance Anterior y se guarda con el token del mensajero', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Cuadre' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '954', name: 'Banca Cuadre', groupId: g.group.id } });
+  await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-cuadre-1') } });
+  const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-cuadre-1' } })).token;
+  const col = await api('POST', '/api/admin/collectors', { token: S.admin, body: { name: 'Mensajero Cuadre', token: '78012', pin: '4324' } });
+  await api('POST', '/api/admin/collectors', { token: S.adminB, body: { name: 'Mensajero Otro', token: '99887', pin: '4325' } });
+
+  // movimiento de ayer: le da Balance Anterior a la banca
+  const yesterday = new Date(new Date(S.today).getTime() - 864e5).toISOString().slice(0, 10);
+  await q(`insert into collector_moves (business_date, collector_id, banca_id, action, amount, status) values ($1,$2,$3,'entrega',1000,'approved')`,
+    [yesterday, col.collector.id, nb.banca.id]);
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 120, note: 'Agua' } }); // hoy: no toca el anterior
+  const cu = await api('GET', '/api/pos/cuadre', { token: tok });
+  assert.equal(cu.status, 200);
+  const bal = (await api('GET', '/api/admin/balance/branches', { token: S.admin })).rows.find((x) => x.code === '954');
+  assert.equal(cu.prev, bal.prev);
+  assert.equal(cu.prev, 1000);
+  assert.equal(cu.lastCuadre, null);
+
+  // sin token, token malo o de otro consorcio: no se guarda
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500 } })).status, 400);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500, token: '00000' } })).status, 403);
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500, token: '99887' } })).status, 403);
+  assert.equal((await api('GET', '/api/pos/moves', { token: tok })).totals.cobro, 0);
+  // con el token del mensajero sí, y queda a su nombre
+  const ok = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 500, token: '78012' } });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.move.collector, 'Mensajero Cuadre');
+  // quedan 500 de diferencia: el Balance Anterior baja lo entregado hoy
+  const cu2 = await api('GET', '/api/pos/cuadre', { token: tok });
+  assert.equal(cu2.prev, 500);
+  assert.equal(cu2.cuadradoHoy, 500);
+  assert.equal(cu2.lastCuadre, S.today);
+  // 5 tokens malos bloquean
+  for (let i = 0; i < 5; i++) await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 10, token: 'x' } });
+  const blocked = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 10, token: '78012' } });
+  assert.equal(blocked.status, 403);
+  assert.match(blocked.body.error, /intentos/);
+});

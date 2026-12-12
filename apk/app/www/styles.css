@@ -164,3 +164,32 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .receipt .rl.c { text-align: center; }
 .receipt .rl.b { font-weight: 700; }
 .receipt .rl.big { font-size: 15px; }
+
+/* ---------- menú ---------- */
+.menu { background: #fff; border-radius: 14px; border: 1px solid #e2e8f0; overflow: hidden; }
+.menu-sec { padding: 14px 16px 10px; font-size: 15px; font-weight: 700; color: var(--blue-dark); background: #e6ecf8; border-bottom: 1.5px solid var(--blue); }
+.menu-item { display: flex; align-items: center; width: 100%; text-align: left; padding: 16px 16px 16px 36px; font-size: 17px; color: var(--blue); background: #fff; border: 0; border-bottom: 1px solid #eef1f6; }
+.menu-item:active { background: #e6ecf8; }
+.menu-item .chev { margin-left: auto; font-size: 22px; color: #a3acbb; }
+.menu-item.exit { color: var(--red); }
+.menu-item .badge { margin-left: 8px; background: var(--red); color: #fff; border-radius: 999px; font-size: 12px; font-weight: 800; padding: 1px 8px; }
+.menu-item .badge.hidden, .badge.hidden { display: none; }
+.backbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.backbar h3 { margin: 0; }
+.pos { color: var(--blue); }
+.neg { color: var(--red); }
+.msg { border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; font-size: 15px; }
+.msg.in { background: #e6ecf8; border-left: 4px solid var(--blue); }
+.msg.out { background: #fff; border: 1px solid #d5dbe6; margin-left: 28px; }
+.msg.new { border-left-color: var(--red); }
+.msg .who { font-size: 12px; font-weight: 700; color: var(--blue-dark); margin-bottom: 3px; }
+.msg .who span { font-weight: 400; color: var(--muted); margin-left: 6px; }
+
+/* ---------- entrega de cuadre ---------- */
+.cuadre .kv { display: flex; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid #eef1f6; font-size: 15px; }
+.cuadre .kv span { color: var(--muted); }
+.cuadre .kv.big { border-bottom: 0; font-size: 18px; }
+.cuadre .kv.big span { color: var(--blue-dark); font-weight: 700; }
+.cuadre .kv.diff span { color: var(--blue); font-weight: 700; }
+.cuadre h3.bar { background: var(--blue); color: #fff; margin: -12px -12px 6px; padding: 10px 12px; border-radius: 13px 13px 0 0; }
+.btn[disabled] { opacity: .45; }

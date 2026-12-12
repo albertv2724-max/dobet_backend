@@ -51,7 +51,7 @@ const OWN = {
   terminals: 'select 1 from terminals t join bancas b on b.id = t.banca_id where t.id = $1 and b.consortium_id = $2',
   collectors: 'select 1 from collectors where id = $1 and consortium_id = $2',
   custodian_groups: 'select 1 from custodian_groups where id = $1 and consortium_id = $2',
-  moves: 'select 1 from collector_moves m join collectors c on c.id = m.collector_id where m.id = $1 and c.consortium_id = $2',
+  moves: 'select 1 from collector_moves m left join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id where m.id = $1 and coalesce(c.consortium_id, b.consortium_id) = $2',
 };
 async function own(kind, rawId, cid, c = { query: q }) {
   const id = Number(rawId);
@@ -866,8 +866,8 @@ r.get('/moves', h(async (req, res) => {
     `select m.id, m.business_date, m.action, m.amount, m.status, m.note, c.name as collector,
             b.code as banca_code, b.name as banca_name,
             to_char(m.created_at at time zone '${TZ}','HH12:MI AM') as at
-       from collector_moves m join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
-      where m.business_date = $1 and ($2::text is null or m.status = $2) and c.consortium_id = $3
+       from collector_moves m left join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
+      where m.business_date = $1 and ($2::text is null or m.status = $2) and coalesce(c.consortium_id, b.consortium_id) = $3
       order by m.id desc`,
     [date, status, req.cid],
   )).rows;
@@ -984,8 +984,8 @@ r.get('/snapshot', h(async (req, res) => {
     q(`select c.*, r.name as route_name from collectors c left join routes r on r.id = c.route_id
         where c.consortium_id = $1 and c.kind = 'custodio' order by c.id desc`, [cid]),
     q(`select m.*, to_char(m.created_at at time zone $2,'HH12:MI AM') as at
-         from collector_moves m join collectors c on c.id = m.collector_id
-        where m.business_date >= $1 and c.consortium_id = $3 order by m.id desc limit 3000`, [dates.month_ago, TZ, cid]),
+         from collector_moves m left join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
+        where m.business_date >= $1 and coalesce(c.consortium_id, b.consortium_id) = $3 order by m.id desc limit 3000`, [dates.month_ago, TZ, cid]),
   ]);
 
   const bancaById = new Map(bancas.rows.map((b) => [b.id, b]));
@@ -1096,7 +1096,7 @@ r.get('/snapshot', h(async (req, res) => {
       const b = m.banca_id ? bancaById.get(m.banca_id) : null;
       const label = m.label || (m.action === 'cobro' ? 'Cobro Terminal' : m.action === 'gasto' ? 'Gasto' : 'Entrega Custodio');
       return {
-        id: String(m.id), date: dmy(m.business_date), time: m.at, cobrador: c ? c.name : '?', token: c && c.token ? c.token : '',
+        id: String(m.id), date: dmy(m.business_date), time: m.at, cobrador: c ? c.name : (m.terminal_id ? 'Banca (POS)' : '?'), token: c && c.token ? c.token : '',
         action: label, bancaId: m.banca_id ? String(m.banca_id) : '', banca: b ? `${b.code} - ${b.name}` : 'General',
         amount: m.amount, status: MOVE_STATUS[m.status] || m.status,
       };
@@ -1841,7 +1841,7 @@ r.get('/balance/transactions', h(async (req, res) => {
     const mv = (await q(
       `select m.action, m.amount, m.note, to_char(m.created_at at time zone '${TZ}', 'HH12:MI AM') as at,
               c.name as cname, b.code || ' - ' || b.name as bname
-         from collector_moves m join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
+         from collector_moves m left join collectors c on c.id = m.collector_id left join bancas b on b.id = m.banca_id
         where m.status = 'approved' and m.business_date = $1 and ${kind === 'custodio' ? 'm.collector_id' : 'm.banca_id'} = $2
         order by m.id`, [date, id],
     )).rows;
@@ -2330,6 +2330,37 @@ r.post('/consortiums/:id/admins', requireSuper, h(async (req, res) => {
   if (!row) throw bad('Ese usuario ya existe en otro consorcio');
   await audit(who(req), 'consortium.admin', { id, username }, undefined, id);
   res.status(201).json({ username, initialPassword: password });
+}));
+
+
+// ------------------------------------------------------------------ mensajes con las bancas (POS)
+r.get('/pos-messages', h(async (req, res) => {
+  const rows = (await q(
+    `select m.id, m.from_office as "fromOffice", m.body, m.created_by as "by", m.read_at is not null as "read",
+            m.banca_id as "bancaId", b.code || ' - ' || b.name as banca,
+            to_char(m.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at,
+            (select count(*)::int from pos_message_reads r where r.message_id = m.id) as reads
+       from pos_messages m left join bancas b on b.id = m.banca_id
+      where m.consortium_id = $1 and m.created_at > now() - interval '60 days'
+      order by m.created_at desc limit 300`, [req.cid],
+  )).rows.map((x) => ({ ...x, id: String(x.id), bancaId: x.bancaId ? String(x.bancaId) : '' }));
+  await q(`update pos_messages set read_at = now() where consortium_id = $1 and not from_office and read_at is null`, [req.cid]);
+  res.json({ messages: rows, unread: rows.filter((x) => !x.fromOffice && !x.read).length });
+}));
+r.post('/pos-messages', h(async (req, res) => {
+  const body = str(req.body.body, 'mensaje', { max: 500 });
+  const bancaId = req.body.bancaId ? await own('bancas', req.body.bancaId, req.cid) : null;
+  const row = (await q(
+    `insert into pos_messages (consortium_id, banca_id, from_office, body, created_by) values ($1,$2,true,$3,$4) returning id`,
+    [req.cid, bancaId, body, req.admin.username],
+  )).rows[0];
+  await audit(who(req), 'pos_message.send', { id: row.id, bancaId }, undefined, req.cid);
+  res.status(201).json({ id: String(row.id) });
+}));
+r.delete('/pos-messages/:id', h(async (req, res) => {
+  const row = (await q('delete from pos_messages where id = $1 and consortium_id = $2 returning id', [Number(req.params.id) || 0, req.cid])).rows[0];
+  if (!row) throw notFound();
+  res.json({ ok: true });
 }));
 
 export default r;
