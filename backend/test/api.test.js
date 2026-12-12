@@ -1311,7 +1311,9 @@ test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes',
   // reintento con el mismo clientRef no duplica
   const c1b = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 1000, token: '778', clientRef: 'r1' } });
   assert.equal(c1b.move.id, c1.move.id);
-  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300, collectorId: col.collector.id } });
+  assert.equal((await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300 } })).status, 400);
+  const ef = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 300, token: '778' } });
+  assert.equal(ef.move.collector, 'Cobrador Menú');
   await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 75, note: 'Papel' } });
   const tr = await api('GET', '/api/pos/moves', { token: tok });
   assert.equal(tr.moves.length, 3);

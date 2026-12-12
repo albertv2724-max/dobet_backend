@@ -632,8 +632,8 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
       if (dup) return dup;
     }
     let collectorId = null;
-    if (kind.action === 'cobro') {
-      // Entregar Cuadre: solo se guarda con el token del mensajero (cobrador)
+    if (kind.action !== 'gasto') {
+      // Entregar Cuadre y Recibir Efectivo: solo se guardan con el token del mensajero (cobrador)
       const token = String(req.body.token || '').trim();
       if (!token) throw bad('Escriba el token del mensajero');
       tokenGuard(t.id);
@@ -643,10 +643,6 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
       )).rows[0]?.id || null;
       if (!collectorId) { tokenFail(t.id); throw forbidden('Token incorrecto'); }
       TOKEN_FAILS.delete(t.id);
-    } else if (kind.action !== 'gasto') {
-      collectorId = num(req.body.collectorId, 'cobrador', { min: 1 });
-      const ok = (await c.query(`select 1 from collectors where id = $1 and consortium_id = $2 and active and kind = 'custodio'`, [collectorId, t.consortium_id])).rows[0];
-      if (!ok) throw bad('Cobrador no válido');
     }
     const date = await businessDate(c);
     const id = (await c.query(
