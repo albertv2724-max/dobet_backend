@@ -5,7 +5,7 @@ import {
   getPref, setPref, delPref, getDeviceId, configureApi, get, post,
 } from './api.js';
 import {
-  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
+  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, cuadreReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
 } from './printer.js';
 
 const VERSION = '1.0.0';
@@ -822,6 +822,79 @@ async function moveSave(btn) {
   } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
 }
 
+// ---- Entregar Cuadre: Monto en Caja = balance de la banca
+const CU = { date: null, data: null, ref: null, cols: null };
+async function viewCuadre() {
+  CU.ref = uuid();
+  if (!CU.date) CU.date = S.boot?.businessDate || new Date().toISOString().slice(0, 10);
+  view().innerHTML = `${backBar('Entrega de Cuadre')}<div class="card"><div class="empty">Cargando…</div></div>`;
+  try {
+    const [cu, { collectors }] = await Promise.all([get(`/api/pos/cuadre?date=${CU.date}`), CU.cols ? { collectors: CU.cols } : get('/api/pos/collectors')]);
+    CU.data = cu; CU.cols = collectors;
+  } catch (e) { return failed(e, 'm-cuadre'); }
+  const cu = CU.data;
+  const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : 'Sin cuadres');
+  view().querySelector('.card').outerHTML = `<div class="card cuadre">
+      <div class="kv"><span>Fecha Desde</span><b>${dmy(cu.lastCuadre)}</b></div>
+      <label class="f">Fecha Cuadre</label><input type="date" id="cu-date" class="in" style="width:100%" value="${cu.date}" max="${cu.today}">
+      ${CU.cols.length ? `<label class="f">Cobrador</label><select id="cu-col" class="in" style="width:100%">${CU.cols.map((c) => `<option value="${c.id}">${esc(c.name)}${c.sameRoute ? ' (su ruta)' : ''}</option>`).join('')}</select>` : '<div class="note">No hay cobradores registrados. Pida a la oficina que los registre.</div>'}
+      <label class="f">Monto en Caja</label>
+      <input id="cu-amt" class="in big" style="width:100%" inputmode="decimal" autocomplete="off" value="${cu.balance > 0 ? cu.balance.toFixed(2) : '0'}">
+      <label class="ck" style="margin-top:6px"><input type="checkbox" id="cu-copy" ${S.cfg.cuadreCopy === false ? '' : 'checked'}><span>Imprimir Copia</span></label>
+      <div class="kv diff"><span>Diferencia</span><b id="cu-diff"></b></div>
+      <div class="kv"><span>Balance Anterior</span><b>${money(cu.prev)}</b></div>
+      <div class="kv"><span>Gastos</span><b>${money(cu.expenses)}</b></div>
+      ${cu.paid ? `<div class="kv"><span>Entregado hoy</span><b class="neg">−${money(cu.paid)}</b></div>` : ''}
+      ${cu.received ? `<div class="kv"><span>Recibido hoy</span><b class="pos">+${money(cu.received)}</b></div>` : ''}
+      <div class="kv big"><span>Balance Día</span><b>${money(cu.balance)}</b></div>
+    </div>
+    <div class="card cuadre"><h3 class="bar">Resumen de Ventas</h3>
+      <div class="kv"><span>Lotería</span><b>${money(cu.sales.lottery)}</b></div>
+      <div class="kv"><span>TK Pend/Otra</span><b>${money(cu.sales.pending)}</b></div>
+      <div class="kv"><span>Ventas Recargas</span><b>${money(cu.sales.recharges)}</b></div>
+      <div class="kv"><span>Otras Ventas</span><b>${money(cu.sales.other)}</b></div>
+      <div class="kv big"><span>Total</span><b>${money(cu.sales.total)}</b></div>
+    </div>
+    ${cu.canCuadrar ? '' : '<div class="note center">Está viendo un día anterior. Para cuadrar, elija la fecha de hoy.</div>'}
+    <div class="row" style="gap:8px;margin-bottom:12px">
+      <button class="btn line grow" data-act="cu-clear">Limpiar</button>
+      <button class="btn grow" data-act="cu-go" ${cu.canCuadrar && CU.cols.length ? '' : 'disabled'}>Cuadrar</button></div>`;
+  cuadreDiff();
+  $('#cu-amt').addEventListener('input', cuadreDiff);
+}
+function cuadreAmt() { return Number(($('#cu-amt')?.value || '0').replace(/,/g, '')) || 0; }
+function cuadreDiff() {
+  const el = $('#cu-diff');
+  if (!el || !CU.data) return;
+  const d = Math.round((cuadreAmt() - CU.data.balance) * 100) / 100;
+  el.textContent = money(d);
+  el.className = d < 0 ? 'neg' : 'pos';
+}
+async function cuadreGo(btn) {
+  const amount = cuadreAmt();
+  if (!(amount >= 1)) return toast('Escriba el monto en caja', 'bad');
+  const col = $('#cu-col');
+  const who = col.options[col.selectedIndex].text.replace(' (su ruta)', '');
+  const d = Math.round((amount - CU.data.balance) * 100) / 100;
+  const ok = await confirmModal('Entregar Cuadre', `Entregar RD$ ${money(amount)} a ${who}.${d ? ` Diferencia: ${money(d)}.` : ''} ¿Cuadrar?`, 'Cuadrar');
+  if (!ok) return;
+  const copy = $('#cu-copy').checked;
+  S.cfg.cuadreCopy = copy; saveCfg();
+  busy(btn, true, 'Cuadrando…');
+  try {
+    const cu = CU.data;
+    const { move } = await post('/api/pos/moves', { kind: 'cuadre', amount, collectorId: col.value, note: d ? `Diferencia ${money(d)}` : '', clientRef: CU.ref });
+    CU.ref = uuid();
+    toast(`Cuadre entregado: RD$ ${money(move.amount)}`, 'ok');
+    try {
+      const s = printerSettings();
+      await printLines(cuadreReceipt(move, cu, S.boot, WIDTH[s.type]), s);
+      if (copy) await printLines(cuadreReceipt(move, cu, S.boot, WIDTH[s.type], { copy: true }), s);
+    } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
+    viewCuadre();
+  } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+}
+
 // ---- Listado de transacciones
 const TQ = { from: null, to: null };
 async function viewTransactions() {
@@ -1055,7 +1128,9 @@ const actions = {
   'm-find': () => findSerial(),
   'm-summary': () => setTab('summary'),
   'm-pending': () => viewPending(),
-  'm-cuadre': () => viewMove('cuadre'),
+  'm-cuadre': () => { CU.date = null; viewCuadre(); },
+  'cu-go': (el) => cuadreGo(el),
+  'cu-clear': () => { $('#cu-amt').value = CU.data.balance > 0 ? CU.data.balance.toFixed(2) : '0'; cuadreDiff(); },
   'm-efectivo': () => viewMove('efectivo'),
   'm-gasto': () => viewMove('gasto'),
   'mv-save': (el) => moveSave(el),
@@ -1104,6 +1179,8 @@ document.addEventListener('change', (e) => {
     S.cfg.summaryShow = [...document.querySelectorAll('[data-sec]')].filter((x) => x.checked).map((x) => x.dataset.sec);
     saveCfg();
     summaryPaint();
+  } else if (e.target.id === 'cu-date') {
+    CU.date = e.target.value || null; viewCuadre();
   } else if (e.target.id === 'tr-from' || e.target.id === 'tr-to') {
     if (e.target.id === 'tr-from' && $('#tr-to').value < e.target.value) $('#tr-to').value = e.target.value;
     transRun();

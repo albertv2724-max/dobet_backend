@@ -1350,3 +1350,29 @@ test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes',
   assert.ok(off.messages.some((m) => !m.fromOffice && m.body === 'Recibido, gracias' && m.banca.startsWith('952')));
   assert.ok(!(await api('GET', '/api/admin/pos-messages', { token: S.adminB })).messages.some((m) => m.body === 'Recibido, gracias'));
 });
+
+test('POS Entregar Cuadre: Monto en Caja = balance de la banca', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Cuadre' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '954', name: 'Banca Cuadre', groupId: g.group.id } });
+  await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-cuadre-1') } });
+  const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-cuadre-1' } })).token;
+  const col = await api('POST', '/api/admin/collectors', { token: S.admin, body: { name: 'Cobrador Cuadre', token: '780', pin: '4324' } });
+
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'efectivo', amount: 500, collectorId: col.collector.id } });
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'gasto', amount: 120, note: 'Agua' } });
+  const cu = await api('GET', '/api/pos/cuadre', { token: tok });
+  assert.equal(cu.status, 200);
+  assert.equal(cu.canCuadrar, true);
+  const bal = (await api('GET', '/api/admin/balance/branches', { token: S.admin })).rows.find((x) => x.code === '954');
+  assert.equal(cu.balance, bal.balance);
+  assert.equal(cu.balance, 380);
+  assert.equal(cu.lastCuadre, null);
+  // al cuadrar, el balance baja lo entregado
+  await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 380, collectorId: col.collector.id } });
+  assert.equal((await api('GET', '/api/pos/cuadre', { token: tok })).balance, 0);
+  // fecha futura no
+  assert.equal((await api('GET', '/api/pos/cuadre?date=2099-01-01', { token: tok })).status, 400);
+  const past = await api('GET', '/api/pos/cuadre?date=2020-01-01', { token: tok });
+  assert.equal(past.canCuadrar, false);
+});

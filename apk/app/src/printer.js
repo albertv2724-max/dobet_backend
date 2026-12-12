@@ -128,6 +128,40 @@ export function summaryReceipt(sum, boot, w, show = SUMMARY_DEFAULT) {
   return out;
 }
 
+/** Comprobante de Entrega de Cuadre con el balance de la banca */
+export function cuadreReceipt(mv, cu, boot, w, { copy = false } = {}) {
+  const b = boot.banca;
+  const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : '-');
+  return [
+    line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }),
+    line(`${b.code} - ${b.name}`, { align: 'center' }),
+    line('ENTREGA DE CUADRE', { align: 'center', bold: true }),
+    ...(copy ? [line('*** COPIA ***', { align: 'center', bold: true })] : []),
+    line(rule(w)),
+    line(cols('No.', mv.id, w)),
+    line(cols('Fecha', mv.at, w)),
+    line(cols('Fecha desde', dmy(cu.lastCuadre), w)),
+    line(cols('Terminal', `${boot.terminal.terminalNo} (${boot.terminal.cashier})`, w)),
+    line(cols('Cobrador', mv.collector, w)),
+    line(rule(w)),
+    line(cols('Loteria', money(cu.sales.lottery), w)),
+    line(cols('TK Pend/Otra', money(cu.sales.pending), w)),
+    line(cols('Ventas Recargas', money(cu.sales.recharges), w)),
+    line(cols('Otras Ventas', money(cu.sales.other), w)),
+    line(cols('Total ventas', money(cu.sales.total), w), { bold: true }),
+    line(rule(w)),
+    line(cols('Balance Anterior', money(cu.prev), w)),
+    line(cols('Gastos', money(cu.expenses), w)),
+    line(cols('Balance Dia', money(cu.balance), w), { bold: true }),
+    line(cols('Diferencia', money(Math.round((mv.amount - cu.balance) * 100) / 100), w)),
+    line(rule(w)),
+    line(cols('ENTREGADO RD$', money(mv.amount), w), { bold: true, big: true }),
+    line(''), line(''),
+    line('____________________', { align: 'center' }),
+    line('Firma del cobrador', { align: 'center' }),
+  ];
+}
+
 /** Comprobante de Entregar Cuadre / Recibir Efectivo / Gasto */
 export function moveReceipt(mv, boot, w) {
   const b = boot.banca;

@@ -184,3 +184,12 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .msg.new { border-left-color: var(--red); }
 .msg .who { font-size: 12px; font-weight: 700; color: var(--blue-dark); margin-bottom: 3px; }
 .msg .who span { font-weight: 400; color: var(--muted); margin-left: 6px; }
+
+/* ---------- entrega de cuadre ---------- */
+.cuadre .kv { display: flex; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid #eef1f6; font-size: 15px; }
+.cuadre .kv span { color: var(--muted); }
+.cuadre .kv.big { border-bottom: 0; font-size: 18px; }
+.cuadre .kv.big span { color: var(--blue-dark); font-weight: 700; }
+.cuadre .kv.diff span { color: var(--blue); font-weight: 700; }
+.cuadre h3.bar { background: var(--blue); color: #fff; margin: -12px -12px 6px; padding: 10px 12px; border-radius: 13px 13px 0 0; }
+.btn[disabled] { opacity: .45; }

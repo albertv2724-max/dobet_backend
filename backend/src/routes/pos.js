@@ -551,6 +551,28 @@ r.get('/tickets-pending', requireTerminal, h(async (req, res) => {
   res.json({ tickets: rows });
 }));
 
+// ---------------------------------------------------------------- menú: Entregar Cuadre
+// Monto en Caja = balance de la banca (mismo cálculo que Monitorear Balance)
+r.get('/cuadre', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const today = await businessDate();
+  const date = req.query.date ? isoDate(req.query.date, 'fecha del cuadre') : today;
+  if (date > today) throw bad('La fecha del cuadre no puede ser futura');
+  const { branchBalances } = await import('./admin.js');
+  const b = (await branchBalances(t.consortium_id, date, { bancaId: t.banca_id }))[0];
+  if (!b) throw notFound('Banca no encontrada');
+  const last = (await q(
+    `select max(business_date) as d from collector_moves
+      where banca_id = $1 and action = 'cobro' and status = 'approved' and business_date < $2`, [t.banca_id, date],
+  )).rows[0].d;
+  const salesTotal = Math.round((b.sales + b.pendingSales + b.rechargeSales + b.otherSales) * 100) / 100;
+  res.json({
+    date, today, canCuadrar: date === today, lastCuadre: last,
+    prev: b.prev, expenses: b.expenses, paid: b.paid, received: b.received, balance: b.balance,
+    sales: { lottery: b.sales, pending: b.pendingSales, recharges: b.rechargeSales, other: b.otherSales, total: salesTotal },
+  });
+}));
+
 // ---------------------------------------------------------------- menú: administrativo
 // cuadre = la banca entrega el cuadre al cobrador (cobro, resta del balance de la banca)
 // efectivo = la banca recibe efectivo del cobrador (entrega, suma)
