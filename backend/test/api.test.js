@@ -199,6 +199,19 @@ test('anulación y premios', async () => {
   assert.equal(sum.tickets, 1);
   assert.equal(sum.voids, 1);
   assert.equal(sum.paidPrizes, 25600);
+  // resumen final: balance = ventas − comisión − premios; total = balance + recargas
+  assert.equal(sum.final.sales, 20);
+  assert.equal(sum.final.prizes, 25600);
+  assert.equal(sum.final.balance, Math.round((20 - sum.final.commission - 25600) * 100) / 100);
+  assert.equal(sum.final.total, Math.round((sum.final.balance + sum.final.recharges) * 100) / 100);
+  assert.equal(sum.winners.length, 1);
+  assert.equal(sum.voided.length, 1);
+  assert.equal(sum.paid.length, 1);
+  assert.equal(sum.prizes.pending, 0);
+  assert.equal(sum.byLottery.reduce((s, l) => s + l.sales, 0), 20);
+  const old = await api('GET', '/api/pos/summary?from=2020-01-01&to=2020-01-05', { token: S.pos });
+  assert.equal(old.final.sales, 0);
+  assert.equal((await api('GET', '/api/pos/summary?from=2020-01-05&to=2020-01-01', { token: S.pos })).status, 400);
 });
 
 test('desvincular o desactivar una terminal corta la sesión', async () => {
