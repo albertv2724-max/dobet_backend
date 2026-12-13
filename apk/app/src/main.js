@@ -1,3 +1,4 @@
+import './polyfills.js';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import {
   $, esc, money, uuid, toast, openModal, closeModal, confirmModal, busy, drParts, fmt12,
@@ -56,6 +57,7 @@ async function init() {
   } else {
     showLogin();
   }
+  window.__booted = true;
   setInterval(tick, 1000);
   setInterval(heartbeat, 60000);
 }
@@ -1329,5 +1331,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 init().catch((e) => {
+  window.__booted = true;
   app().innerHTML = `<div class="login"><div class="err">Error al iniciar: ${esc(e.message || e)}</div></div>`;
 });

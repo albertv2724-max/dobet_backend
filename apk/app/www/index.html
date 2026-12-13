@@ -8,9 +8,25 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div style="padding:40px 20px;text-align:center;font-family:sans-serif;color:#0038A8;font-weight:bold">Cargando DObet…</div></div>
   <div id="modal-root"></div>
   <div id="toast-root"></div>
+  <script>
+    // Si algo falla al arrancar, se muestra el error en vez de una pantalla en blanco
+    window.__bootErr = function (msg) {
+      if (window.__booted) return;
+      var d = document.getElementById('app');
+      if (d) d.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#CE1126"><b>DObet no pudo iniciar</b><br><br>' +
+        String(msg).replace(/[<>&]/g, '') + '<br><br><span style="color:#555">Navegador: ' + navigator.userAgent.replace(/[<>&]/g, '') + '</span></div>';
+    };
+    window.onerror = function (m, src, line) { window.__bootErr(m + ' (línea ' + line + ')'); };
+    // si a los 20 segundos no arrancó, se dice en vez de quedarse cargando
+    setTimeout(function () {
+      var d = document.getElementById('app');
+      if (!window.__booted && d) d.innerHTML = '<div style="padding:40px 20px;text-align:center;font-family:sans-serif;color:#0038A8"><b>Conectando con el servidor…</b><br><br><span style="color:#555">Puede tardar hasta 1 minuto si el servidor estaba dormido. Revise que haya internet.</span></div>';
+    }, 8000);
+    window.addEventListener('unhandledrejection', function (e) { window.__bootErr(e.reason && e.reason.message || e.reason); });
+  </script>
   <script src="app.js"></script>
 </body>
 </html>
