@@ -4,7 +4,7 @@
   "private": true,
   "description": "DObet POS + Cobrador (Android, Capacitor)",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2019 --outfile=www/app.js",
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=chrome55 --outfile=www/app.js",
     "sync": "npm run build && cap sync android",
     "open": "cap open android"
   },
