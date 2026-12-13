@@ -31,7 +31,8 @@ const cols = (left, right, w) => {
 };
 const rule = (w) => '-'.repeat(w);
 
-const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Pale', tripleta: 'Tripleta', super_pale: 'Super Pale' };
+// En el ticket las jugadas salen abreviadas.
+const TYPE_LABEL = { quiniela: 'QN', pale: 'PL', tripleta: 'TRPT', super_pale: 'SP' };
 const showNumber = (n) => n.match(/../g).join('-');
 
 // ------------------------------------------------------------------ recibos (modelo neutro)
@@ -81,15 +82,15 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   out.push(line(`Terminal: ${boot.terminal.terminalNo}  Cajero: ${boot.terminal.cashier}`));
   out.push(line(rule(w)));
 
-  // Ticket corto: la misma jugada (mismo número y monto) en varias loterías sale UNA vez,
-  // con las abreviaturas de las loterías arriba: "LK - N - LE".
+  // Ticket corto: cada lotería sale con sus siglas. La misma jugada (mismo número y monto)
+  // en varias loterías sale UNA vez, con las siglas una al lado de la otra: "LK - N - LE".
   const abbrOf = lotteryAbbr(boot);
   const same = new Map(); // tipo|número|monto → { p, lots[] }
   const sp = new Map();   // Super Palé: aparte, por su pareja de loterías
   for (const p of ticket.plays) {
     if (p.lottery2Id) {
       const k = `${p.lotteryId}+${p.lottery2Id}`;
-      if (!sp.has(k)) sp.set(k, { name: p.lottery, plays: [] });
+      if (!sp.has(k)) sp.set(k, { name: `${abbrOf(p.lotteryId)} + ${abbrOf(p.lottery2Id)}`, plays: [] });
       sp.get(k).plays.push(p);
       continue;
     }
@@ -104,12 +105,11 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
     sets.get(k).plays.push(p);
   }
   for (const { lots, plays } of sets.values()) {
-    const head = lots.map(abbrOf).join(' - ');
-    out.push(line(lots.length > 1 ? head : (plays[0].lottery || head).toUpperCase(), { bold: true }));
+    out.push(line(lots.map(abbrOf).join(' - '), { bold: true }));
     for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
   }
   for (const { name, plays } of sp.values()) {
-    out.push(line(name.toUpperCase(), { bold: true }));
+    out.push(line(name, { bold: true }));
     for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
   }
   out.push(line(rule(w)));
