@@ -15,7 +15,9 @@ import { whatsappRouter } from './whatsapp.js';
 export function buildApp() {
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+  // Detrás del proxy de Render: sin esto todos los clientes parecen la misma IP y los límites de
+  // intentos (login) se comparten entre todos. TRUST_PROXY=0 lo apaga.
+  if (process.env.TRUST_PROXY === '1' || (process.env.RENDER && process.env.TRUST_PROXY !== '0')) app.set('trust proxy', 1);
 
   app.use(helmet());
 
@@ -67,7 +69,8 @@ export function buildApp() {
   app.get('/', (_req, res) => res.redirect('/panel/'));
 
   app.use('/api/pos', posRoutes);
-  app.use('/api/collector', collectorRoutes);
+  // La app de cobrador se quitó del POS: su API queda apagada salvo que se active con COLLECTOR_API=on
+  if (String(process.env.COLLECTOR_API || '').toLowerCase() === 'on') app.use('/api/collector', collectorRoutes);
   app.use('/api/admin', adminRoutes);
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));

@@ -596,3 +596,6 @@ create table if not exists admin_login_codes (
   created_at  timestamptz not null default now()
 );
 create index if not exists admin_login_codes_admin on admin_login_codes (admin_id, created_at desc);
+
+-- Seguridad: las sesiones del panel abiertas antes de esta hora ya no sirven (cambio o reinicio de clave)
+alter table admin_users add column if not exists tokens_valid_after timestamptz;

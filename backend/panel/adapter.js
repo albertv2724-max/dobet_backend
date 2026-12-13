@@ -13,6 +13,16 @@
   const val = (id) => { const el = $(id); return el ? el.value : ''; };
   const toast = (m, t) => window.showToast(m, t || 'info');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Las pantallas viejas del panel pintan los datos sin escapar. Para que un nombre o una nota
+  // escritos con < > " ' nunca se conviertan en código, se cambian esos caracteres por otros
+  // parecidos antes de pintar (defensa contra XSS).
+  const SAFE = { '<': '‹', '>': '›', '"': '”', "'": '’', '`': '´' };
+  function safeText(v) {
+    if (typeof v === 'string') return /[<>"'`]/.test(v) ? v.replace(/[<>"'`]/g, (c) => SAFE[c]) : v;
+    if (Array.isArray(v)) return v.map(safeText);
+    if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) o[k] = safeText(v[k]); return o; }
+    return v;
+  }
 
   async function api(path, opts = {}) {
     const res = await fetch(API + path, {
@@ -179,7 +189,7 @@
     if (loading) { again = true; return; }
     loading = true;
     try {
-      const snap = await api('/snapshot');
+      const snap = safeText(await api('/snapshot'));
       const keep = { currentPage: db.currentPage };
       db = {
         ...db, ...keep,
@@ -216,9 +226,10 @@
       const el = document.createElement('div');
       el.id = 'dobet-consortium-badge';
       el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;background:#0038A8;color:#fff;font:800 12px Inter,sans-serif;padding:8px 12px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center';
-      el.innerHTML = `<span>🏢 ${esc(me.consortium.name)}</span>`
+      el.innerHTML = `<span>🏢 ${esc(me.consortium.name)}</span><a href="#" id="dobet-chpass" title="Cambiar mi clave" style="color:#fff;text-decoration:none">🔑</a>`
         + (me.isSuper ? '<a href="/panel/consorcios.html" style="background:#fff;color:#0038A8;padding:3px 10px;border-radius:999px;text-decoration:none">Consorcios</a>' : '');
       document.body.appendChild(el);
+      $('dobet-chpass').onclick = (ev) => { ev.preventDefault(); changePassword(); };
       document.body.style.paddingBottom = '64px'; // que la etiqueta no tape el final de la página
     } catch (e) { badgeShown = false; }
   }
@@ -1749,6 +1760,21 @@
   };
 
   // ------------------------------------------------------------------ asistente de IA (solo consultas)
+  // Cambiar mi clave (pide la actual; cierra las otras sesiones)
+  async function changePassword() {
+    const current = prompt('Clave actual:');
+    if (!current) return;
+    const next = prompt('Clave nueva (mínimo 10, con letras y números):');
+    if (!next) return;
+    if (prompt('Repita la clave nueva:') !== next) return toast('Las claves nuevas no coinciden.', 'error');
+    try {
+      const r = await api('/me/password', { method: 'POST', body: { current, password: next } });
+      token = r.token;
+      try { sessionStorage.setItem(TOKEN_KEY, token); } catch (err) { /* ignorar */ }
+      toast('Clave cambiada. Las otras sesiones abiertas se cerraron.', 'success');
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
   const chat = { open: false, msgs: [], busy: false };
   function chatFmt(t) { return esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>'); }
   function chatRender() {
@@ -1826,7 +1852,7 @@
     if (d === today) return origMonitor();
     if (monCache.date !== d) {
       api(`/monitor/tickets?date=${d}`).then((out) => {
-        monCache.date = d; monCache.list = out.tickets;
+        monCache.date = d; monCache.list = safeText(out.tickets);
         window.renderMonitoreoSections();
       }).catch((err) => toast(err.message, 'error'));
       return;

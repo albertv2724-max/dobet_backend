@@ -68,12 +68,14 @@ export async function requireAdmin(req, _res, next) {
     const p = bearer(req);
     if (p.typ !== 'admin') throw unauthorized();
     const r = await q(
-      `select a.id, a.username, a.consortium_id, a.is_super, k.active as consortium_active
+      `select a.id, a.username, a.consortium_id, a.is_super, a.tokens_valid_after, k.active as consortium_active
          from admin_users a join consortiums k on k.id = a.consortium_id where a.id = $1`,
       [p.sub],
     );
     const a = r.rows[0];
     if (!a) throw unauthorized();
+    // al cambiar o reiniciar la clave, las sesiones abiertas antes dejan de servir
+    if (a.tokens_valid_after && (p.iat || 0) * 1000 < new Date(a.tokens_valid_after).getTime() - 1000) throw unauthorized('Sesión vencida o inválida');
     // El superadministrador siempre puede entrar (para reactivar consorcios)
     if (!a.consortium_active && !a.is_super) throw forbidden('Consorcio desactivado');
     req.admin = a;

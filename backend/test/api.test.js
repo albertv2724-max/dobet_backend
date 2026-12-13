@@ -13,6 +13,8 @@ if (!url) {
 }
 process.env.DATABASE_URL = url;
 process.env.JWT_SECRET = 'x'.repeat(48);
+process.env.COLLECTOR_API = 'on';
+process.env.ADMIN_LOGIN_LIMIT = '500';
 
 const { pool, q } = await import('../src/db.js');
 const { buildApp } = await import('../src/server.js');
@@ -1495,6 +1497,38 @@ test('Doble verificación del superadmin por WhatsApp', async () => {
     twofa.sender.send = orig;
     await q('update admin_users set twofa_enabled = false where lower(username) = $1', ['admin']);
   }
+});
+
+test('Seguridad: clave del panel, reportes y API de cobradores', async () => {
+  // reportes con nombres raros no rompen el servidor
+  for (const k of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    assert.equal((await api('GET', `/api/admin/reports/run/${k}`, { token: S.admin })).status, 404);
+  }
+  // cambiar mi clave: pide la actual, exige letras y números, y cierra las sesiones viejas
+  const k = await api('POST', '/api/admin/consortiums', { token: S.admin, body: { slug: 'segk', name: 'Seg K', maxBancas: 2, adminUser: 'seg-admin' } });
+  const adm = k.admin;
+  const t1 = (await api('POST', '/api/admin/login', { body: { username: 'seg-admin', password: adm.initialPassword } })).token;
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal((await api('POST', '/api/admin/me/password', { token: t1, body: { current: 'mala', password: 'NuevaClave123' } })).status, 403);
+  assert.equal((await api('POST', '/api/admin/me/password', { token: t1, body: { current: adm.initialPassword, password: '1234567890' } })).status, 400);
+  const ch = await api('POST', '/api/admin/me/password', { token: t1, body: { current: adm.initialPassword, password: 'NuevaClave123' } });
+  assert.ok(ch.token);
+  assert.equal((await api('GET', '/api/admin/me', { token: t1 })).status, 401);      // la sesión vieja ya no sirve
+  assert.equal((await api('GET', '/api/admin/me', { token: ch.token })).status, 200); // la nueva sí
+  assert.ok((await api('POST', '/api/admin/login', { body: { username: 'seg-admin', password: 'NuevaClave123' } })).token);
+  // si el superadmin reinicia la clave, también se cierran las sesiones
+  await new Promise((r) => setTimeout(r, 1100));
+  await api('POST', `/api/admin/consortiums/${k.consortium.id}/admins`, { token: S.admin, body: { username: 'seg-admin' } });
+  assert.equal((await api('GET', '/api/admin/me', { token: ch.token })).status, 401);
+  // API de cobradores apagada si no se activa
+  delete process.env.COLLECTOR_API;
+  const { buildApp } = await import('../src/server.js');
+  const srv = buildApp().listen(0);
+  try {
+    const port = srv.address().port;
+    const r = await fetch(`http://127.0.0.1:${port}/api/collector/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(r.status, 404);
+  } finally { srv.close(); process.env.COLLECTOR_API = 'on'; }
 });
 
 test('Aviso cerca del tope: números al 90 % o más de su límite', async () => {
