@@ -416,7 +416,6 @@ function viewSell() {
     <div class="sell">
       <div class="card sell-top">
         <div class="chips row-scroll" id="chips"></div>
-        <div id="sp-bar"></div>
         <div class="fields">
           <button class="fbox" id="fb-num" data-act="kp-field" data-f="num"><span>Número</span><b class="mono" id="kp-num"></b><small id="kp-type"></small></button>
           <button class="fbox" id="fb-amt" data-act="kp-field" data-f="amt"><span>Monto</span><b id="kp-amt"></b></button>
@@ -442,13 +441,7 @@ function kpRender() {
   if (!$('#kp-num')) return;
   const n = KP.num.length;
   $('#kp-num').textContent = KP.num ? showNumber(KP.num.padEnd(n + (n % 2), '_')) : '';
-  $('#kp-type').textContent = n === 0 ? '' : S.sp ? (n === 4 ? 'Super Palé' : 'escriba un palé') : TYPE_BY_LEN[n] ? TYPE_LABEL[TYPE_BY_LEN[n]] : 'incompleto';
-  const spb = $('#sp-bar');
-  if (spb) {
-    const nm = S.sp ? lotNames() : null;
-    spb.innerHTML = S.sp ? `<div class="sp-bar"><span><b>SUPER PALÉ</b> · ${esc(nm[S.sp[0]] || '')} + ${esc(nm[S.sp[1]] || '')}</span>
-      <button data-act="sp-off" aria-label="Salir de Super Palé">✕</button></div>` : '';
-  }
+  $('#kp-type').textContent = n === 0 ? '' : TYPE_BY_LEN[n] ? TYPE_LABEL[TYPE_BY_LEN[n]] : 'incompleto';
   $('#kp-amt').textContent = KP.amt || '0';
   $('#kp-amt').classList.toggle('ph', !KP.amt);
   $('#fb-num').classList.toggle('on', !KP.mode && KP.f === 'num');
@@ -561,7 +554,6 @@ function pushPlays(list) {
 }
 
 function addPlay() {
-  if (S.sp) return addSuperPale();
   const amount = Number(KP.amt);
   const err = validPlay(KP.num, amount);
   if (err) { toast(err, 'bad'); if (!TYPE_BY_LEN[KP.num.length]) KP.f = 'num'; return kpRender(); }
@@ -570,18 +562,22 @@ function addPlay() {
   kpRender();
 }
 
-// ---- SP: Super Palé. Un palé en DOS loterías; gana si cada número sale en primera en una de las
-// dos (en cualquier orden). La tecla SP abre un menú (como L) para escoger las 2 loterías.
-// Mientras el modo Super Palé está puesto, cada palé + E se agrega como Super Palé.
+// ---- SP: Super Palé. Primero se escriben el palé y el monto; la tecla SP abre un menú aparte
+// (como L) para escoger las 2 loterías, y al tocar Listo se agrega. Gana si cada número sale en
+// primera en una de las dos (en cualquier orden).
 function spModal() {
   if (KP.mode || KP.edit) return;
-  S.spPick = S.sp ? [...S.sp] : [];
+  if (KP.num.length !== 4) { KP.f = 'num'; kpRender(); return toast('Super Palé: primero escriba el palé (4 dígitos)', 'bad'); }
+  if (!(Number(KP.amt) >= 1)) { KP.f = 'amt'; kpRender(); return toast('Super Palé: escriba el monto', 'bad'); }
+  const err = validPlay(KP.num, Number(KP.amt));
+  if (err) return toast(err, 'bad');
+  S.spPick = [];
   spPaint();
 }
 function spPaint() {
   const lots = S.boot.lotteries;
   const pick = S.spPick;
-  openModal(`<h2>Super Palé</h2>
+  openModal(`<h2>Super Palé ${esc(showNumber(KP.num))} · ${money(Number(KP.amt))}</h2>
     <p class="muted" style="margin:0 0 8px">Escoja <b>2 loterías</b>. Gana si los dos números salen en primera, uno en cada una.</p>
     <div class="chips">${lots.map((l) => {
       const open = isOpen(l);
@@ -590,7 +586,7 @@ function spPaint() {
     }).join('')}</div>
     <div class="muted center" style="margin-top:8px">${pick.length}/2 escogidas</div>
     <div class="row" style="gap:8px;margin-top:12px">
-      ${S.sp ? '<button class="btn outline-red grow" data-act="sp-off">Salir de Super Palé</button>' : '<button class="btn gray grow" data-act="close-modal">Cancelar</button>'}
+      <button class="btn gray grow" data-act="close-modal">Cancelar</button>
       <button class="btn grow" data-act="sp-ok" ${pick.length === 2 ? '' : 'disabled'}>Listo</button></div>`);
 }
 function spChip(id) {
@@ -602,29 +598,12 @@ function spChip(id) {
 }
 function spOk() {
   if (S.spPick.length !== 2) return;
-  const order = S.boot.lotteries.map((l) => l.id);
-  S.sp = [...S.spPick].sort((x, y) => order.indexOf(x) - order.indexOf(y));
-  closeModal();
-  // si ya escribió el palé y el monto, se agrega de una vez
-  if (KP.num.length === 4 && Number(KP.amt) >= 1) return addSuperPale();
-  KP.f = 'num';
-  toast('Super Palé: escriba el palé y el monto, y presione E', 'ok');
-  kpRender();
-}
-function spOff() { S.sp = null; closeModal(); kpRender(); }
-function addSuperPale() {
-  if (!S.sp) return spModal();
-  const [a, b] = S.sp;
-  const open = new Set(S.boot.lotteries.filter(isOpen).map((l) => l.id));
-  if (!open.has(a) || !open.has(b)) { S.sp = null; kpRender(); return toast('Una de las loterías del Super Palé ya cerró', 'bad'); }
-  if (KP.num.length !== 4) { KP.f = 'num'; kpRender(); return toast('Super Palé: escriba un palé (4 dígitos)', 'bad'); }
-  const amount = Number(KP.amt);
-  if (!(amount >= 1)) { KP.f = 'amt'; kpRender(); return toast('Escriba el monto', 'bad'); }
-  const err = validPlay(KP.num, amount);
-  if (err) return toast(err, 'bad');
   if (S.cart.length + 1 > 60) return toast('Máximo 60 jugadas por ticket', 'bad');
-  S.cart.push({ lotteryId: a, lottery2Id: b, number: KP.num, type: 'super_pale', amount });
+  const order = S.boot.lotteries.map((l) => l.id);
+  const [a, b] = [...S.spPick].sort((x, y) => order.indexOf(x) - order.indexOf(y));
+  S.cart.push({ lotteryId: a, lottery2Id: b, number: KP.num, type: 'super_pale', amount: Number(KP.amt) });
   S.clientRef = null;
+  closeModal();
   const names = lotNames();
   toast(`Super Palé ${showNumber(KP.num)} · ${names[a]} + ${names[b]}`, 'ok');
   KP.num = ''; KP.f = 'num';
@@ -1365,7 +1344,6 @@ const actions = {
   'kp-sp': () => spModal(),
   'sp-chip': (el) => spChip(el.dataset.id),
   'sp-ok': () => spOk(),
-  'sp-off': () => spOff(),
   'kp-l': () => lotteryModal(),
   'lot-close': () => { S.lotModal = false; closeModal(); },
   'kp-rp': () => reprintLast(),
