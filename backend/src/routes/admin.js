@@ -740,9 +740,11 @@ r.put('/app-update', requireSuper, h(async (req, res) => {
   if (code && !/^[0-9A-Za-z]{4,20}$/.test(code)) throw bad('El código de actualización debe tener de 4 a 20 letras o números');
   const url = String(b.url || APP_UPDATE_DEFAULTS.url).trim();
   if (!/^https:\/\/[^\s]+$/.test(url)) throw bad('El enlace debe empezar con https://');
-  const next = { code, version: String(b.version || '').slice(0, 20), url };
+  const minVersion = String(b.minVersion ?? '').trim();
+  if (minVersion && !/^\d+(\.\d+){0,3}$/.test(minVersion)) throw bad('La versión mínima debe ser como 1.0.50');
+  const next = { code, version: String(b.version || '').slice(0, 20), minVersion, url };
   await q(`insert into app_settings (key, value) values ('app_update', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
-  await audit(who(req), 'app_update.config', { version: next.version }, undefined, req.cid);
+  await audit(who(req), 'app_update.config', { version: next.version, minVersion }, undefined, req.cid);
   res.json({ ok: true });
 }));
 

@@ -47,6 +47,7 @@ export function normalizeUrl(input) {
 
 export async function call(method, path, body, { auth = true, timeout = 15000 } = {}) {
   // AbortController no existe en el navegador viejo de las POS (Android 7): ahí el límite de tiempo va con Promise.race
+  // eslint-disable-next-line compat/compat -- solo se usa si existe
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   let timer;
   const late = new Promise((_, rej) => {
@@ -64,7 +65,9 @@ export async function call(method, path, body, { auth = true, timeout = 15000 } 
       ...(ctrl ? { signal: ctrl.signal } : {}),
     })]);
   } catch (e) {
-    throw new ApiError(0, e.name === 'AbortError' ? 'La conexión tardó demasiado' : 'Sin conexión con el servidor');
+    const err = new ApiError(0, e.name === 'AbortError' ? 'La conexión tardó demasiado' : 'Sin conexión con el servidor');
+    err.timeout = e.name === 'AbortError'; // tardó (servidor lento) ≠ no hay red
+    throw err;
   } finally {
     clearTimeout(timer);
   }

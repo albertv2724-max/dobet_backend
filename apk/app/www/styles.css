@@ -146,7 +146,7 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .ib.blue-line { border: 1.5px solid var(--blue); color: var(--blue); }
 .ib.red-line { border: 1.5px solid var(--red); color: var(--red); }
 /* el teclado ocupa el espacio libre hasta abajo (sin hueco en blanco) */
-.view:has(> .sell) { display: flex; flex-direction: column; }
+.view.view-sell { display: flex; flex-direction: column; }
 .sell { flex: 1; min-height: 100%; }
 .keypad { flex: 1; grid-auto-rows: minmax(54px, 1fr); max-height: 520px; }
 .key { height: auto; min-height: 54px; font-size: 28px; }
@@ -201,3 +201,5 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 
 .qr-reader { width: 100%; min-height: 260px; background: #000; border-radius: 12px; overflow: hidden; }
 .qr-reader video { width: 100% !important; object-fit: cover; }
+
+.nonet-ico { width: 56px; height: 56px; line-height: 56px; margin: 0 auto 8px; border-radius: 50%; background: var(--red); color: #fff; font-size: 34px; font-weight: 800; text-align: center; }

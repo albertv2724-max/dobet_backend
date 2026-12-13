@@ -1831,12 +1831,12 @@
   async function apLoad() {
     try {
       const st = (await api('/app-update')).settings;
-      $('ap-code').value = st.code || ''; $('ap-version').value = st.version || ''; $('ap-url').value = st.url || '';
+      $('ap-code').value = st.code || ''; $('ap-version').value = st.version || ''; $('ap-min').value = st.minVersion || ''; $('ap-url').value = st.url || '';
     } catch (err) { toast(err.message, 'error'); }
   }
   window.apSave = async function () {
     try {
-      await api('/app-update', { method: 'PUT', body: { code: val('ap-code').trim(), version: val('ap-version').trim(), url: val('ap-url').trim() } });
+      await api('/app-update', { method: 'PUT', body: { code: val('ap-code').trim(), version: val('ap-version').trim(), minVersion: val('ap-min').trim(), url: val('ap-url').trim() } });
       toast('Guardado.', 'success');
     } catch (err) { toast(err.message, 'error'); }
   };

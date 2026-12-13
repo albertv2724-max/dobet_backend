@@ -2169,9 +2169,11 @@
                 <div class="grid grid-cols-[170px_minmax(0,1fr)] gap-2 items-center">
                     <label class="font-bold">Código de actualización</label><input id="ap-code" maxlength="20" class="w-full h-10 px-3 border border-slate-300 font-mono" placeholder="Ej. DOBET2026">
                     <label class="font-bold">Versión disponible</label><input id="ap-version" maxlength="20" class="w-full h-10 px-3 border border-slate-300 font-mono" placeholder="Ej. 1.0.45 (opcional)">
+                    <label class="font-bold">Versión mínima obligatoria</label><input id="ap-min" maxlength="20" class="w-full h-10 px-3 border border-slate-300 font-mono" placeholder="Ej. 1.0.50 (vacío = no obligar)">
                     <label class="font-bold">Enlace de descarga</label><input id="ap-url" class="w-full h-10 px-3 border border-slate-300 font-mono">
                 </div>
                 <p class="text-slate-500 mt-2">Si deja el código vacío, nadie puede descargar desde la app.</p>
+                <p class="text-slate-500 mt-1">Con <b>versión mínima</b>, las terminales con una versión más vieja no pueden vender hasta actualizar: al abrir la app les sale la pantalla para descargarla (sin código). Funciona desde la versión 1.0.50.</p>
                 <div class="mt-4 flex gap-2">
                     <button type="button" onclick="apSave()" class="h-10 px-6 bg-[#0038A8] hover:bg-[#002a80] text-white font-semibold">Guardar</button>
                     <button type="button" onclick="goHomeMenu()" class="h-10 px-6 bg-[#CE1126] hover:bg-[#a90e1f] text-white font-semibold">Regresar</button>

@@ -10,7 +10,11 @@ import {
   WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, cuadreReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth, SUNMI_INNER,
 } from './printer.js';
 
-const VERSION = '1.0.0';
+// La pone build.mjs con el número de la APK que arma GitHub (ej. 1.0.50)
+import { App as CapApp } from '@capacitor/app';
+
+const VERSION = __APP_VERSION__;
+const WEBVIEW = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
 const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta', super_pale: 'Super Palé' };
 const showNumber = (n) => n.match(/../g).join('-');
 
@@ -49,6 +53,9 @@ async function init() {
   S.deviceId = await getDeviceId();
   configureApi({ url: S.cfg.serverUrl, authLost });
 
+  if (!navigator.onLine) { window.__booted = true; noInternet(); return; }
+  if (await checkUpdate()) { window.__booted = true; return; }
+
   const session = await getPref('session');
   if (session?.token && session.mode === 'pos') {
     S.mode = 'pos';
@@ -60,6 +67,71 @@ async function init() {
   window.__booted = true;
   setInterval(tick, 1000);
   setInterval(heartbeat, 60000);
+}
+
+// =====================================================================  sin internet: avisar y cerrar
+let closing = false;
+/** Pantalla "No tienes conexión a internet" y la app se cierra sola a los 5 segundos. */
+function noInternet() {
+  if (closing) return;
+  closing = true;
+  S.screen = 'nonet';
+  closeModal();
+  let n = 5;
+  const paint = () => {
+    app().innerHTML = `
+      <div class="login center">
+        <div class="logo"><div class="brand">DO<b>bet</b></div><div class="bars"></div></div>
+        <div class="card">
+          <div class="nonet-ico">!</div>
+          <h3>No tienes conexión a internet</h3>
+          <p>La aplicación se cerrará en <b>${n}</b> segundo${n === 1 ? '' : 's'}.</p>
+          <p class="muted">Conecte el Wi-Fi o los datos y vuelva a abrir DObet.</p>
+        </div>
+      </div>`;
+  };
+  paint();
+  const t = setInterval(async () => {
+    n -= 1;
+    if (n > 0) { paint(); return; }
+    clearInterval(t);
+    try { await CapApp.exitApp(); } catch { /* fuera de Android: se queda el aviso */ }
+  }, 1000);
+}
+// si se va la red mientras se usa y no vuelve en 10 segundos, se avisa y se cierra
+window.addEventListener('offline', () => {
+  setTimeout(() => { if (!navigator.onLine) noInternet(); }, 10000);
+});
+/** Error de red (no de lentitud): si el teléfono dice que no hay red, se cierra. */
+function netLost(e) {
+  if (e && e.status === 0 && !e.timeout && !navigator.onLine) { noInternet(); return true; }
+  return false;
+}
+
+// =====================================================================  actualización obligatoria
+/** Pregunta al servidor si esta versión todavía se puede usar. Si el servidor no responde, se sigue normal. */
+async function checkUpdate() {
+  try {
+    const r = await get(`/api/pos/app/check?v=${encodeURIComponent(VERSION)}`, { auth: false, timeout: 6000 });
+    if (r && r.required) { showForceUpdate(r); return true; }
+  } catch { /* sin conexión o servidor viejo: no se bloquea */ }
+  return false;
+}
+let forceUrl = '';
+function showForceUpdate(r) {
+  S.screen = 'update';
+  forceUrl = r.url;
+  app().innerHTML = `
+    <div class="login center">
+      <div class="logo"><div class="brand">DO<b>bet</b></div><div class="bars"></div></div>
+      <div class="card">
+        <h3>Actualización obligatoria</h3>
+        <p>Esta versión (${esc(VERSION)}) ya no se puede usar. Descargue la versión ${esc(r.minVersion)} o más nueva para seguir vendiendo.</p>
+        <button class="btn block" data-act="fu-download">⬇ Descargar actualización</button>
+        <button class="btn gray block" data-act="fu-retry" style="margin-top:8px">Ya la instalé, reintentar</button>
+      </div>
+      <div class="note center">Versión ${esc(VERSION)} · Chrome ${esc(WEBVIEW)}</div>
+    </div>`;
 }
 
 async function authLost(msg) {
@@ -75,6 +147,7 @@ async function enterSession() {
     S.screen = 'pos'; S.tab = 'sell';
     render();
   } catch (e) {
+    if (netLost(e)) return;
     if (e.status === 0) showOffline(e.message);
     else showLogin(e.message);
   }
@@ -105,7 +178,7 @@ function showLogin(errMsg = '') {
         <div id="lg-err" class="err ${errMsg ? '' : 'hidden'}">${esc(errMsg)}</div>
         <button class="btn block" id="lg-go" data-act="login" style="margin-top:14px">Entrar</button>
       </div>
-      <div class="note center">Versión ${VERSION}</div>
+      <div class="note center">Versión ${VERSION} · Chrome ${WEBVIEW}</div>
     </div>`;
 }
 
@@ -116,7 +189,7 @@ function gearMenu() {
     <button class="btn block" data-act="g-download" style="margin-top:8px">⬇ Descargar actualización</button>
     <button class="btn block" data-act="g-code" style="margin-top:8px">🔑 Código de validación</button>
     <button class="btn gray block" data-act="close-modal" style="margin-top:14px">Cerrar</button>
-    <div class="note center" style="margin-top:8px">Versión ${VERSION}</div>`);
+    <div class="note center" style="margin-top:8px">Versión ${VERSION} · Chrome ${WEBVIEW}</div>`);
 }
 
 /** Parte del modal/ajustes según el tipo de impresora elegido. */
@@ -226,6 +299,7 @@ async function doLogin(btn) {
     S.cart = []; S.sel = new Set(); S.clientRef = null;
     await enterSession();
   } catch (e) {
+    if (netLost(e)) return;
     err.textContent = e.message;
     err.classList.remove('hidden');
     busy(btn, false);
@@ -274,6 +348,8 @@ function renderTab() {
   const fn = {
     sell: viewSell, tickets: viewTickets, results: viewResults, summary: viewSummary, settings: viewSettings, menu: viewMenu, recharges: viewRecharges,
   }[S.tab];
+  // en Vender el teclado llena la pantalla (antes con :has(), que no existe en Android viejo)
+  const v = view(); if (v) v.classList.toggle('view-sell', S.tab === 'sell');
   if (fn) fn();
 }
 
@@ -298,6 +374,7 @@ function tick() {
   if (S.screen === 'pos' && S.tab === 'sell' && ++tickN % 10 === 0) updateChips();
 }
 
+let netFails = 0; // dos pings seguidos sin red (cada 60 s) = sin internet
 async function heartbeat() {
   if (S.screen !== 'pos') return;
   try {
@@ -306,7 +383,9 @@ async function heartbeat() {
     S.online = true;
   } catch (e) {
     if (e.status === 0) S.online = false;
+    if (e.status === 0 && !e.timeout) { netFails += 1; if (netFails >= 2) { noInternet(); return; } }
   }
+  if (S.online) netFails = 0;
   const net = $('#net');
   if (net) { net.className = `dot ${S.online ? '' : 'off'}`; net.parentElement.lastChild.textContent = S.online ? 'En línea' : 'Sin red'; }
 }
@@ -1146,7 +1225,7 @@ function viewSettings() {
       <div class="muted" style="font-size:13px;line-height:1.6">
         Terminal: ${esc(S.boot.terminal.name)} (${esc(S.boot.terminal.cashier)})<br>
         ID del dispositivo: <span class="mono">${esc(S.deviceId)}</span><br>
-        Versión ${VERSION}</div>
+        Versión ${VERSION} · Navegador Chrome ${WEBVIEW}</div>
       <button class="btn red block" data-act="logout" style="margin-top:12px">Cerrar sesión</button>
     </div>`;
   $('#pr-type').addEventListener('change', async (e) => {
@@ -1288,11 +1367,14 @@ const actions = {
   'bt-pick': (el) => btPick(el.dataset.addr, el.dataset.name, el),
   'close-modal': () => closeModal(),
   gear: () => gearMenu(),
+  'fu-download': () => { toast('Descargando la actualización…', 'ok'); window.open(forceUrl, '_system') || (window.location.href = forceUrl); },
+  'fu-retry': async () => { if (!(await checkUpdate())) init(); },
   'g-printer': () => printerModal(),
   'g-download': () => downloadModal(),
   'dl-go': (el) => downloadGo(el),
   'g-code': () => codeModal(),
   'copy-code': async (el) => {
+    // eslint-disable-next-line compat/compat -- si no existe, el catch muestra el código
     try { await navigator.clipboard.writeText(el.dataset.code); toast('Código copiado', 'ok'); } catch { toast(el.dataset.code); }
   },
   'rc-op': (el) => { RC.op = Number(el.dataset.id); RC.clientRef = null; viewRecharges(); },

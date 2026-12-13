@@ -1288,6 +1288,17 @@ test('APK: código de validación del teléfono autorizado por la oficina y cód
   assert.equal(ok.status, 200);
   assert.match(ok.url, /^https:\/\/github\.com\/.+\/releases\/latest\/download\/DObet-POS\.apk$/);
   assert.equal(ok.version, '1.0.40');
+
+  // actualización obligatoria
+  assert.equal((await api('GET', '/api/pos/app/check?v=1.0.10')).required, false); // sin versión mínima no se obliga
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'DOBET2026', minVersion: 'uno' } })).status, 400);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'DOBET2026', minVersion: '1.0.50' } })).status, 200);
+  const old = await api('GET', '/api/pos/app/check?v=1.0.49');
+  assert.equal(old.required, true); assert.equal(old.minVersion, '1.0.50'); assert.match(old.url, /DObet-POS\.apk$/);
+  assert.equal((await api('GET', '/api/pos/app/check?v=1.0.50')).required, false);
+  assert.equal((await api('GET', '/api/pos/app/check?v=1.0.120')).required, false); // 120 > 50, no es texto
+  assert.equal((await api('GET', '/api/pos/app/check?v=dev')).required, false);
+  assert.equal((await api('PUT', '/api/admin/app-update', { token: S.admin, body: { code: 'DOBET2026', minVersion: '' } })).status, 200);
 });
 
 test('POS menú: cuadre, efectivo, gasto, transacciones, pendientes y mensajes', async () => {
