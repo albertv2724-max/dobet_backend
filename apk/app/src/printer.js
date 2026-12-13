@@ -31,10 +31,18 @@ const cols = (left, right, w) => {
 };
 const rule = (w) => '-'.repeat(w);
 
-const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Pale', tripleta: 'Tripleta', super_pale: 'Super Pale' };
+// En el ticket las jugadas salen abreviadas.
+const TYPE_LABEL = { quiniela: 'QN', pale: 'PL', tripleta: 'TRPT', super_pale: 'SP' };
 const showNumber = (n) => n.match(/../g).join('-');
 
 // ------------------------------------------------------------------ recibos (modelo neutro)
+/** Abreviatura de cada lotería (la del panel; si no tiene, las 3 primeras letras). */
+function lotteryAbbr(boot) {
+  const m = new Map((boot.lotteries || []).map((l) => [l.id, l.abbr]));
+  const names = new Map((boot.lotteries || []).map((l) => [l.id, l.name]));
+  return (id) => ascii(String(m.get(id) || (names.get(id) || id).replace(/[^A-Za-z0-9]/g, '').slice(0, 3)).toUpperCase());
+}
+
 export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   const b = boot.banca;
   const out = [];
@@ -74,18 +82,35 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   out.push(line(`Terminal: ${boot.terminal.terminalNo}  Cajero: ${boot.terminal.cashier}`));
   out.push(line(rule(w)));
 
-  const byLottery = new Map();
+  // Ticket corto: cada lotería sale con sus siglas. La misma jugada (mismo número y monto)
+  // en varias loterías sale UNA vez, con las siglas una al lado de la otra: "LK - N - LE".
+  const abbrOf = lotteryAbbr(boot);
+  const same = new Map(); // tipo|número|monto → { p, lots[] }
+  const sp = new Map();   // Super Palé: aparte, por su pareja de loterías
   for (const p of ticket.plays) {
-    // el Super Palé va en su propio grupo: "NACIONAL + LEIDSA"
-    const key = p.lottery2Id ? `${p.lotteryId}+${p.lottery2Id}` : p.lotteryId;
-    if (!byLottery.has(key)) byLottery.set(key, { name: p.lottery, plays: [] });
-    byLottery.get(key).plays.push(p);
-  }
-  for (const { name, plays } of byLottery.values()) {
-    out.push(line(name.toUpperCase(), { bold: true }));
-    for (const p of plays) {
-      out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
+    if (p.lottery2Id) {
+      const k = `${p.lotteryId}+${p.lottery2Id}`;
+      if (!sp.has(k)) sp.set(k, { name: `${abbrOf(p.lotteryId)} + ${abbrOf(p.lottery2Id)}`, plays: [] });
+      sp.get(k).plays.push(p);
+      continue;
     }
+    const k = `${p.type}|${p.number}|${Number(p.amount)}`;
+    if (!same.has(k)) same.set(k, { p, lots: [] });
+    if (!same.get(k).lots.includes(p.lotteryId)) same.get(k).lots.push(p.lotteryId);
+  }
+  const sets = new Map(); // conjunto de loterías → jugadas
+  for (const { p, lots } of same.values()) {
+    const k = lots.join(',');
+    if (!sets.has(k)) sets.set(k, { lots, plays: [] });
+    sets.get(k).plays.push(p);
+  }
+  for (const { lots, plays } of sets.values()) {
+    out.push(line(lots.map(abbrOf).join(' - '), { bold: true }));
+    for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
+  }
+  for (const { name, plays } of sp.values()) {
+    out.push(line(name, { bold: true }));
+    for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
   }
   out.push(line(rule(w)));
   out.push(line(cols('TOTAL RD$', money(ticket.total), w), { bold: true, big: true }));
