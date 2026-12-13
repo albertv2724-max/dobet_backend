@@ -1188,6 +1188,80 @@ r.get('/limits', h(async (req, res) => {
   )).rows });
 }));
 
+// ------------------------------------------------------------------ aviso cerca del tope
+// Números que hoy ya llegaron al 90 % (o más) de su límite. Usa la misma regla que la venta
+// en el POS: registro de la banca → del grupo → del consorcio; tope por banca o compartido.
+const LIM_LABEL = { quiniela: 'Quiniela', pale: 'Palé', super_pale: 'Super Palé', tripleta: 'Tripleta' };
+const limNorm = (n) => (n.length <= 2 ? n : n.match(/../g).sort().join(''));
+r.get('/limit-alerts', h(async (req, res) => {
+  const cid = req.cid;
+  const pct = Math.min(100, Math.max(1, Number(req.query.pct) || 90));
+  const date = await businessDate();
+  const bancas = (await q(
+    `select b.id, b.code, b.name, b.group_id, g.name as group_name,
+            b.limit_profile_id as bp, g.limit_profile_id as gp, k.limit_profile_id as kp,
+            b.config->>'limitBanca' as b_mode, g.config->>'limitBanca' as g_mode,
+            extract(dow from $2::date)::int as dow
+       from bancas b join groups g on g.id = b.group_id join consortiums k on k.id = b.consortium_id
+      where b.consortium_id = $1 and b.active`, [cid, date],
+  )).rows;
+  // unidades de tope: (registro, dónde se cuenta)
+  const units = new Map();
+  for (const b of bancas) {
+    const profile = b.bp || b.gp || b.kp;
+    if (!profile) continue;
+    const perBanca = b.b_mode === 'Aplicar' || (b.b_mode !== 'No aplicar' && b.g_mode === 'Aplicar');
+    const scope = perBanca ? 'banca' : (b.bp || b.gp) ? 'group' : 'consortium';
+    const scopeId = scope === 'banca' ? b.id : scope === 'group' ? b.group_id : cid;
+    const label = scope === 'banca' ? `Banca ${b.code} - ${b.name}` : scope === 'group' ? `Grupo ${b.group_name}` : 'Todo el consorcio';
+    units.set(`${profile}|${scope}|${scopeId}`, { profile, scope, scopeId, label, dow: b.dow });
+  }
+  if (!units.size) return res.json({ date, pct, alerts: [], configured: false });
+
+  const profiles = [...new Set([...units.values()].map((u) => u.profile))];
+  const dow = bancas[0].dow;
+  const lim = new Map();
+  for (const v of (await q(
+    `select profile_id, lottery_id, play_type, amount from limit_values
+      where profile_id = any($1::int[]) and dow = $2 and amount > 0`, [profiles, dow],
+  )).rows) lim.set(`${v.profile_id}|${v.lottery_id}|${v.play_type}`, Number(v.amount));
+
+  // lo vendido hoy por banca (después se suma por grupo o consorcio)
+  const sold = (await q(
+    `select tk.banca_id, bb.group_id, p.lottery_id, l.name as lottery, p.play_type, p.number, sum(p.amount) as s
+       from ticket_plays p join tickets tk on tk.id = p.ticket_id join bancas bb on bb.id = tk.banca_id
+       join lotteries l on l.id = p.lottery_id
+      where bb.consortium_id = $1 and tk.business_date = $2 and tk.status <> 'void'
+      group by 1, 2, 3, 4, 5, 6`, [cid, date],
+  )).rows;
+  const alerts = [];
+  for (const u of units.values()) {
+    const acc = new Map();
+    for (const x of sold) {
+      if (u.scope === 'banca' && x.banca_id !== u.scopeId) continue;
+      if (u.scope === 'group' && x.group_id !== u.scopeId) continue;
+      const limit = lim.get(`${u.profile}|${x.lottery_id}|${x.play_type}`);
+      if (!limit) continue;
+      const k = `${x.lottery_id}|${x.play_type}|${limNorm(x.number)}`;
+      const a = acc.get(k) || { lotteryId: x.lottery_id, lottery: x.lottery, type: x.play_type, number: x.number, sold: 0, limit };
+      a.sold += Number(x.s);
+      acc.set(k, a);
+    }
+    for (const a of acc.values()) {
+      const p = (a.sold / a.limit) * 100;
+      if (p + 1e-9 < pct) continue;
+      alerts.push({
+        lottery: a.lottery, type: LIM_LABEL[a.type] || a.type, number: a.number.match(/../g).join('-'),
+        sold: Math.round(a.sold * 100) / 100, limit: a.limit,
+        left: Math.max(0, Math.round((a.limit - a.sold) * 100) / 100),
+        pct: Math.min(100, Math.round(p)), full: a.sold + 1e-9 >= a.limit, where: u.label,
+      });
+    }
+  }
+  alerts.sort((x, y) => y.pct - x.pct || y.sold - x.sold);
+  res.json({ date, pct, alerts: alerts.slice(0, 200), configured: true });
+}));
+
 r.get('/limits/:id', h(async (req, res) => {
   const id = Number(req.params.id);
   const p = (await q('select id, name, comment from limit_profiles where id = $1', [id])).rows[0];

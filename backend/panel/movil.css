@@ -1,0 +1,55 @@
+/* =====================================================================
+   COLORES DObet: solo azul (#0038A8), rojo (#CE1126) y blanco.
+   Corrige los verdes, naranjas y celestes que quedaban en el panel.
+   ===================================================================== */
+.text-emerald-700, .text-emerald-800, .text-emerald-600, .text-green-600, .text-green-700, .text-green-800 { color: #0038A8 !important; }
+.text-emerald-400, .text-amber-300, .text-amber-400 { color: #ffffff !important; }
+.text-amber-700, .text-orange-600, .text-orange-500, .text-\[\#E87511\] { color: #CE1126 !important; }
+.bg-emerald-50, .bg-emerald-50\/60, .bg-emerald-100, .bg-green-50, .bg-green-100, .bg-amber-50\/30, .bg-amber-50 { background-color: #e6ecf8 !important; }
+.hover\:bg-emerald-100:hover { background-color: #d5e0f5 !important; }
+.bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700,
+.bg-\[\#2c7bc0\], .bg-\[\#3F88C8\], .bg-\[\#1a5f9c\], .bg-\[\#0056b3\], .bg-\[\#2f74b0\] { background-color: #0038A8 !important; }
+.hover\:bg-emerald-700:hover, .hover\:bg-green-700:hover { background-color: #002a80 !important; }
+.bg-amber-400, .bg-orange-500 { background-color: #ffffff !important; color: #CE1126 !important; box-shadow: inset 0 0 0 2px #CE1126; }
+.border-emerald-200, .border-emerald-300, .border-amber-200 { border-color: #bfd0f0 !important; }
+.border-emerald-600, .border-emerald-500, .border-green-600 { border-color: #0038A8 !important; }
+.text-\[\#1a3da8\] { color: #0038A8 !important; }
+.bg-slate-900 { background-color: #002a80 !important; }
+.border-slate-700 { border-color: #1d4fb8 !important; }
+
+/* =====================================================================
+   PANEL EN EL TELÉFONO
+   ===================================================================== */
+@media (max-width: 768px) {
+  /* Inicio: solo las opciones del panel móvil */
+  #spa-home-view button[onclick^="openSubmenuPage"]:not([data-movil]) { display: none !important; }
+  #spa-home-view .mv-hide { display: none !important; }
+  #spa-home-view .mv-solo-titulo > div.grid { grid-template-columns: 1fr 1fr !important; }
+
+  /* los 3 totales del día solo en Inicio */
+  body.mv-sub #mv-kpis { display: none !important; }
+  #mv-kpis { grid-template-columns: 1fr 1fr 1fr !important; gap: 6px !important; }
+  #mv-kpis > div { padding: 8px !important; }
+  #mv-kpis span { font-size: 9px !important; }
+  #mv-kpis strong { font-size: 12.5px !important; }
+
+  /* botones flotantes pequeños para que no tapen */
+  #dobet-consortium-badge { left: 8px !important; bottom: 8px !important; padding: 6px 10px !important; font-size: 11px !important; max-width: 58vw; }
+  #dobet-consortium-badge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ia-chat-btn { right: 8px !important; bottom: 8px !important; padding: 10px 13px !important; font-size: 0 !important; }
+  #ia-chat-btn i { font-size: 17px !important; }
+  body { padding-bottom: 72px !important; }
+
+  /* tablas anchas como tarjetas */
+  table.mv-cards thead { display: none; }
+  table.mv-cards, table.mv-cards tbody { display: block; width: 100%; }
+  table.mv-cards tr { display: block; margin: 0 0 10px; border: 1px solid #d5dbe6; border-radius: 12px; background: #fff; padding: 6px 10px; }
+  table.mv-cards td { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0 !important; border: 0 !important; text-align: right !important; }
+  table.mv-cards td::before { content: attr(data-label); font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; text-align: left; flex: none; }
+  table.mv-cards td[data-label=""]::before { content: none; }
+  table.mv-cards td[colspan] { display: block; text-align: center !important; }
+  .mv-scroll-off { overflow: visible !important; }
+
+  /* barra de "Volver al Inicio" más compacta */
+  #spa-subpage-topbar > div { padding-top: 6px !important; padding-bottom: 6px !important; }
+}
