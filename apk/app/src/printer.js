@@ -1,8 +1,10 @@
+import { registerPlugin } from '@capacitor/core';
 import { CapacitorThermalPrinter } from 'capacitor-thermal-printer';
 import {
   SunmiPrinter, BarcodeSymbologyEnum, BarcodeTextPositionEnum,
 } from '@kduma-autoid/capacitor-sunmi-printer';
 import { money } from './util.js';
+import qrcode from 'qrcode-generator';
 
 /** Caracteres por línea según el tipo de impresora. */
 export const WIDTH = { sunmi_bt: 32, sunmi: 32, bt58: 32, bt80: 48 };
@@ -36,19 +38,37 @@ const showNumber = (n) => n.match(/../g).join('-');
 export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   const b = boot.banca;
   const out = [];
-  out.push(line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }));
-  if (b.header2) out.push(line(b.header2, { align: 'center' }));
-  out.push(line(`${b.code} - ${b.name}`, { align: 'center' }));
-  if (b.address) out.push(line(b.address, { align: 'center' }));
-  if (b.phone) out.push(line(`Tel: ${b.phone}`, { align: 'center' }));
-  out.push(line(rule(w)));
-  if (copy) out.push(line('*** COPIA ***', { align: 'center', bold: true }));
-  if (ticket.ticketNo) {
-    out.push(line(cols('Ticket:', String(ticket.ticketNo), w), { bold: true, big: true }));
-    // el serial y el QR solo van en el original: la copia no sirve para cobrar
-    if (!copy && ticket.payCode) out.push(line(cols('Serial:', ticket.payCode, w), { bold: true }));
+  const qr = ticket.ticketNo && ticket.payCode && !copy ? `DOBET:${ticket.ticketNo}:${ticket.payCode.replace('-', '')}` : null;
+  if (qr) {
+    // Original con QR: la cabecera va como imagen, con el texto a la izquierda y el QR a la derecha
+    const left = [{ text: b.header1 || 'DObet', bold: true, big: true }];
+    if (b.header2) left.push({ text: b.header2 });
+    left.push({ text: `${b.code} - ${b.name}` });
+    if (b.address) left.push({ text: b.address });
+    if (b.phone) left.push({ text: `Tel: ${b.phone}` });
+    left.push({ text: `Ticket: ${ticket.ticketNo}`, bold: true, big: true });
+    left.push({ text: `Serial: ${ticket.payCode}`, bold: true });
+    // si la impresora no puede imprimir imagen, estas líneas salen como antes
+    const fallback = [
+      line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }),
+      line(`${b.code} - ${b.name}`, { align: 'center' }),
+      line(rule(w)),
+      line(cols('Ticket:', String(ticket.ticketNo), w), { bold: true, big: true }),
+      line(cols('Serial:', ticket.payCode, w), { bold: true }),
+      { qr },
+    ];
+    out.push({ head: { left, qr }, fallback });
+    out.push(line(rule(w)));
   } else {
-    out.push(line(`Ticket: ${ticket.serial}`, { bold: true }));
+    out.push(line(b.header1 || 'DObet', { align: 'center', bold: true, big: true }));
+    if (b.header2) out.push(line(b.header2, { align: 'center' }));
+    out.push(line(`${b.code} - ${b.name}`, { align: 'center' }));
+    if (b.address) out.push(line(b.address, { align: 'center' }));
+    if (b.phone) out.push(line(`Tel: ${b.phone}`, { align: 'center' }));
+    out.push(line(rule(w)));
+    if (copy) out.push(line('*** COPIA ***', { align: 'center', bold: true }));
+    if (ticket.ticketNo) out.push(line(cols('Ticket:', String(ticket.ticketNo), w), { bold: true, big: true }));
+    else out.push(line(`Ticket: ${ticket.serial}`, { bold: true }));
   }
   out.push(line(`Fecha: ${ticket.printedAt}`));
   out.push(line(`Terminal: ${boot.terminal.terminalNo}  Cajero: ${boot.terminal.cashier}`));
@@ -69,10 +89,7 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   }
   out.push(line(rule(w)));
   out.push(line(cols('TOTAL RD$', money(ticket.total), w), { bold: true, big: true }));
-  if (ticket.ticketNo && ticket.payCode && !copy) {
-    out.push({ qr: `DOBET:${ticket.ticketNo}:${ticket.payCode.replace('-', '')}` });
-    out.push(line('Escanee para pagar', { align: 'center' }));
-  } else if (!ticket.ticketNo) {
+  if (!ticket.ticketNo) {
     out.push({ barcode: ticket.serial });
   }
   out.push(line(rule(w)));
@@ -246,28 +263,112 @@ async function ensureBluetooth(address) {
   if (!dev) throw new Error('No se pudo conectar con la impresora. Verifique que esté encendida.');
 }
 
-async function printBluetooth(lines, { address, cut }) {
-  await ensureBluetooth(address);
-  // Se imprime en orden; el QR o el código de barras van en su sitio. Si el modelo no los soporta, el texto sale igual.
-  let b = CapacitorThermalPrinter.begin();
-  let pending = false;
-  const flush = async () => { if (pending) { await b.clearFormatting().write(); pending = false; } b = CapacitorThermalPrinter.begin(); };
+// La librería arma el texto con comandos propios que algunas impresoras (la Sunmi interna) no entienden:
+// salían "9" al inicio de cada línea, renglones cortados y el QR doble. Por eso armamos nosotros los
+// comandos ESC/POS estándar y se mandan tal cual con raw (como lista de números: en Android 7 no
+// existe el Base64 que usa la librería para el otro formato).
+const ThermalNative = registerPlugin('CapacitorThermalPrinter');
+const ESC = 27; const GS = 29;
+const bytesOf = (str) => { const out = []; for (let i = 0; i < str.length; i++) out.push(str.charCodeAt(i) & 0xff); return out; };
+const ALIGN = { left: 0, center: 1, right: 2 };
+
+function qrBytes(data) {
+  const d = bytesOf(data); const len = d.length + 3;
+  return [
+    GS, 40, 107, 4, 0, 49, 65, 50, 0, // modelo 2
+    GS, 40, 107, 3, 0, 49, 67, 6, // tamaño del punto
+    GS, 40, 107, 3, 0, 49, 69, 49, // corrección de errores M
+    GS, 40, 107, len & 0xff, len >> 8, 49, 80, 48, ...d, // guardar
+    GS, 40, 107, 3, 0, 49, 81, 48, // imprimir (una sola vez)
+  ];
+}
+function barcodeBytes(data) {
+  const d = bytesOf(`{B${data}`);
+  return [GS, 104, 70, GS, 119, 2, GS, 72, 0, GS, 107, 73, d.length, ...d];
+}
+
+// ------------------------------------------------------------------ cabecera con QR (imagen)
+/** Dibuja la cabecera: texto a la izquierda y QR a la derecha. Devuelve un canvas en blanco y negro. */
+export function headCanvas(head, px = 384) {
+  const q = qrcode(0, 'M'); q.addData(head.qr); q.make();
+  const n = q.getModuleCount();
+  const cell = Math.max(3, Math.floor((px === 576 ? 190 : 150) / (n + 2)));
+  const qs = cell * (n + 2);
+  const gap = 10; const lw = px - qs - gap;
+  const rows = head.left.map((r) => ({ ...r, size: r.big ? 30 : 20 }));
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  // achicar la letra de cada renglón hasta que quepa en su columna
+  for (const r of rows) {
+    for (;;) {
+      ctx.font = `${r.bold ? 'bold ' : ''}${r.size}px sans-serif`;
+      if (ctx.measureText(r.text).width <= lw || r.size <= 12) break;
+      r.size -= 1;
+    }
+  }
+  const textH = rows.reduce((h, r) => h + Math.round(r.size * 1.25), 0);
+  c.width = px; c.height = Math.max(textH, qs) + 4;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#000'; ctx.textBaseline = 'top';
+  let y = Math.max(0, Math.floor((c.height - textH) / 2));
+  for (const r of rows) {
+    ctx.font = `${r.bold ? 'bold ' : ''}${r.size}px sans-serif`;
+    ctx.fillText(r.text, 0, y);
+    y += Math.round(r.size * 1.25);
+  }
+  const qx = px - qs; const qy = Math.floor((c.height - qs) / 2);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    if (q.isDark(i, j)) ctx.fillRect(qx + (j + 1) * cell, qy + (i + 1) * cell, cell, cell);
+  }
+  return c;
+}
+
+/** Imagen → comando ESC/POS de imagen (GS v 0). */
+function rasterBytes(c) {
+  const { width: w, height: h } = c;
+  const px = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const bw = Math.ceil(w / 8);
+  const out = [GS, 118, 48, 0, bw & 0xff, bw >> 8, h & 0xff, h >> 8];
+  for (let y = 0; y < h; y++) {
+    for (let x8 = 0; x8 < bw; x8++) {
+      let byte = 0;
+      for (let b = 0; b < 8; b++) {
+        const x = x8 * 8 + b;
+        if (x < w) { const i = (y * w + x) * 4; if (px[i] + px[i + 1] + px[i + 2] < 384) byte |= 0x80 >> b; }
+      }
+      out.push(byte);
+    }
+  }
+  return out;
+}
+
+export function escposBytes(lines, { cut = false, px = 384 } = {}) {
+  const out = [ESC, 64, ESC, 32, 0, ESC, 50]; // iniciar, sin espacio extra entre letras, interlineado normal
   for (const l of lines) {
-    if (l.qr || l.barcode) {
-      await flush();
-      try {
-        let c = CapacitorThermalPrinter.begin().align('center');
-        c = l.qr ? c.qr(l.qr) : c.barcode('CODE128', l.barcode);
-        await c.text('\n').clearFormatting().write();
-      } catch { /* sin soporte: se sigue con el texto */ }
+    if (l.head) {
+      let img = null;
+      try { img = rasterBytes(headCanvas(l.head, px)); } catch { img = null; }
+      if (img) { out.push(ESC, 97, 0, ...img); continue; }
+      out.push(...escposBytes(l.fallback, { px }).slice(7, -11));
       continue;
     }
-    b = b.align(l.align || 'left').bold(!!l.bold).doubleWidth(false).doubleHeight(!!l.big).text(`${ascii(l.text)}\n`);
-    pending = true;
+    if (l.qr || l.barcode) {
+      out.push(ESC, 97, 1, ...(l.qr ? qrBytes(l.qr) : barcodeBytes(l.barcode)), 10);
+      continue;
+    }
+    out.push(ESC, 97, ALIGN[l.align] || 0, ESC, 69, l.bold ? 1 : 0, GS, 33, l.big ? 1 : 0);
+    out.push(...bytesOf(ascii(l.text)), 10);
   }
-  b = b.clearFormatting().text('\n\n\n');
-  if (cut) b = b.cutPaper();
-  await b.write();
+  out.push(ESC, 69, 0, GS, 33, 0, ESC, 97, 0, 10, 10);
+  if (cut) out.push(GS, 86, 66, 0);
+  return out;
+}
+
+async function printBluetooth(lines, { address, cut }) {
+  await ensureBluetooth(address);
+  await ThermalNative.begin();
+  await ThermalNative.raw({ data: escposBytes(lines, { cut, px: cut ? 576 : 384 }) });
+  await ThermalNative.write();
 }
 
 // ------------------------------------------------------------------ Sunmi (impresora interna)
@@ -281,7 +382,19 @@ async function printSunmi(lines) {
   await SunmiPrinter.printerInit().catch(() => {});
   await SunmiPrinter.enterPrinterBuffer({ clean: true });
   try {
-    for (const l of lines) {
+    for (const l0 of lines) {
+      if (l0.head) {
+        let ok = false;
+        try {
+          const b64 = headCanvas(l0.head, 384).toDataURL('image/png').split(',')[1];
+          await SunmiPrinter.setAlignment({ alignment: 'left' });
+          await SunmiPrinter.printBitmap({ bitmap: b64 });
+          await SunmiPrinter.printText({ text: '\n' });
+          ok = true;
+        } catch { ok = false; }
+        if (ok) continue;
+      }
+      for (const l of (l0.head ? l0.fallback : [l0])) {
       if (l.qr) {
         await SunmiPrinter.setAlignment({ alignment: 'center' });
         await SunmiPrinter.printQRCode({ content: l.qr, size: 8, error_correction: 1 });
@@ -301,6 +414,7 @@ async function printSunmi(lines) {
       await SunmiPrinter.setBold({ enable: !!l.bold });
       await SunmiPrinter.setFontSize({ size: l.big ? 30 : 24 });
       await SunmiPrinter.printText({ text: `${ascii(l.text)}\n` });
+      }
     }
     await SunmiPrinter.setBold({ enable: false });
     await SunmiPrinter.setFontSize({ size: 24 });
