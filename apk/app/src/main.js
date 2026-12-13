@@ -77,6 +77,10 @@ function noInternet() {
   closing = true;
   S.screen = 'nonet';
   closeModal();
+  // se cierra la sesión: al volver a abrir hay que entrar con usuario y clave
+  delPref('session').catch(() => {});
+  configureApi({ tok: '' });
+  S.boot = null;
   let n = 5;
   const paint = () => {
     app().innerHTML = `
@@ -86,7 +90,7 @@ function noInternet() {
           <div class="nonet-ico">!</div>
           <h3>No tienes conexión a internet</h3>
           <p>La aplicación se cerrará en <b>${n}</b> segundo${n === 1 ? '' : 's'}.</p>
-          <p class="muted">Conecte el Wi-Fi o los datos y vuelva a abrir DObet.</p>
+          <p class="muted">Conecte el Wi-Fi o los datos, vuelva a abrir DObet y entre con su usuario y clave.</p>
         </div>
       </div>`;
   };
@@ -105,6 +109,9 @@ window.addEventListener('offline', () => {
 /** Error de red (no de lentitud): si el teléfono dice que no hay red, se cierra. */
 function netLost(e) {
   if (e && e.status === 0 && !e.timeout && !navigator.onLine) { noInternet(); return true; }
+  // Wi-Fi conectado pero sin internet: el teléfono dice "en línea". Se vuelve a probar en 10 s;
+  // si el servidor tampoco responde, se cierra (dos fallas seguidas).
+  if (e && e.status === 0) { netFails += 1; if (netFails >= 2) { noInternet(); return true; } setTimeout(heartbeat, 10000); }
   return false;
 }
 
@@ -333,7 +340,7 @@ function renderShell(items) {
     <div class="topbar">
       <div class="brand">DO<b>bet</b></div>
       ${head}
-      <div class="right"><div class="clock mono" id="clock">--:--:--</div>
+      <div class="right">
         <div class="meta"><span class="dot ${S.online ? '' : 'off'}" id="net"></span>${S.online ? 'En línea' : 'Sin red'}</div></div>
     </div>
     <div class="view" id="view"></div>
@@ -686,7 +693,7 @@ async function copyTicket(serial) {
 async function sell(btn) {
   if (!S.cart.length) return toast('El ticket no tiene jugadas', 'bad');
   if (!S.clientRef) S.clientRef = uuid();
-  busy(btn, true, 'Procesando…');
+  busy(btn, true, '…');
   try {
     const plays = S.cart.map(({ lotteryId, lottery2Id, number, amount, type }) => (type === 'super_pale'
       ? { type, lotteryId, lottery2Id, number, amount } : { lotteryId, number, amount }));
@@ -694,14 +701,19 @@ async function sell(btn) {
     S.clientRef = null; S.cart = []; S.lastSerial = ticket.serial;
     KP.mode = null; KP.edit = null; KP.num = ''; KP.f = 'num';
     updateCart();
-    toast(`Ticket ${ticket.serial} vendido`, 'ok');
+    toast(`Ticket ${ticket.ticketNo || ticket.serial} vendido`, 'ok');
+    busy(btn, true, '…');
     await printTicket(ticket, false);
   } catch (e) {
     // Si fue un error de red se conserva clientRef: el reintento no duplica el ticket.
     if (e.status !== 0) S.clientRef = null;
+    if (netLost(e)) return;
     toast(e.message, 'bad');
     if (e.status === 400) loadBoot().then(updateChips).catch(() => {});
+  } finally {
+    // la tecla 🖨 siempre vuelve a quedar lista, se haya impreso o no
     busy(btn, false);
+    btn.textContent = '🖨';
   }
 }
 
