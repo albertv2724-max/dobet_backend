@@ -82,7 +82,7 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   out.push(line(rule(w)));
 
   // Ticket corto: la misma jugada (mismo número y monto) en varias loterías sale UNA vez,
-  // con las abreviaturas de las loterías arriba: "LK - N - LE  c/u x3".
+  // con las abreviaturas de las loterías arriba: "LK - N - LE".
   const abbrOf = lotteryAbbr(boot);
   const same = new Map(); // tipo|número|monto → { p, lots[] }
   const sp = new Map();   // Super Palé: aparte, por su pareja de loterías
@@ -105,7 +105,7 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   }
   for (const { lots, plays } of sets.values()) {
     const head = lots.map(abbrOf).join(' - ');
-    out.push(line(lots.length > 1 ? cols(head, `c/u x${lots.length}`, w) : (plays[0].lottery || head).toUpperCase(), { bold: true }));
+    out.push(line(lots.length > 1 ? head : (plays[0].lottery || head).toUpperCase(), { bold: true }));
     for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
   }
   for (const { name, plays } of sp.values()) {
