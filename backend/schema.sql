@@ -577,3 +577,6 @@ create table if not exists ticket_counters (
   last_no       bigint not null
 );
 create index if not exists tickets_ticket_no on tickets (ticket_no);
+
+-- Seguridad: las sesiones del panel abiertas antes de esta hora ya no sirven (cambio o reinicio de clave)
+alter table admin_users add column if not exists tokens_valid_after timestamptz;

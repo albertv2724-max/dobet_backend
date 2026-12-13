@@ -62,6 +62,18 @@ async function own(kind, rawId, cid, c = { query: q }) {
 /** Igual que own(), pero acepta vacío (devuelve null). */
 const ownOpt = (kind, rawId, cid, c) => (rawId ? own(kind, rawId, cid, c) : null);
 
+// Cambiar mi clave: pide la clave actual; cierra las demás sesiones abiertas
+r.post('/me/password', h(async (req, res) => {
+  const cur = str(req.body.current, 'clave actual', { max: 100 });
+  const next = str(req.body.password, 'clave nueva', { min: 10, max: 100 });
+  if (!/\d/.test(next) || !/[a-zA-Z]/.test(next)) throw bad('La clave nueva debe tener letras y números (mínimo 10)');
+  const a = (await q('select password_hash from admin_users where id = $1', [req.admin.id])).rows[0];
+  if (!(await verify(cur, a.password_hash))) throw forbidden('La clave actual no es correcta');
+  await q('update admin_users set password_hash = $2, tokens_valid_after = now() where id = $1', [req.admin.id, await hash(next)]);
+  await audit(who(req), 'admin.password', {}, undefined, req.cid);
+  res.json({ token: sign({ typ: 'admin', sub: req.admin.id }, '8h') });
+}));
+
 r.get('/me', h(async (req, res) => {
   const k = (await q('select id, slug, name, max_bancas, active from consortiums where id = $1', [req.cid])).rows[0];
   res.json({ username: req.admin.username, isSuper: req.admin.is_super, consortium: k });
@@ -1450,7 +1462,7 @@ const REPORT_COMPUTE = {
 
 /** Reportes genéricos (ver src/reports.js). */
 r.get('/reports/run/:key', h(async (req, res) => {
-  const rep = REPORTS[req.params.key];
+  const rep = Object.hasOwn(REPORTS, req.params.key) ? REPORTS[req.params.key] : null;
   if (!rep) throw notFound('Reporte no encontrado');
   const today = await businessDate();
   const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
@@ -1461,7 +1473,7 @@ r.get('/reports/run/:key', h(async (req, res) => {
   const status = ['valid', 'void', 'paid'].includes(req.query.status) ? req.query.status : null;
   const f = { groupId: opt(req.query.groupId), bancaId: opt(req.query.bancaId), routeId: opt(req.query.routeId) };
   let rows;
-  if (REPORT_COMPUTE[req.params.key]) {
+  if (Object.hasOwn(REPORT_COMPUTE, req.params.key)) {
     rows = await REPORT_COMPUTE[req.params.key]({ cid: req.cid, from, to, today, f, account: req.query.account ? String(req.query.account) : null });
   } else {
     // Multi: el superadministrador ve todos los consorcios (o el que elija); los demás solo el suyo
@@ -2322,7 +2334,7 @@ r.post('/consortiums/:id/admins', requireSuper, h(async (req, res) => {
   const row = (await q(
     `insert into admin_users (username, password_hash, consortium_id) values ($1,$2,$3)
      on conflict (username) do update set password_hash = excluded.password_hash,
-            failed_attempts = 0, locked_until = null
+            failed_attempts = 0, locked_until = null, tokens_valid_after = now()
        where admin_users.consortium_id = excluded.consortium_id and not admin_users.is_super
      returning id`,
     [username, await hash(password), id],
