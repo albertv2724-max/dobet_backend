@@ -232,8 +232,8 @@ async function logout() {
 // =====================================================================  estructura
 function render() {
   if (S.screen === 'pos') renderShell([
-    ['sell', '🎟', 'Vender'], ['tickets', '🧾', 'Tickets'],
-    // la pestaña de recargas solo aparece si el consorcio las tiene activadas
+    ['sell', '🎟', 'Vender'],
+    // Recargas va donde estaba Tickets (Tickets pasó al Menú); solo aparece si el consorcio las tiene activadas
     ...(S.boot?.recharges ? [['recharges', '📱', 'Recargas']] : []),
     ['results', '🎯', 'Resultados'], ['summary', '📊', 'Resumen'], ['menu', '☰', 'Menú'],
   ]);
@@ -601,7 +601,8 @@ async function printTicket(ticket, copy) {
 
 // =====================================================================  TICKETS
 async function viewTickets() {
-  view().innerHTML = `
+  S.inTickets = true;
+  view().innerHTML = `${backBar('Tickets')}
     <div class="card"><h3>Buscar ticket</h3>
       <div class="row"><input id="srch" class="in mono" placeholder="Número de ticket" autocapitalize="off" autocomplete="off">
       <button class="btn" data-act="search">Buscar</button></div></div>
@@ -659,7 +660,8 @@ async function ticketAction(kind, serial, amt) {
   try {
     const r = await post(`/api/pos/tickets/${encodeURIComponent(serial)}/${kind}`);
     toast(kind === 'void' ? 'Ticket anulado' : `Pagado RD$ ${money(r.paid)}`, 'ok');
-    if (S.tab === 'tickets') viewTickets();
+    if (S.tab === 'menu' && S.inTickets && $('#tk-list')) viewTickets();
+    else if (S.tab === 'menu' && $('.backbar h3')?.textContent === 'Ticket Pendiente') viewPending();
   } catch (e) { toast(e.message, 'bad'); }
 }
 
@@ -720,11 +722,12 @@ function summaryPaint() {
 
 // =====================================================================  MENÚ
 const MENU = [
-  ['Manejo de Tickets', [['m-void', 'Anular Ticket'], ['m-pay', 'Pagar Ticket'], ['m-summary', 'Resumen de Ventas'], ['m-pending', 'Ticket Pendiente']]],
+  ['Manejo de Tickets', [['m-tickets', 'Tickets'], ['m-void', 'Anular Ticket'], ['m-pay', 'Pagar Ticket'], ['m-summary', 'Resumen de Ventas'], ['m-pending', 'Ticket Pendiente']]],
   ['Administrativo', [['m-cuadre', 'Entregar Cuadre'], ['m-efectivo', 'Recibir Efectivo'], ['m-gasto', 'Registrar Gasto'], ['m-trans', 'Listado Transacciones']]],
   ['Generales', [['m-msgs', 'Ver Mensajes'], ['m-send', 'Enviar Mensajes'], ['m-exit', 'Salir']]],
 ];
 async function viewMenu() {
+  S.inTickets = false;
   view().innerHTML = `<div class="menu">${MENU.map(([sec, items]) => `<div class="menu-sec">${sec}</div>
     ${items.map(([act, t]) => `<button class="menu-item ${act === 'm-exit' ? 'exit' : ''}" data-act="${act}">${t}
       ${act === 'm-msgs' ? '<span class="badge hidden" id="msg-badge"></span>' : ''}<span class="chev">›</span></button>`).join('')}`).join('')}</div>`;
@@ -776,6 +779,64 @@ async function viewPending() {
       <div class="note">Toque un ticket para pagarlo.</div>`
       : '<div class="empty">No hay premios pendientes de pago</div>';
   } catch (e) { failed(e, 'm-pending'); }
+}
+
+// ---- Entregar Cuadre / Recibir Efectivo / Registrar Gasto
+const MOVE_UI = {
+  cuadre: { title: 'Entregar Cuadre', help: 'Dinero que la banca le entrega al cobrador. Resta del balance de la banca.', btn: '' },
+  efectivo: { title: 'Recibir Efectivo', help: 'Dinero que el cobrador le entrega a la banca. Suma al balance de la banca.', btn: '' },
+  gasto: { title: 'Registrar Gasto', help: 'Gasto pagado con dinero de la banca. Resta del balance.', btn: 'red' },
+};
+const MV = { kind: null, ref: null, pending: null };
+async function viewMove(kind) {
+  const ui = MOVE_UI[kind];
+  MV.kind = kind; MV.ref = uuid();
+  view().innerHTML = `${backBar(ui.title)}<div class="card"><div class="empty">Cargando…</div></div>`;
+  view().querySelector('.card').innerHTML = `<div class="note" style="margin-top:0">${ui.help}</div>
+    ${kind === 'gasto' ? '<label class="f">Concepto</label><input id="mv-note" class="in" style="width:100%" maxlength="200" placeholder="Ej. Luz, agua, papel" autocomplete="off">' : ''}
+    <label class="f">Monto</label><input id="mv-amt" class="in big" style="width:100%" inputmode="decimal" placeholder="0.00" autocomplete="off">
+    ${kind !== 'gasto' ? '<label class="f">Nota (opcional)</label><input id="mv-note" class="in" style="width:100%" maxlength="200" autocomplete="off">' : ''}
+    <button class="btn block ${ui.btn}" data-act="mv-save" style="margin-top:14px">${kind === 'efectivo' ? 'Recibir' : 'Guardar'}</button>`;
+}
+async function moveSave(btn) {
+  const ui = MOVE_UI[MV.kind];
+  const amount = Number(($('#mv-amt').value || '').replace(/,/g, ''));
+  if (!(amount >= 1)) return toast('Escriba un monto válido', 'bad');
+  const note = ($('#mv-note')?.value || '').trim();
+  if (MV.kind === 'gasto' && !note) return toast('Escriba el concepto del gasto', 'bad');
+  {
+    // Recibir Efectivo y Registrar Gasto: solo con el token del mensajero
+    openModal(`<h2>Token del mensajero</h2>
+      <p class="muted">${MV.kind === 'gasto' ? 'Gasto' : 'Recibir'} RD$ ${money(amount)}${note ? ` · ${esc(note)}` : ''}</p>
+      <input id="mv-token" class="in big mono" style="width:100%" type="password" inputmode="numeric" autocomplete="off" placeholder="Token">
+      <div class="row" style="gap:8px;margin-top:12px">
+        <button class="btn gray grow" data-act="close-modal">Cancelar</button>
+        <button class="btn grow" data-act="mv-token-go">Guardar</button></div>`, (sh) => {
+      const inp = sh.querySelector('#mv-token');
+      inp.focus();
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') moveSend(sh.querySelector('[data-act="mv-token-go"]')); });
+    });
+    MV.pending = { amount, note };
+    return;
+  }
+}
+async function moveSend(btn) {
+  const ui = MOVE_UI[MV.kind];
+  const { amount, note } = MV.pending;
+  const token = ($('#mv-token')?.value || '').trim();
+  if (!token) return toast('Escriba el token del mensajero', 'bad');
+  busy(btn, true, 'Guardando…');
+  try {
+    const { move } = await post('/api/pos/moves', { kind: MV.kind, amount, note, token, clientRef: MV.ref });
+    closeModal();
+    MV.ref = uuid();
+    toast(`${ui.title}: RD$ ${money(move.amount)}${move.collector ? ` · ${move.collector}` : ''}`, 'ok');
+    try { const s = printerSettings(); await printLines(moveReceipt(move, S.boot, WIDTH[s.type]), s); } catch (e) { toast(`Guardado, pero no se pudo imprimir: ${e.message || e}`, 'bad'); }
+    viewTransactions();
+  } catch (e) {
+    toast(e.message, 'bad'); busy(btn, false);
+    const inp = $('#mv-token'); if (inp) { inp.value = ''; inp.focus(); }
+  }
 }
 
 // ---- Entregar Cuadre: Monto en Caja = Balance Anterior; se guarda solo con el token del mensajero
@@ -1087,6 +1148,7 @@ const actions = {
   pay: (el) => { closeModal(); ticketAction('pay', el.dataset.serial, el.dataset.amt); },
   'sum-run': () => summaryRun(),
   'm-back': () => viewMenu(),
+  'm-tickets': () => viewTickets(),
   'm-void': () => serialModal('void'),
   'm-pay': () => serialModal('pay'),
   'm-find': () => findSerial(),
@@ -1099,6 +1161,7 @@ const actions = {
   'm-efectivo': () => viewMove('efectivo'),
   'm-gasto': () => viewMove('gasto'),
   'mv-save': (el) => moveSave(el),
+  'mv-token-go': (el) => moveSend(el),
   'm-trans': () => viewTransactions(),
   'm-msgs': () => viewMessages(),
   'm-send': () => viewSendMessage(),
