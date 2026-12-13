@@ -565,3 +565,15 @@ create table if not exists pos_message_reads (
   read_at     timestamptz not null default now(),
   primary key (message_id, banca_id)
 );
+-- =====================================================================
+-- TICKET: número (desde 1000, uno solo para todo el consorcio) y serial
+-- (6 números + 3 letras). Para pagar o anular hacen falta los dos; el QR los lleva.
+-- La copia (reimpresión) no lleva el serial.
+-- =====================================================================
+alter table tickets add column if not exists ticket_no bigint;
+alter table tickets add column if not exists pay_code  text;
+create table if not exists ticket_counters (
+  consortium_id int primary key references consortiums(id),
+  last_no       bigint not null
+);
+create index if not exists tickets_ticket_no on tickets (ticket_no);

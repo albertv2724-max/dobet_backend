@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
@@ -172,7 +173,7 @@ r.post('/ping', requireTerminal, h(async (req, res) => {
 
 // ---------------------------------------------------------------- tickets
 const TICKET_SELECT = `
-  select t.serial, t.status, t.total, t.prize_total as "prizeTotal", t.business_date as "businessDate",
+  select t.serial, t.ticket_no as "ticketNo", t.status, t.total, t.prize_total as "prizeTotal", t.business_date as "businessDate",
          to_char(t.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "printedAt",
          (select coalesce(bool_and(p.settled), false) from ticket_plays p where p.ticket_id = t.id) as "allSettled",
          (select json_agg(json_build_object(
@@ -295,7 +296,11 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
       const dup = (await c.query(
         `${TICKET_SELECT} where t.terminal_id = $1 and t.client_ref = $2`, [t.id, clientRef],
       )).rows[0];
-      if (dup) return { ...dup, duplicate: true };
+      if (dup) {
+        // el mismo teléfono reintentó la venta: se le devuelve el serial para que pueda imprimir el original
+        const pc = (await c.query('select pay_code from tickets where serial = $1', [dup.serial])).rows[0]?.pay_code;
+        return { ...dup, payCode: pc ? fmtPayCode(pc) : null, duplicate: true };
+      }
     }
 
     // Serializa las ventas de la banca para controlar el límite diario sin condiciones de carrera
@@ -340,11 +345,18 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
 
     const seq = (await c.query("select nextval('ticket_seq') as n")).rows[0].n;
     const serial = `${t.banca_code}${String(seq).padStart(7, '0')}-${randomDigits(4)}`;
+    // número de ticket (desde 1000, uno solo para el consorcio) y serial secreto para pagar/anular
+    const ticketNo = (await c.query(
+      `insert into ticket_counters (consortium_id, last_no) values ($1, 1000)
+       on conflict (consortium_id) do update set last_no = ticket_counters.last_no + 1 returning last_no`,
+      [t.consortium_id],
+    )).rows[0].last_no;
+    const payCode = newPayCode();
 
     const ins = (await c.query(
-      `insert into tickets (serial, business_date, terminal_id, banca_id, total, client_ref)
-       values ($1,$2,$3,$4,$5,$6) returning id`,
-      [serial, date, t.id, t.banca_id, total, clientRef],
+      `insert into tickets (serial, business_date, terminal_id, banca_id, total, client_ref, ticket_no, pay_code)
+       values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
+      [serial, date, t.id, t.banca_id, total, clientRef, ticketNo, payCode],
     )).rows[0];
 
     await c.query(
@@ -354,7 +366,7 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
       [ins.id, plays.map((p) => p.lotteryId), plays.map((p) => p.number), plays.map((p) => p.type), plays.map((p) => p.amount)],
     );
 
-    return (await c.query(`${TICKET_SELECT} where t.id = $1`, [ins.id])).rows[0];
+    return { ...(await c.query(`${TICKET_SELECT} where t.id = $1`, [ins.id])).rows[0], payCode: fmtPayCode(payCode) };
   });
 
   res.status(result.duplicate ? 200 : 201).json({ ticket: result });
@@ -369,9 +381,41 @@ r.get('/tickets', requireTerminal, h(async (req, res) => {
   res.json({ date, tickets: rows });
 }));
 
+// Serial del ticket: 6 números + 3 letras (sin I ni O para no confundir con 1 y 0)
+const PAY_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+function newPayCode() {
+  const b = crypto.randomBytes(9);
+  let s = '';
+  for (let i = 0; i < 6; i++) s += String(b[i] % 10);
+  for (let i = 6; i < 9; i++) s += PAY_LETTERS[b[i] % PAY_LETTERS.length];
+  return s;
+}
+const fmtPayCode = (c) => `${c.slice(0, 6)}-${c.slice(6)}`;
+const normPayCode = (v) => String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+
+// 5 intentos malos de ticket/serial bloquean esa terminal 15 minutos
+const PAY_FAILS = new Map();
+function payGuard(tid) {
+  const f = PAY_FAILS.get(tid);
+  if (f && f.until > Date.now()) throw forbidden('Demasiados intentos. Espere 15 minutos.');
+}
+function payFail(tid) {
+  const f = PAY_FAILS.get(tid) || { n: 0, until: 0 };
+  f.n += 1;
+  if (f.n >= 5) { f.until = Date.now() + 15 * 60 * 1000; f.n = 0; }
+  PAY_FAILS.set(tid, f);
+}
+/** Para pagar o anular: el ticket nuevo exige su serial; los viejos (sin serial) siguen como antes. */
+function checkPayCode(t, tk, given) {
+  if (!tk.pay_code) return;
+  payGuard(t.id);
+  if (normPayCode(given) !== tk.pay_code) { payFail(t.id); throw forbidden('Serial incorrecto'); }
+  PAY_FAILS.delete(t.id);
+}
+
 async function findScopedTicket(c, terminal, serial, lock = false) {
   const row = (await c.query(
-    `select t.id, t.status, t.prize_total, t.business_date, t.created_at, t.banca_id, t.total, b.group_id
+    `select t.id, t.status, t.prize_total, t.business_date, t.created_at, t.banca_id, t.total, b.group_id, t.pay_code
        from tickets t join bancas b on b.id = t.banca_id
       where t.serial = $1 ${lock ? 'for update of t' : ''}`,
     [serial],
@@ -384,8 +428,36 @@ async function findScopedTicket(c, terminal, serial, lock = false) {
   return row;
 }
 
+// Pagar / Anular: buscar por número de ticket + serial (o el texto del QR: DOBET:1048:482915KXT)
+r.post('/tickets/find', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  let no = req.body.ticketNo; let code = req.body.payCode;
+  const qr = String(req.body.qr || '').trim().toUpperCase().match(/^DOBET:(\d{1,12}):([0-9A-Z-]{9,10})$/);
+  if (qr) { no = qr[1]; code = qr[2]; }
+  const ticketNo = Number(String(no || '').replace(/\D/g, ''));
+  if (!Number.isInteger(ticketNo) || ticketNo < 1000) throw bad('Escriba el número del ticket');
+  if (normPayCode(code).length !== 9) throw bad('Escriba el serial (6 números y 3 letras)');
+  payGuard(t.id);
+  const row = (await q(
+    `select t.serial, t.pay_code from tickets t join bancas b on b.id = t.banca_id
+      where t.ticket_no = $1 and b.consortium_id = $2`, [ticketNo, t.consortium_id],
+  )).rows[0];
+  if (!row || row.pay_code !== normPayCode(code)) { payFail(t.id); throw forbidden('Ticket o serial incorrecto'); }
+  PAY_FAILS.delete(t.id);
+  await findScopedTicket({ query: q }, t, row.serial);
+  const ticket = (await q(`${TICKET_SELECT} where t.serial = $1`, [row.serial])).rows[0];
+  res.json({ ticket: { ...ticket, payCode: fmtPayCode(row.pay_code) } });
+}));
+
 r.get('/tickets/:serial', requireTerminal, h(async (req, res) => {
-  const serial = str(req.params.serial, 'ticket', { max: 40 });
+  let serial = str(req.params.serial, 'ticket', { max: 40 });
+  if (/^\d{4,12}$/.test(serial)) {
+    // buscar por número de ticket (1048)
+    const r0 = (await q(`select t.serial from tickets t join bancas b on b.id = t.banca_id where t.ticket_no = $1 and b.consortium_id = $2`,
+      [Number(serial), req.terminal.consortium_id])).rows[0];
+    if (!r0) throw notFound('Ticket no encontrado');
+    serial = r0.serial;
+  }
   await findScopedTicket({ query: q }, req.terminal, serial);
   const row = (await q(`${TICKET_SELECT} where t.serial = $1`, [serial])).rows[0];
   res.json({ ticket: row });
@@ -398,6 +470,7 @@ r.post('/tickets/:serial/void', requireTerminal, h(async (req, res) => {
 
   await tx(async (c) => {
     const tk = await findScopedTicket(c, t, serial, true);
+    checkPayCode(t, tk, req.body.payCode);
     if (tk.banca_id !== t.banca_id) throw forbidden('Solo puede anular tickets de su banca');
     if (tk.status !== 'valid') throw bad(`El ticket está ${tk.status === 'paid' ? 'pagado' : 'anulado'}`);
 
@@ -428,6 +501,7 @@ r.post('/tickets/:serial/pay', requireTerminal, h(async (req, res) => {
 
   const out = await tx(async (c) => {
     const tk = await findScopedTicket(c, t, serial, true);
+    checkPayCode(t, tk, req.body.payCode);
     if (tk.status === 'void') throw bad('El ticket está anulado');
     if (tk.status === 'paid') throw bad('El ticket ya fue pagado');
 
@@ -541,7 +615,7 @@ r.get('/summary', requireTerminal, h(async (req, res) => {
 // Ticket Pendiente = ganadores de la banca que todavía no se han pagado
 r.get('/tickets-pending', requireTerminal, h(async (req, res) => {
   const rows = (await q(
-    `select t.serial, t.total, t.prize_total as prize, t.business_date as "businessDate",
+    `select t.serial, t.ticket_no as "ticketNo", t.total, t.prize_total as prize, t.business_date as "businessDate",
             to_char(t.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "printedAt"
        from tickets t
       where t.banca_id = $1 and t.status = 'valid' and t.prize_total > 0

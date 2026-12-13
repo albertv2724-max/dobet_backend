@@ -192,3 +192,9 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .cuadre .kv.diff span { color: var(--blue); font-weight: 700; }
 .cuadre h3.bar { background: var(--blue); color: #fff; margin: -12px -12px 6px; padding: 10px 12px; border-radius: 13px 13px 0 0; }
 .btn[disabled] { opacity: .45; }
+
+/* ---------- ticket / serial ---------- */
+.kvbox { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.kvbox div { background: #e6ecf8; border-radius: 10px; padding: 8px 10px; }
+.kvbox span { display: block; font-size: 12px; color: var(--muted); }
+.kvbox b { font-size: 20px; color: var(--blue-dark); }

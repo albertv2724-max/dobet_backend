@@ -132,6 +132,7 @@ test('POS: venta de tickets y validaciones', async () => {
   assert.equal(t1.ticket.total, 20);
   assert.match(t1.ticket.serial, /^001\d{7}-\d{4}$/);
   S.serial1 = t1.ticket.serial;
+  S.code1 = t1.ticket.payCode;
 
   // reintento con la misma referencia no duplica
   const dup = await api('POST', '/api/pos/tickets', { token: S.pos, body: { clientRef: 'ref-1', plays: [{ lotteryId: 'abierta', number: '11', amount: 1 }] } });
@@ -150,9 +151,9 @@ test('POS: venta de tickets y validaciones', async () => {
 test('anulación y premios', async () => {
   const t2 = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'otra', number: '99', amount: 50 }] } });
   assert.equal(t2.status, 201);
-  const v = await api('POST', `/api/pos/tickets/${t2.ticket.serial}/void`, { token: S.pos });
+  const v = await api('POST', `/api/pos/tickets/${t2.ticket.serial}/void`, { token: S.pos, body: { payCode: t2.ticket.payCode } });
   assert.equal(v.status, 200);
-  const v2 = await api('POST', `/api/pos/tickets/${t2.ticket.serial}/void`, { token: S.pos });
+  const v2 = await api('POST', `/api/pos/tickets/${t2.ticket.serial}/void`, { token: S.pos, body: { payCode: t2.ticket.payCode } });
   assert.equal(v2.status, 400);
 
   const today = (await api('GET', '/api/pos/bootstrap', { token: S.pos })).businessDate;
@@ -168,11 +169,11 @@ test('anulación y premios', async () => {
   assert.equal(tk.prizeTotal, 600 + 5000 + 20000);
   assert.equal(tk.allSettled, false); // falta la lotería "otra"
 
-  const antes = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos });
+  const antes = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos, body: { payCode: S.code1 } });
   assert.equal(antes.status, 400);
 
   // ya hay resultados publicados: el ticket no se puede anular
-  const noVoid = await api('POST', `/api/pos/tickets/${S.serial1}/void`, { token: S.pos });
+  const noVoid = await api('POST', `/api/pos/tickets/${S.serial1}/void`, { token: S.pos, body: { payCode: S.code1 } });
   assert.equal(noVoid.status, 400);
 
   const r2 = await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'otra', b1: '01', b2: '02', b3: '03' } });
@@ -180,10 +181,10 @@ test('anulación y premios', async () => {
   tk = (await api('GET', `/api/pos/tickets/${S.serial1}`, { token: S.pos })).ticket;
   assert.equal(tk.allSettled, true);
 
-  const pago = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos });
+  const pago = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos, body: { payCode: S.code1 } });
   assert.equal(pago.status, 200);
   assert.equal(pago.paid, 25600);
-  const pago2 = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos });
+  const pago2 = await api('POST', `/api/pos/tickets/${S.serial1}/pay`, { token: S.pos, body: { payCode: S.code1 } });
   assert.equal(pago2.status, 400);
 
   // con tickets pagados no se puede alterar el resultado
@@ -386,7 +387,6 @@ test('manejo de ticket: búsqueda por número', async () => {
   assert.equal(t.ticket.verdict, 'pagado');
   assert.ok(t.plays.length >= 1);
   assert.equal((await api('GET', '/api/admin/tickets/0000000-0000', { token: S.admin })).status, 404);
-  // otro consorcio no lo encuentra
   await api('PUT', `/api/admin/consortiums/${S.kB}`, { token: S.admin, body: { active: true } });
   assert.equal((await api('GET', `/api/admin/tickets/${S.serial1}`, { token: S.adminB })).status, 404);
 });
@@ -771,7 +771,7 @@ test('monitorear balance: custodios, sucursales, cajas, empleados, riferos y cua
   assert.equal(br.rows[0].showPending, true);
   assert.equal(br.rows[0].pendingSales, premio);
   assert.equal(br.rows[0].balance, 10);
-  const pay = await api('POST', `/api/pos/tickets/${win.ticket.serial}/pay`, { token: pos });
+  const pay = await api('POST', `/api/pos/tickets/${win.ticket.serial}/pay`, { token: pos, body: { payCode: win.ticket.payCode } });
   assert.equal(pay.status, 200);
   br = await api('GET', `/api/admin/balance/branches?date=${today}&bancaId=${nb.banca.id}`, { token: S.admin });
   assert.equal(br.rows[0].pendingSales, 0);
@@ -1398,4 +1398,42 @@ test('POS Entregar Cuadre: Monto en Caja = Balance Anterior y se guarda con el t
   const blocked = await api('POST', '/api/pos/moves', { token: tok, body: { kind: 'cuadre', amount: 10, token: '78012' } });
   assert.equal(blocked.status, 403);
   assert.match(blocked.body.error, /intentos/);
+});
+
+test('Ticket: número desde 1000, serial de 6 números y 3 letras; pagar y anular piden los dos', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Serial' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '955', name: 'Banca Serial', groupId: g.group.id } });
+  await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-serial-1') } });
+  const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-serial-1' } })).token;
+  await pool.query(`insert into lotteries (id, name, close_time, sort)
+    values ('ser-lot', 'Serial Lot', ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::time, 90) on conflict do nothing`);
+  const sell = () => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'ser-lot', number: '27', amount: 5 }] } });
+  const a = await sell(); const b = await sell();
+  assert.equal(a.status, 201);
+  assert.ok(Number(a.ticket.ticketNo) >= 1000);
+  assert.equal(Number(b.ticket.ticketNo), Number(a.ticket.ticketNo) + 1);
+  assert.match(a.ticket.payCode, /^\d{6}-[A-HJ-NP-Z]{3}$/);
+  // el serial no sale en la lista ni al buscar/reimprimir
+  const list = await api('GET', '/api/pos/tickets', { token: tok });
+  assert.ok(list.tickets.every((x) => x.payCode === undefined));
+  assert.equal((await api('GET', `/api/pos/tickets/${a.ticket.serial}`, { token: tok })).ticket.payCode, undefined);
+
+  // buscar con número + serial (con o sin guion, minúsculas), o con el QR
+  const f1 = await api('POST', '/api/pos/tickets/find', { token: tok, body: { ticketNo: a.ticket.ticketNo, payCode: a.ticket.payCode.replace('-', '').toLowerCase() } });
+  assert.equal(f1.status, 200);
+  assert.equal(f1.ticket.serial, a.ticket.serial);
+  const f2 = await api('POST', '/api/pos/tickets/find', { token: tok, body: { qr: `DOBET:${a.ticket.ticketNo}:${a.ticket.payCode.replace('-', '')}` } });
+  assert.equal(f2.ticket.serial, a.ticket.serial);
+  assert.equal((await api('POST', '/api/pos/tickets/find', { token: tok, body: { ticketNo: a.ticket.ticketNo, payCode: b.ticket.payCode } })).status, 403);
+  // anular sin serial o con serial malo: no; con el serial: sí
+  assert.equal((await api('POST', `/api/pos/tickets/${a.ticket.serial}/void`, { token: tok })).status, 403);
+  assert.equal((await api('POST', `/api/pos/tickets/${a.ticket.serial}/void`, { token: tok, body: { payCode: b.ticket.payCode } })).status, 403);
+  const vd = await api('POST', `/api/pos/tickets/${a.ticket.serial}/void`, { token: tok, body: { payCode: a.ticket.payCode } });
+  assert.equal(vd.status, 200, vd.body.error);
+  // 5 intentos malos bloquean
+  for (let i = 0; i < 5; i++) await api('POST', '/api/pos/tickets/find', { token: tok, body: { ticketNo: b.ticket.ticketNo, payCode: '000000AAA' } });
+  const blk = await api('POST', '/api/pos/tickets/find', { token: tok, body: { ticketNo: b.ticket.ticketNo, payCode: b.ticket.payCode } });
+  assert.equal(blk.status, 403);
+  assert.match(blk.body.error, /intentos/);
 });

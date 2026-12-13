@@ -1,3 +1,4 @@
+import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import {
   $, esc, money, uuid, toast, openModal, closeModal, confirmModal, busy, drParts, fmt12,
 } from './util.js';
@@ -595,7 +596,14 @@ async function printTicket(ticket, copy) {
     await printLines(ticketReceipt(ticket, S.boot, WIDTH[s.type], { copy }), s);
   } catch (e) {
     toast(`No se pudo imprimir: ${e.message || e}`, 'bad');
-    showTicket(ticket.serial);
+    if (!copy && ticket.payCode) {
+      // no salió el original: se muestran el número y el serial para no perderlos
+      openModal(`<h2>No se pudo imprimir</h2><p class="muted">Anote estos datos o vuelva a imprimir cuando la impresora esté lista.</p>
+        <div class="kvbox"><div><span>Ticket</span><b class="mono">${esc(ticket.ticketNo)}</b></div><div><span>Serial</span><b class="mono">${esc(ticket.payCode)}</b></div></div>
+        <div class="row" style="gap:8px;margin-top:12px"><button class="btn gray grow" data-act="close-modal">Cerrar</button>
+        <button class="btn grow" data-act="print-orig">Imprimir de nuevo</button></div>`);
+      S.lastPrinted = ticket;
+    } else showTicket(ticket.serial);
   }
 }
 
@@ -613,7 +621,7 @@ async function viewTickets() {
     if (!box) return;
     box.innerHTML = tickets.length ? `<div class="list">${tickets.map((t) => `
       <div class="item" data-act="open-ticket" data-serial="${esc(t.serial)}" style="cursor:pointer">
-        <div class="grow"><b class="mono" style="font-size:13px">${esc(t.serial)}</b>
+        <div class="grow"><b class="mono" style="font-size:${t.ticketNo ? 16 : 13}px">${t.ticketNo ? `Ticket ${esc(t.ticketNo)}` : esc(t.serial)}</b>
           <div class="muted" style="font-size:12px">${esc(t.printedAt)}</div></div>
         <div class="right"><b>${money(t.total)}</b><br>${statusTag(t)}</div></div>`).join('')}</div>`
       : '<div class="empty">No hay tickets hoy</div>';
@@ -628,15 +636,23 @@ function statusTag(t) {
   return '<span class="tag">Vigente</span>';
 }
 
-async function showTicket(serial) {
-  let t;
-  try { ({ ticket: t } = await get(`/api/pos/tickets/${encodeURIComponent(serial)}`)); }
-  catch (e) { toast(e.message, 'bad'); return; }
+// Detalle del ticket. Desde la lista solo se reimprime; pagar y anular se hacen desde el Menú con Ticket + Serial.
+async function showTicket(serial, found = null) {
+  let t = found;
+  if (!t) {
+    try { ({ ticket: t } = await get(`/api/pos/tickets/${encodeURIComponent(serial)}`)); }
+    catch (e) { toast(e.message, 'bad'); return; }
+  }
   const perms = S.boot.terminal.perms;
-  const canPay = t.status === 'valid' && t.allSettled && t.prizeTotal > 0 && perms.pay;
-  const canVoid = t.status === 'valid' && perms.void;
+  const act = found ? found.action : null;
+  const canPay = act === 'pay' && t.status === 'valid' && t.allSettled && t.prizeTotal > 0 && perms.pay;
+  const canVoid = act === 'void' && t.status === 'valid' && perms.void;
+  let why = '';
+  if (act === 'pay' && !canPay) why = t.status !== 'valid' ? `El ticket está ${t.status === 'paid' ? 'pagado' : 'anulado'}.` : !(t.prizeTotal > 0) ? 'Este ticket no tiene premio.' : !t.allSettled ? 'Faltan resultados de alguna lotería.' : 'Esta terminal no puede pagar.';
+  if (act === 'void' && !canVoid) why = t.status !== 'valid' ? `El ticket está ${t.status === 'paid' ? 'pagado' : 'anulado'}.` : 'Esta terminal no puede anular.';
+  S.found = found;
   openModal(`
-    <h2 class="mono" style="font-size:15px">${esc(t.serial)}</h2>
+    <h2 class="mono" style="font-size:${t.ticketNo ? 20 : 15}px">${t.ticketNo ? `Ticket ${esc(t.ticketNo)}` : esc(t.serial)}</h2>
     <div class="muted" style="margin-bottom:8px">${esc(t.printedAt)} · ${statusTag(t)}</div>
     <table class="t"><thead><tr><th>Lotería</th><th>Jugada</th><th class="right">Monto</th><th class="right">Premio</th></tr></thead><tbody>
     ${t.plays.map((p) => `<tr><td>${esc(p.lottery)}</td><td class="mono">${esc(showNumber(p.number))}<br><span class="muted" style="font-size:11px">${TYPE_LABEL[p.type]}</span></td>
@@ -644,8 +660,9 @@ async function showTicket(serial) {
     </tbody></table>
     <div class="total"><span>Total jugado</span><span>${money(t.total)}</span></div>
     ${t.prizeTotal > 0 ? `<div class="total" style="color:var(--green)"><span>Premio</span><span>${money(t.prizeTotal)}</span></div>` : ''}
+    ${why ? `<div class="note">${esc(why)}</div>` : ''}
     <div class="row" style="margin-top:12px;flex-wrap:wrap">
-      <button class="btn gray grow" data-act="reprint" data-serial="${esc(t.serial)}">Reimprimir</button>
+      ${act ? '' : `<button class="btn gray grow" data-act="reprint" data-serial="${esc(t.serial)}">Reimprimir</button>`}
       ${canVoid ? `<button class="btn red grow" data-act="void" data-serial="${esc(t.serial)}">Anular</button>` : ''}
       ${canPay ? `<button class="btn green grow" data-act="pay" data-serial="${esc(t.serial)}" data-amt="${t.prizeTotal}">Pagar ${money(t.prizeTotal)}</button>` : ''}
     </div>
@@ -653,12 +670,15 @@ async function showTicket(serial) {
 }
 
 async function ticketAction(kind, serial, amt) {
+  const f = S.found && S.found.serial === serial ? S.found : null;
+  const label = f && f.ticketNo ? `Ticket ${f.ticketNo}` : `ticket ${serial}`;
   const ok = kind === 'void'
-    ? await confirmModal('Anular ticket', `¿Anular el ticket ${serial}? Esta acción no se puede deshacer.`, 'Anular')
-    : await confirmModal('Pagar premio', `¿Pagar RD$ ${money(amt)} del ticket ${serial}?`, 'Pagar');
+    ? await confirmModal('Anular ticket', `¿Anular el ${label}? Esta acción no se puede deshacer.`, 'Anular')
+    : await confirmModal('Pagar premio', `¿Pagar RD$ ${money(amt)} del ${label}?`, 'Pagar');
   if (!ok) return;
   try {
-    const r = await post(`/api/pos/tickets/${encodeURIComponent(serial)}/${kind}`);
+    const r = await post(`/api/pos/tickets/${encodeURIComponent(serial)}/${kind}`, { payCode: f ? f.payCode : undefined });
+    S.found = null;
     toast(kind === 'void' ? 'Ticket anulado' : `Pagado RD$ ${money(r.paid)}`, 'ok');
     if (S.tab === 'menu' && S.inTickets && $('#tk-list')) viewTickets();
     else if (S.tab === 'menu' && $('.backbar h3')?.textContent === 'Ticket Pendiente') viewPending();
@@ -741,28 +761,62 @@ function backBar(title) {
   return `<div class="backbar"><button class="btn line sm" data-act="m-back">‹ Menú</button><h3>${esc(title)}</h3></div>`;
 }
 
-// ---- Anular / Pagar: buscar por número de ticket
-function serialModal(kind) {
+// ---- Anular / Pagar: número de ticket + serial, o escanear el QR
+function serialModal(kind, ticketNo = '') {
+  S.findKind = kind;
   openModal(`<h2>${kind === 'void' ? 'Anular Ticket' : 'Pagar Ticket'}</h2>
-    <label class="f">Número del ticket</label>
-    <input id="m-serial" class="in big mono" style="width:100%" inputmode="numeric" autocomplete="off" placeholder="0000000000-0000">
+    <button class="btn line block" data-act="m-scan" style="margin:4px 0 6px">▣ Escanear código QR</button>
+    <div class="muted center" style="font-size:12px">o escriba los datos del ticket</div>
+    <label class="f">Ticket</label>
+    <input id="m-tno" class="in big mono" style="width:100%" inputmode="numeric" autocomplete="off" placeholder="1048" value="${esc(ticketNo)}">
+    <label class="f">Serial</label>
+    <input id="m-code" class="in big mono" style="width:100%" autocomplete="off" autocapitalize="characters" placeholder="482915-KXT" maxlength="10">
     <div class="row" style="gap:8px;margin-top:12px">
       <button class="btn gray grow" data-act="close-modal">Cancelar</button>
       <button class="btn grow ${kind === 'void' ? 'red' : ''}" data-act="m-find">Buscar</button></div>`, (sh) => {
-    const inp = sh.querySelector('#m-serial');
-    inp.focus();
-    inp.addEventListener('input', () => {
-      const d = inp.value.replace(/\D/g, '').slice(0, 14);
-      inp.value = d.length > 10 ? `${d.slice(0, 10)}-${d.slice(10)}` : d;
+    const tno = sh.querySelector('#m-tno'); const code = sh.querySelector('#m-code');
+    (ticketNo ? code : tno).focus();
+    tno.addEventListener('input', () => {
+      // un lector de QR que escribe como teclado: DOBET:1048:482915KXT
+      const m = tno.value.toUpperCase().match(/DOBET:(\d+):([0-9A-Z]{9})/);
+      if (m) { tno.value = m[1]; code.value = `${m[2].slice(0, 6)}-${m[2].slice(6)}`; findSerial(); return; }
+      tno.value = tno.value.replace(/\D/g, '').slice(0, 12);
     });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') findSerial(); });
+    code.addEventListener('input', () => {
+      const v = code.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 9);
+      code.value = v.length > 6 ? `${v.slice(0, 6)}-${v.slice(6)}` : v;
+    });
+    tno.addEventListener('keydown', (e) => { if (e.key === 'Enter') code.focus(); });
+    code.addEventListener('keydown', (e) => { if (e.key === 'Enter') findSerial(); });
   });
 }
-function findSerial() {
-  const v = ($('#m-serial')?.value || '').trim();
-  if (v.replace(/\D/g, '').length < 6) return toast('Escriba el número del ticket', 'bad');
-  closeModal();
-  showTicket(v);
+async function findSerial(qr) {
+  const body = qr ? { qr } : { ticketNo: ($('#m-tno')?.value || '').trim(), payCode: ($('#m-code')?.value || '').trim() };
+  if (!qr && !body.ticketNo) return toast('Escriba el número del ticket', 'bad');
+  if (!qr && body.payCode.replace(/[^0-9A-Z]/gi, '').length !== 9) return toast('Escriba el serial (6 números y 3 letras)', 'bad');
+  try {
+    const { ticket } = await post('/api/pos/tickets/find', body);
+    closeModal();
+    showTicket(ticket.serial, { ...ticket, action: S.findKind });
+  } catch (e) { toast(e.message, 'bad'); }
+}
+async function scanQr() {
+  try {
+    const { available } = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
+    if (!available) {
+      toast('Preparando el lector de QR. Intente de nuevo en un momento.', 'bad');
+      BarcodeScanner.installGoogleBarcodeScannerModule().catch(() => {});
+      return;
+    }
+    const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.QrCode] });
+    const raw = barcodes?.[0]?.rawValue || '';
+    if (!raw) return;
+    if (!/^DOBET:\d+:[0-9A-Z]{9}$/i.test(raw.trim())) return toast('Ese QR no es de un ticket DObet', 'bad');
+    findSerial(raw.trim());
+  } catch (e) {
+    if (/cancel/i.test(String(e?.message || e))) return;
+    toast('No se pudo abrir la cámara. Escriba el Ticket y el Serial.', 'bad');
+  }
 }
 
 // ---- Ticket Pendiente: ganadores sin pagar
@@ -772,11 +826,11 @@ async function viewPending() {
     const { tickets } = await get('/api/pos/tickets-pending');
     const tot = tickets.reduce((s, t) => s + t.prize, 0);
     view().querySelector('.card').innerHTML = tickets.length ? `<div class="list">${tickets.map((t) => `
-      <div class="item" data-act="open-ticket" data-serial="${esc(t.serial)}" style="cursor:pointer">
-        <div class="grow"><b class="mono" style="font-size:13px">${esc(t.serial)}</b><div class="muted" style="font-size:12px">${esc(t.printedAt)}</div></div>
+      <div class="item" data-act="${t.ticketNo ? 'pend-pay' : 'open-ticket'}" data-no="${esc(t.ticketNo || '')}" data-serial="${esc(t.serial)}" style="cursor:pointer">
+        <div class="grow"><b class="mono" style="font-size:${t.ticketNo ? 16 : 13}px">${t.ticketNo ? `Ticket ${esc(t.ticketNo)}` : esc(t.serial)}</b><div class="muted" style="font-size:12px">${esc(t.printedAt)}</div></div>
         <div class="right"><b>${money(t.prize)}</b><div class="muted" style="font-size:11px">premio</div></div></div>`).join('')}</div>
       <div class="total"><span>${tickets.length} pendiente${tickets.length === 1 ? '' : 's'}</span><span>${money(tot)}</span></div>
-      <div class="note">Toque un ticket para pagarlo.</div>`
+      <div class="note">Toque un ticket para pagarlo: le pedirá el Serial del ticket.</div>`
       : '<div class="empty">No hay premios pendientes de pago</div>';
   } catch (e) { failed(e, 'm-pending'); }
 }
@@ -1152,6 +1206,9 @@ const actions = {
   'm-void': () => serialModal('void'),
   'm-pay': () => serialModal('pay'),
   'm-find': () => findSerial(),
+  'm-scan': () => scanQr(),
+  'print-orig': () => { closeModal(); if (S.lastPrinted) printTicket(S.lastPrinted, false); },
+  'pend-pay': (el) => serialModal('pay', el.dataset.no),
   'm-summary': () => setTab('summary'),
   'm-pending': () => viewPending(),
   'm-cuadre': () => viewCuadre(),
