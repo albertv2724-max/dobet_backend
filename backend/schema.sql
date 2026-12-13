@@ -599,3 +599,19 @@ create index if not exists admin_login_codes_admin on admin_login_codes (admin_i
 
 -- Seguridad: las sesiones del panel abiertas antes de esta hora ya no sirven (cambio o reinicio de clave)
 alter table admin_users add column if not exists tokens_valid_after timestamptz;
+-- =====================================================================
+-- SUPER PALÉ: un palé (2 números) en DOS loterías. Gana si cada número sale en
+-- PRIMERA en una de las dos loterías (sin importar el orden).
+-- lottery_id = primera lotería, lottery2_id = segunda. Paga lo que diga Pagos → Super Palé.
+-- =====================================================================
+alter table ticket_plays add column if not exists lottery2_id text references lotteries(id);
+do $$ begin
+  alter table ticket_plays drop constraint if exists ticket_plays_play_type_check;
+  alter table ticket_plays add constraint ticket_plays_play_type_check
+    check (play_type in ('quiniela','pale','super_pale','tripleta'));
+exception when others then null; end $$;
+do $$ begin
+  alter table ticket_plays add constraint ticket_plays_super_pale_check
+    check ((play_type = 'super_pale') = (lottery2_id is not null));
+exception when duplicate_object then null; end $$;
+create index if not exists plays_lottery2 on ticket_plays (lottery2_id) where lottery2_id is not null;

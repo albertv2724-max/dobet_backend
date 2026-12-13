@@ -10,7 +10,7 @@ export async function saveResultFor(cid, actor, date, lotteryId, b1, b2, b3, ext
     if (!lot) throw notFound('Lotería no encontrada');
     const paid = (await c.query(
       `select 1 from tickets t join ticket_plays p on p.ticket_id = t.id join bancas b on b.id = t.banca_id
-        where t.business_date = $1 and p.lottery_id = $2 and t.status = 'paid' and b.consortium_id = $3 limit 1`,
+        where t.business_date = $1 and (p.lottery_id = $2 or p.lottery2_id = $2) and t.status = 'paid' and b.consortium_id = $3 limit 1`,
       [date, lotteryId, cid],
     )).rows[0];
     if (paid) throw bad('Ya hay tickets pagados con esta lotería: no se puede modificar el resultado');

@@ -78,11 +78,12 @@ export async function settleLottery(client, consortiumId, date, lotteryId) {
        left join payout_values pt on pt.profile_id = coalesce(b.payout_profile_id, g.payout_profile_id)
                                  and pt.lottery_id = p.lottery_id and pt.play_type = 'tripleta'
       where t.business_date = $1 and p.lottery_id = $2 and t.status in ('valid','paid')
-        and b.consortium_id = $3`,
+        and b.consortium_id = $3 and p.play_type <> 'super_pale'`,
     [date, lotteryId, consortiumId],
   )).rows;
 
-  if (!plays.length) return { plays: 0, winners: 0 };
+  const sp = await settleSuperPale(client, consortiumId, date, lotteryId);
+  if (!plays.length) return { plays: sp.plays, winners: sp.winners };
 
   const ids = [];
   const prizes = [];
@@ -101,6 +102,61 @@ export async function settleLottery(client, consortiumId, date, lotteryId) {
        from unnest($1::bigint[], $2::numeric[]) as v(id, prize)
       where p.id = v.id`,
     [ids, prizes, complete],
+  );
+  await client.query(
+    `update tickets t set prize_total = s.total
+       from (select ticket_id, coalesce(sum(prize),0) as total
+               from ticket_plays where ticket_id = any($1::bigint[]) group by ticket_id) s
+      where t.id = s.ticket_id`,
+    [[...ticketIds]],
+  );
+  return { plays: plays.length + sp.plays, winners: winners + sp.winners };
+}
+
+/**
+ * Super Palé: gana si los dos números salen en PRIMERA, uno en cada lotería (en cualquier orden).
+ * Se liquida cuando las dos loterías tienen su resultado completo.
+ */
+export function superPaleWins(number, resA, resB) {
+  const a = number.slice(0, 2); const b = number.slice(2, 4);
+  if (!resA?.b1 || !resB?.b1 || a === b) return false;
+  return (a === resA.b1 && b === resB.b1) || (b === resA.b1 && a === resB.b1);
+}
+
+async function settleSuperPale(client, consortiumId, date, lotteryId) {
+  const plays = (await client.query(
+    `select p.id, p.ticket_id, p.number, p.amount, p.lottery_id, p.lottery2_id,
+            (select min(v.v1) from payout_values v
+              where v.profile_id = coalesce(b.payout_profile_id, g.payout_profile_id) and v.play_type = 'super_pale'
+                and v.lottery_id in (p.lottery_id, p.lottery2_id) and v.v1 > 0) as pay
+       from ticket_plays p
+       join tickets t on t.id = p.ticket_id
+       join bancas b  on b.id = t.banca_id
+       join groups g  on g.id = b.group_id
+      where t.business_date = $1 and p.play_type = 'super_pale' and (p.lottery_id = $2 or p.lottery2_id = $2)
+        and t.status in ('valid','paid') and b.consortium_id = $3`,
+    [date, lotteryId, consortiumId],
+  )).rows;
+  if (!plays.length) return { plays: 0, winners: 0 };
+  const lots = [...new Set(plays.flatMap((p) => [p.lottery_id, p.lottery2_id]))];
+  const res = new Map((await client.query(
+    `select lottery_id, b1, b2, b3 from daily_results
+      where consortium_id = $1 and business_date = $2 and lottery_id = any($3::text[])`, [consortiumId, date, lots],
+  )).rows.filter((r) => r.b1 && r.b2 && r.b3).map((r) => [r.lottery_id, r]));
+  const ids = []; const prizes = []; const done = []; const ticketIds = new Set();
+  let winners = 0;
+  for (const p of plays) {
+    const ra = res.get(p.lottery_id); const rb = res.get(p.lottery2_id);
+    const complete = !!(ra && rb);
+    const prize = complete && superPaleWins(p.number, ra, rb) ? Math.round(Number(p.amount) * Number(p.pay || 0) * 100) / 100 : 0;
+    ids.push(p.id); prizes.push(prize); done.push(complete); ticketIds.add(p.ticket_id);
+    if (prize > 0) winners++;
+  }
+  await client.query(
+    `update ticket_plays p set prize = v.prize, settled = v.done
+       from unnest($1::bigint[], $2::numeric[], $3::boolean[]) as v(id, prize, done)
+      where p.id = v.id`,
+    [ids, prizes, done],
   );
   await client.query(
     `update tickets t set prize_total = s.total
