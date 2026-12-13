@@ -7,7 +7,7 @@ import {
   getPref, setPref, delPref, getDeviceId, configureApi, get, post,
 } from './api.js';
 import {
-  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, cuadreReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth,
+  WIDTH, PRINTER_LABELS, ticketReceipt, summaryReceipt, moveReceipt, cuadreReceipt, SUMMARY_SECTIONS, SUMMARY_DEFAULT, testReceipt, rechargeReceipt, printLines, scanBluetooth, connectBluetooth, SUNMI_INNER,
 } from './printer.js';
 
 const VERSION = '1.0.0';
@@ -119,6 +119,16 @@ function gearMenu() {
     <div class="note center" style="margin-top:8px">Versión ${VERSION}</div>`);
 }
 
+/** Parte del modal/ajustes según el tipo de impresora elegido. */
+function printerPart(eff, p) {
+  if (eff === 'sunmi_bt') return `<div class="note">Usa la impresora interna del equipo por Bluetooth (InnerPrinter). No hay que enlazar nada: solo tenga el Bluetooth encendido.</div>`;
+  if (eff === 'sunmi') return `<div class="note">Si la prueba no imprime, elija "Sunmi integrada (Bluetooth)".</div>`;
+  return `<label class="f">Impresora Bluetooth</label>
+      <div class="row"><div class="grow"><b>${esc(p.name || p.address || 'Ninguna enlazada')}</b></div>
+      <button class="btn sm" data-act="bt-scan">Buscar</button></div>
+      <div class="note">Si no aparece, empareje primero la impresora en el Bluetooth del teléfono.</div>`;
+}
+
 function printerModal() {
   const p = S.cfg.printer;
   const eff = printerSettings().type;
@@ -129,10 +139,7 @@ function printerModal() {
       ${adminType ? `<option value="" ${p.type ? '' : 'selected'}>Según el administrador (${esc(PRINTER_LABELS[adminType])})</option>` : ''}
       ${Object.entries(PRINTER_LABELS).map(([k, v]) => `<option value="${k}" ${(p.type || (!adminType && eff)) === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
     </select>
-    ${eff !== 'sunmi' ? `<label class="f">Impresora Bluetooth</label>
-      <div class="row"><div class="grow"><b>${esc(p.name || p.address || 'Ninguna enlazada')}</b></div>
-      <button class="btn sm" data-act="bt-scan">Enlazar</button></div>
-      <div class="note">Si no aparece, empareje primero la impresora en el Bluetooth del teléfono.</div>` : ''}
+    ${printerPart(eff, p)}
     <button class="btn gray block" data-act="test-print" style="margin-top:12px">Prueba de impresión</button>
     <button class="btn gray block" data-act="close-modal" style="margin-top:8px">Cerrar</button>`, () => {
     $('#pm-type').addEventListener('change', async (e) => {
@@ -1125,7 +1132,6 @@ async function printRecharge(rc) {
 function viewSettings() {
   const p = S.cfg.printer;
   const eff = printerSettings().type;
-  const bt = eff !== 'sunmi';
   view().innerHTML = `
     <div class="card"><h3>Impresora</h3>
       <label class="f">Tipo</label>
@@ -1133,10 +1139,7 @@ function viewSettings() {
         <option value="" ${p.type ? '' : 'selected'}>Según el administrador (${esc(PRINTER_LABELS[S.boot.terminal.printerType])})</option>
         ${Object.entries(PRINTER_LABELS).map(([k, v]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
       </select>
-      ${bt ? `<label class="f">Impresora Bluetooth</label>
-        <div class="row"><div class="grow"><b>${esc(p.name || (p.address ? p.address : 'Ninguna seleccionada'))}</b></div>
-        <button class="btn sm" data-act="bt-scan">Enlazar</button></div>
-        <div class="note">Empareje primero la impresora en los ajustes Bluetooth del teléfono si no aparece.</div>` : ''}
+      ${printerPart(eff, p)}
       <button class="btn gray block" data-act="test-print" style="margin-top:12px">Prueba de impresión</button>
     </div>
     <div class="card"><h3>Terminal</h3>
@@ -1168,17 +1171,19 @@ async function btScan() {
   const paint = () => {
     const box = $('#bt-list');
     if (!box) return;
-    box.innerHTML = devices.length ? devices.map((d) => `
+    const inner = `<div class="item"><div class="grow"><b>${esc(SUNMI_INNER.name)}</b><div class="muted mono" style="font-size:11px">${SUNMI_INNER.address}</div></div>
+      <button class="btn sm" data-act="bt-pick" data-addr="${SUNMI_INNER.address}" data-name="${esc(SUNMI_INNER.name)}">Usar</button></div>`;
+    box.innerHTML = inner + (devices.length ? devices.map((d) => `
       <div class="item"><div class="grow"><b>${esc(d.name || 'Sin nombre')}</b><div class="muted mono" style="font-size:11px">${esc(d.address)}</div></div>
       <button class="btn sm" data-act="bt-pick" data-addr="${esc(d.address)}" data-name="${esc(d.name || '')}">Usar</button></div>`).join('')
-      : '<div class="empty">Buscando impresoras…</div>';
+      : '<div class="empty">Buscando impresoras…</div>');
   };
   openModal(`<h2>Impresoras Bluetooth</h2><div class="list" id="bt-list"></div>
     <button class="btn gray block" data-act="close-modal" style="margin-top:10px">Cerrar</button>`);
   paint();
   try {
     await scanBluetooth((d) => { devices = d; paint(); });
-    if (!devices.length && $('#bt-list')) $('#bt-list').innerHTML = '<div class="empty">No se encontró ninguna. Verifique que esté encendida y emparejada.</div>';
+    if (!devices.length && $('#bt-list')) { paint(); $('#bt-list').lastElementChild.outerHTML = '<div class="empty">No se encontró otra. Verifique que esté encendida y emparejada.</div>'; }
   } catch (e) {
     if ($('#bt-list')) $('#bt-list').innerHTML = `<div class="empty">${esc(e.message || 'No se pudo buscar. Acepte los permisos de Bluetooth.')}</div>`;
   }
