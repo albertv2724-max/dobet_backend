@@ -522,7 +522,7 @@ function lotteryPayload(b, partial = false) {
   const d = {};
   const has = (k) => !partial || b[k] !== undefined;
   if (has('name')) d.name = str(b.name, 'descripción', { max: 60 });
-  if (b.abbr !== undefined) d.abbr = String(b.abbr ?? '').trim().toUpperCase().slice(0, 6);
+  if (b.abbr !== undefined) d.abbr = String(b.abbr ?? '').trim().toUpperCase().slice(0, 10);
   if (b.sort !== undefined) d.sort = num(b.sort, 'prioridad', { min: 0, max: 999 });
   if (b.active !== undefined) d.active = bool(b.active);
   if (b.productUnique !== undefined) {

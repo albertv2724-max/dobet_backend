@@ -425,6 +425,10 @@ test('loterías: formulario, días de juego, producto único y cierre de emergen
   assert.equal(hoyNo.lottery.id, 'real-t');
   assert.equal(hoyNo.lottery.abbr, 'QR');
   assert.equal(hoyNo.lottery.plays_today, false);
+  // Siglas: hasta 10 letras
+  const sig = await api('PUT', '/api/admin/lotteries/real-t', { token: S.admin, body: { abbr: 'nacionalnoche' } });
+  assert.equal(sig.status, 200);
+  assert.equal(sig.lottery.abbr, 'NACIONALNO');
   let boot = await api('GET', '/api/pos/bootstrap', { token: S.pos });
   assert.ok(!boot.lotteries.some((l) => l.id === 'real-t'));
   assert.equal((await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'real-t', number: '12', amount: 5 }] } })).status, 400);
