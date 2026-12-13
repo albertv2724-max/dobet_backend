@@ -5,12 +5,18 @@ import {
 import { money } from './util.js';
 
 /** Caracteres por línea según el tipo de impresora. */
-export const WIDTH = { bt58: 32, bt80: 48, sunmi: 32 };
+export const WIDTH = { sunmi_bt: 32, sunmi: 32, bt58: 32, bt80: 48 };
 export const PRINTER_LABELS = {
+  sunmi_bt: 'Sunmi integrada (Bluetooth)',
+  sunmi: 'Sunmi integrada (servicio)',
   bt58: 'Bluetooth 58 mm',
   bt80: 'Bluetooth 80 mm',
-  sunmi: 'Sunmi (impresora integrada)',
 };
+/** La impresora interna de los Sunmi aparece en el Bluetooth como "InnerPrinter" con esta dirección fija. */
+export const SUNMI_INNER = { address: '00:11:22:33:44:55', name: 'InnerPrinter (Sunmi integrada)' };
+
+// Si la impresora no responde, se avisa en vez de quedarse "Imprimiendo…" para siempre.
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 
 // Las impresoras térmicas suelen imprimir mal las tildes: se normaliza a ASCII.
 const ascii = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '?');
@@ -268,7 +274,8 @@ async function printBluetooth(lines, { address, cut }) {
 let sunmiBound = false;
 async function printSunmi(lines) {
   if (!sunmiBound) {
-    await SunmiPrinter.bindService();
+    await withTimeout(SunmiPrinter.bindService(), 6000,
+      'La impresora Sunmi no respondió. Elija "Sunmi integrada (Bluetooth)" en Tipo.');
     sunmiBound = true;
   }
   await SunmiPrinter.printerInit().catch(() => {});
@@ -304,10 +311,12 @@ async function printSunmi(lines) {
 }
 
 // ------------------------------------------------------------------ API pública
-/** settings: { type: 'bt58'|'bt80'|'sunmi', address?: string } */
+/** settings: { type: 'sunmi_bt'|'sunmi'|'bt58'|'bt80', address?: string } */
 export async function printLines(lines, settings) {
-  if (settings.type === 'sunmi') return printSunmi(lines);
-  return printBluetooth(lines, { address: settings.address, cut: settings.type === 'bt80' });
+  const noAnswer = 'La impresora no respondió. Verifique que esté encendida y con papel.';
+  if (settings.type === 'sunmi') return withTimeout(printSunmi(lines), 20000, noAnswer);
+  if (settings.type === 'sunmi_bt') return withTimeout(printBluetooth(lines, { address: SUNMI_INNER.address, cut: false }), 20000, noAnswer);
+  return withTimeout(printBluetooth(lines, { address: settings.address, cut: settings.type === 'bt80' }), 20000, noAnswer);
 }
 
 export async function scanBluetooth(onDevices, ms = 9000) {
