@@ -10,7 +10,7 @@ import {
 } from './printer.js';
 
 const VERSION = '1.0.0';
-const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta' };
+const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta', super_pale: 'Super Palé' };
 const showNumber = (n) => n.match(/../g).join('-');
 
 // Dirección del servidor fija dentro de la app: nadie la puede cambiar desde el teléfono.
@@ -398,7 +398,7 @@ function kpPanel() {
       const ed = KP.edit && KP.edit.i === i;
       return `<div class="item ${ed ? 'editing' : ''}"><div class="grow">
           <b class="mono" ${ed ? 'data-act="kp-edit-f" data-f="number"' : ''}>${esc(showNumber(ed && KP.edit.f === 'number' ? KP.edit.v : p.number))}</b>
-          <div class="muted" style="font-size:12px" ${ed ? 'data-act="kp-edit-f" data-f="amount"' : ''}>${TYPE_LABEL[p.type]} · ${esc(names[p.lotteryId] || p.lotteryId)} · ${ed ? `editando ${KP.edit.f === 'number' ? 'número' : 'monto'}: <b>${esc(KP.edit.v || '0')}</b>` : money(p.amount)}</div></div>
+          <div class="muted" style="font-size:12px" ${ed ? 'data-act="kp-edit-f" data-f="amount"' : ''}>${TYPE_LABEL[p.type]} · ${esc(names[p.lotteryId] || p.lotteryId)}${p.lottery2Id ? ` + ${esc(names[p.lottery2Id] || p.lottery2Id)}` : ''} · ${ed ? `editando ${KP.edit.f === 'number' ? 'número' : 'monto'}: <b>${esc(KP.edit.v || '0')}</b>` : money(p.amount)}</div></div>
         ${ed ? `<button class="ib blue" data-act="kp-e" aria-label="Guardar">✓</button><button class="ib red-line" data-act="kp-edit-x" aria-label="Cancelar">✕</button>`
           : `<button class="ib blue-line" data-act="kp-edit" data-i="${i}" aria-label="Modificar">✎</button><button class="ib red-line" data-act="rm" data-i="${i}" aria-label="Eliminar">🗑</button>`}</div>`;
     }).join('')}</div><div class="total"><span>Total</span><span>${money(cartTotal())}</span></div>
@@ -467,6 +467,27 @@ function addPlay() {
   kpRender();
 }
 
+// ---- SP: Super Palé. Un palé en las DOS loterías marcadas; gana si cada número sale en primera
+// en una de las dos (en cualquier orden). Con 1 o con 3+ loterías marcadas no se permite.
+function addSuperPale() {
+  if (KP.mode || KP.edit) return;
+  const lots = [...S.sel];
+  if (lots.length !== 2) return toast('Super Palé: marque exactamente 2 loterías', 'bad');
+  if (KP.num.length !== 4) { KP.f = 'num'; kpRender(); return toast('Super Palé: escriba un palé (4 dígitos)', 'bad'); }
+  const amount = Number(KP.amt);
+  const err = validPlay(KP.num, amount);
+  if (err) { if (!(amount >= 1)) { KP.f = 'amt'; kpRender(); } return toast(err, 'bad'); }
+  if (S.cart.length + 1 > 60) return toast('Máximo 60 jugadas por ticket', 'bad');
+  const order = S.boot.lotteries.map((l) => l.id);
+  const [a, b] = lots.sort((x, y) => order.indexOf(x) - order.indexOf(y));
+  S.cart.push({ lotteryId: a, lottery2Id: b, number: KP.num, type: 'super_pale', amount });
+  S.clientRef = null;
+  const names = lotNames();
+  toast(`Super Palé ${showNumber(KP.num)} · ${names[a]} + ${names[b]}`, 'ok');
+  KP.num = ''; KP.f = 'num';
+  kpRender();
+}
+
 // ---- GP / GT: combinan las quinielas que ya están en el ticket
 function combos(arr, k) {
   const out = [];
@@ -506,9 +527,10 @@ function editConfirm() {
   const p = S.cart[KP.edit.i];
   const number = KP.edit.f === 'number' ? KP.edit.v : p.number;
   const amount = KP.edit.f === 'amount' ? Number(KP.edit.v) : p.amount;
+  if (p.type === 'super_pale' && number.length !== 4) return toast('El Super Palé lleva 4 dígitos (un palé)', 'bad');
   const err = validPlay(number, amount);
   if (err) return toast(err, 'bad');
-  Object.assign(p, { number, amount, type: TYPE_BY_LEN[number.length] });
+  Object.assign(p, { number, amount, type: p.type === 'super_pale' ? 'super_pale' : TYPE_BY_LEN[number.length] });
   S.clientRef = null; KP.edit = null;
   kpRender();
 }
@@ -557,11 +579,15 @@ async function copyTicket(serial) {
   try {
     const { ticket } = await get(`/api/pos/tickets/${encodeURIComponent(serial)}`);
     const openIds = new Set(S.boot.lotteries.filter(isOpen).map((l) => l.id));
-    const plays = (ticket.plays || []).filter((p) => openIds.has(p.lotteryId));
+    const plays = (ticket.plays || []).filter((p) => openIds.has(p.lotteryId) && (!p.lottery2Id || openIds.has(p.lottery2Id)));
     const skipped = (ticket.plays || []).length - plays.length;
     if (!plays.length) { closeModal(); return toast('Las loterías de ese ticket ya cerraron', 'bad'); }
     if (S.cart.length + plays.length > 60) return toast('Máximo 60 jugadas por ticket', 'bad');
-    for (const p of plays) S.cart.push({ lotteryId: p.lotteryId, number: p.number, type: TYPE_BY_LEN[p.number.length], amount: Number(p.amount) });
+    for (const p of plays) {
+      S.cart.push(p.type === 'super_pale'
+        ? { lotteryId: p.lotteryId, lottery2Id: p.lottery2Id, number: p.number, type: 'super_pale', amount: Number(p.amount) }
+        : { lotteryId: p.lotteryId, number: p.number, type: TYPE_BY_LEN[p.number.length], amount: Number(p.amount) });
+    }
     S.clientRef = null;
     closeModal();
     toast(`${plays.length} jugada(s) copiadas${skipped ? ` · ${skipped} de loterías cerradas no se copiaron` : ''}`, 'ok');
@@ -574,7 +600,8 @@ async function sell(btn) {
   if (!S.clientRef) S.clientRef = uuid();
   busy(btn, true, 'Procesando…');
   try {
-    const plays = S.cart.map(({ lotteryId, number, amount }) => ({ lotteryId, number, amount }));
+    const plays = S.cart.map(({ lotteryId, lottery2Id, number, amount, type }) => (type === 'super_pale'
+      ? { type, lotteryId, lottery2Id, number, amount } : { lotteryId, number, amount }));
     const { ticket } = await post('/api/pos/tickets', { clientRef: S.clientRef, plays });
     S.clientRef = null; S.cart = []; S.lastSerial = ticket.serial;
     KP.mode = null; KP.edit = null; KP.num = ''; KP.f = 'num';
@@ -1189,7 +1216,7 @@ const actions = {
   'kp-ju': () => { KP.mode = KP.mode === 'ju' ? null : 'ju'; KP.edit = null; KP.gen = null; kpRender(); },
   'kp-gp': () => genStart('pale'),
   'kp-gt': () => genStart('tripleta'),
-  'kp-sp': () => toast('Super Palé: todavía no está activo en el sistema', 'bad'),
+  'kp-sp': () => addSuperPale(),
   'kp-l': () => lotteryModal(),
   'lot-close': () => { S.lotModal = false; closeModal(); },
   'kp-rp': () => reprintLast(),

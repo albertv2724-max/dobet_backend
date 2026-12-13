@@ -23,7 +23,7 @@ const cols = (left, right, w) => {
 };
 const rule = (w) => '-'.repeat(w);
 
-const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Pale', tripleta: 'Tripleta' };
+const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Pale', tripleta: 'Tripleta', super_pale: 'Super Pale' };
 const showNumber = (n) => n.match(/../g).join('-');
 
 // ------------------------------------------------------------------ recibos (modelo neutro)
@@ -50,8 +50,10 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
 
   const byLottery = new Map();
   for (const p of ticket.plays) {
-    if (!byLottery.has(p.lotteryId)) byLottery.set(p.lotteryId, { name: p.lottery, plays: [] });
-    byLottery.get(p.lotteryId).plays.push(p);
+    // el Super Palé va en su propio grupo: "NACIONAL + LEIDSA"
+    const key = p.lottery2Id ? `${p.lotteryId}+${p.lottery2Id}` : p.lotteryId;
+    if (!byLottery.has(key)) byLottery.set(key, { name: p.lottery, plays: [] });
+    byLottery.get(key).plays.push(p);
   }
   for (const { name, plays } of byLottery.values()) {
     out.push(line(name.toUpperCase(), { bold: true }));

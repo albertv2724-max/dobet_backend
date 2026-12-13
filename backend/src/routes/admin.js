@@ -1241,7 +1241,10 @@ r.get('/limit-alerts', h(async (req, res) => {
   // lo vendido hoy por banca (después se suma por grupo o consorcio)
   const sold = (await q(
     `select tk.banca_id, bb.group_id, p.lottery_id, l.name as lottery, p.play_type, p.number, sum(p.amount) as s
-       from ticket_plays p join tickets tk on tk.id = p.ticket_id join bancas bb on bb.id = tk.banca_id
+       from (select ticket_id, lottery_id, play_type, number, amount from ticket_plays
+             union all
+             select ticket_id, lottery2_id, play_type, number, amount from ticket_plays where lottery2_id is not null) p
+       join tickets tk on tk.id = p.ticket_id join bancas bb on bb.id = tk.banca_id
        join lotteries l on l.id = p.lottery_id
       where bb.consortium_id = $1 and tk.business_date = $2 and tk.status <> 'void'
       group by 1, 2, 3, 4, 5, 6`, [cid, date],

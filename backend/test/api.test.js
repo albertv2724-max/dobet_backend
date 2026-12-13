@@ -1554,3 +1554,56 @@ test('Aviso cerca del tope: números al 90 % o más de su límite', async () => 
   // otro consorcio no lo ve
   assert.ok(!(await api('GET', '/api/admin/limit-alerts', { token: S.adminB })).alerts.some((a) => a.lottery === 'Tope Lot'));
 });
+
+test('Super Palé: dos loterías, gana con los dos números en primera (cualquier orden)', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  const { superPaleWins } = await import('../src/settle.js');
+  assert.equal(superPaleWins('0550', { b1: '05' }, { b1: '50' }), true);
+  assert.equal(superPaleWins('0550', { b1: '50' }, { b1: '05' }), true);   // orden al revés
+  assert.equal(superPaleWins('0550', { b1: '05' }, { b1: '11' }), false);  // el 50 no salió en primera
+  assert.equal(superPaleWins('0550', { b1: '05', b2: '50' }, { b1: '11' }), false);
+
+  const close = "(case when ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::date > (now() at time zone 'America/Santo_Domingo')::date then time '23:59:59' else ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::time end)";
+  await pool.query(`insert into lotteries (id, name, close_time, sort) values
+    ('sp-a', 'SP Uno', ${close}, 92), ('sp-b', 'SP Dos', ${close}, 93), ('sp-c', 'SP Tres', ${close}, 94) on conflict do nothing`);
+  const pay = await api('POST', '/api/admin/payouts', { token: S.admin, body: { name: 'SUPER PALE PRUEBA', values: [
+    { type: 'quiniela', lotteryId: 'sp-a', v1: 60, v2: 8, v3: 4 }, { type: 'quiniela', lotteryId: 'sp-b', v1: 60, v2: 8, v3: 4 },
+    { type: 'super_pale', lotteryId: 'sp-a', v1: 2000 }, { type: 'super_pale', lotteryId: 'sp-b', v1: 2500 },
+  ] } });
+  assert.equal(pay.status, 201);
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo SP', payoutProfileId: pay.payout.id } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '957', name: 'Banca SP', groupId: g.group.id } });
+  await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-sp-1') } });
+  const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-sp-1' } })).token;
+  const sell = (plays) => api('POST', '/api/pos/tickets', { token: tok, body: { plays } });
+  const sp = (n, a, b, amount = 10) => ({ type: 'super_pale', number: n, lotteryId: a, lottery2Id: b, amount });
+
+  // reglas de venta
+  assert.equal((await sell([sp('0550', 'sp-a', 'sp-a')])).status, 400);          // dos loterías distintas
+  assert.equal((await sell([{ type: 'super_pale', number: '05', lotteryId: 'sp-a', lottery2Id: 'sp-b', amount: 10 }])).status, 400); // 4 dígitos
+  await pool.query(`insert into lotteries (id, name, close_time, sort) values ('sp-d', 'SP Cuatro', ${close}, 95) on conflict do nothing`);
+  const noPay = await sell([sp('0550', 'sp-c', 'sp-d')]);                         // ninguna de las dos tiene pago
+  assert.equal(noPay.status, 400);
+  assert.match(noPay.body.error, /pago configurado/);
+  assert.equal((await sell([sp('1122', 'sp-c', 'sp-a')])).status, 201);          // con una que tenga pago basta
+  const w1 = await sell([sp('0550', 'sp-a', 'sp-b')]);   // gana: 05 en A y 50 en B
+  const w2 = await sell([sp('5005', 'sp-a', 'sp-b')]);   // gana igual (orden al revés)
+  const l1 = await sell([sp('0577', 'sp-a', 'sp-b')]);   // pierde
+  assert.equal(w1.status, 201);
+  assert.equal(w1.ticket.plays[0].type, 'super_pale');
+  assert.equal(w1.ticket.plays[0].lottery, 'SP Uno + SP Dos');
+
+  // con una sola lotería con resultado, todavía no se liquida
+  const today = S.today;
+  await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'sp-a', b1: '05', b2: '77', b3: '12' } });
+  let t = (await api('GET', `/api/pos/tickets/${w1.ticket.serial}`, { token: tok })).ticket;
+  assert.equal(t.plays[0].settled, false);
+  // ya con las dos
+  await api('PUT', '/api/admin/results', { token: S.admin, body: { date: today, lotteryId: 'sp-b', b1: '50', b2: '33', b3: '44' } });
+  t = (await api('GET', `/api/pos/tickets/${w1.ticket.serial}`, { token: tok })).ticket;
+  assert.equal(t.plays[0].settled, true);
+  assert.equal(Number(t.prizeTotal), 20000); // 10 × 2000 (se usa el menor de los dos pagos)
+  assert.equal(Number((await api('GET', `/api/pos/tickets/${w2.ticket.serial}`, { token: tok })).ticket.prizeTotal), 20000);
+  assert.equal(Number((await api('GET', `/api/pos/tickets/${l1.ticket.serial}`, { token: tok })).ticket.prizeTotal), 0);
+  // el super palé no se paga como palé normal: 05-77 salió 1ra-2da en SP Uno, pero es super palé → 0
+});

@@ -177,15 +177,31 @@ const TICKET_SELECT = `
          to_char(t.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as "printedAt",
          (select coalesce(bool_and(p.settled), false) from ticket_plays p where p.ticket_id = t.id) as "allSettled",
          (select json_agg(json_build_object(
-                   'lotteryId', l.id, 'lottery', l.name, 'number', p.number,
+                   'lotteryId', l.id, 'lottery', case when l2.id is null then l.name else l.name || ' + ' || l2.name end,
+                   'lottery2Id', l2.id, 'number', p.number,
                    'type', p.play_type, 'amount', p.amount, 'prize', p.prize, 'settled', p.settled
                  ) order by p.id)
-            from ticket_plays p join lotteries l on l.id = p.lottery_id
+            from ticket_plays p join lotteries l on l.id = p.lottery_id left join lotteries l2 on l2.id = p.lottery2_id
            where p.ticket_id = t.id) as plays
     from tickets t`;
 
 // ---------------------------------------------------------------- límites por número
-const TYPE_LABEL = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
+const TYPE_LABEL = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta', super_pale: 'super palé' };
+
+/** Pago del Super Palé de la banca: registro de Pagos de la banca o del grupo, por lotería. */
+async function superPalePays(c, bancaId) {
+  const rows = (await c.query(
+    `select v.lottery_id, v.v1 from bancas b join groups g on g.id = b.group_id
+       join payout_values v on v.profile_id = coalesce(b.payout_profile_id, g.payout_profile_id) and v.play_type = 'super_pale'
+      where b.id = $1 and v.v1 > 0`, [bancaId],
+  )).rows;
+  return new Map(rows.map((r) => [r.lottery_id, Number(r.v1)]));
+}
+/** Si las dos loterías tienen pago, se usa el menor; si solo una, ese. */
+function spPayOf(pays, a, b) {
+  const v = [pays.get(a), pays.get(b)].filter((x) => x > 0);
+  return v.length ? Math.min(...v) : 0;
+}
 /** Palé y tripleta valen igual en cualquier orden (12-34 = 34-12). */
 const normNumber = (n) => (n.length <= 2 ? n : n.match(/../g).sort().join(''));
 const showNumber = (n) => n.match(/../g).join('-');
@@ -213,6 +229,8 @@ async function checkNumberLimits(c, t, date, plays, lotById) {
   if (!prof.id) return;
   const perBanca = prof.b_mode === 'Aplicar' || (prof.b_mode !== 'No aplicar' && prof.g_mode === 'Aplicar');
   const scope = perBanca ? 'banca' : (prof.bp || prof.gp) ? 'group' : 'consortium';
+  // el Super Palé cuenta para el tope de sus dos loterías
+  plays = plays.flatMap((p) => (p.lottery2Id ? [p, { ...p, lotteryId: p.lottery2Id }] : [p]));
   const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
   const limits = (await c.query(
     `select lottery_id, play_type, amount from limit_values
@@ -248,9 +266,12 @@ async function checkNumberLimits(c, t, date, plays, lotById) {
   // Lo ya vendido hoy en la banca, el grupo o el consorcio
   const sold = new Map();
   const rows = (await c.query(
-    `select p.lottery_id, p.play_type, p.number, sum(p.amount) as s
-       from ticket_plays p join tickets tk on tk.id = p.ticket_id join bancas bb on bb.id = tk.banca_id
-      where ${where} and tk.business_date = $2 and tk.status <> 'void' and p.lottery_id = any($3::text[])
+    `select x.lottery_id, x.play_type, x.number, sum(x.amount) as s
+       from (select p.ticket_id, p.lottery_id, p.play_type, p.number, p.amount from ticket_plays p
+             union all
+             select p.ticket_id, p.lottery2_id, p.play_type, p.number, p.amount from ticket_plays p where p.lottery2_id is not null) x
+       join tickets tk on tk.id = x.ticket_id join bancas bb on bb.id = tk.banca_id
+      where ${where} and tk.business_date = $2 and tk.status <> 'void' and x.lottery_id = any($3::text[])
       group by 1, 2, 3`,
     [scopeId, date, lotIds],
   )).rows;
@@ -280,15 +301,23 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
   }
 
   const plays = body.plays.map((p) => {
-    const number = digits(p.number, 'número', [2, 4, 6]);
+    const sp = p.type === 'super_pale';
+    const number = digits(p.number, 'número', sp ? [4] : [2, 4, 6]);
     const parts = number.match(/../g);
     if (new Set(parts).size !== parts.length) throw bad(`Jugada inválida: números repetidos (${number})`);
-    return {
+    const out = {
       lotteryId: str(p.lotteryId, 'lotería', { max: 40 }),
       number,
-      type: playTypeOf(number),
+      type: sp ? 'super_pale' : playTypeOf(number),
       amount: Math.round(num(p.amount, 'monto', { min: 1, max: 1_000_000 }) * 100) / 100,
+      lottery2Id: null,
     };
+    if (sp) {
+      // Super Palé: siempre en exactamente dos loterías distintas
+      out.lottery2Id = str(p.lottery2Id, 'segunda lotería', { max: 40 });
+      if (out.lottery2Id === out.lotteryId) throw bad('El Super Palé necesita dos loterías distintas');
+    }
+    return out;
   });
 
   const result = await tx(async (c) => {
@@ -306,7 +335,7 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     // Serializa las ventas de la banca para controlar el límite diario sin condiciones de carrera
     await c.query('select 1 from bancas where id = $1 for update', [t.banca_id]);
 
-    const lotIds = [...new Set(plays.map((p) => p.lotteryId))];
+    const lotIds = [...new Set(plays.flatMap((p) => (p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId])))];
     const lots = (await c.query(
       `select l.id, l.name, l.product_unique, lottery_open_now(l, $2) as open
          from lotteries l where l.id = any($1::text[])`,
@@ -321,9 +350,22 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     // Lotería de producto único: solo acepta ese tipo de jugada
     const TYPE_NAME = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
     for (const p of plays) {
-      const l = byId.get(p.lotteryId);
-      if (l.product_unique && p.type !== l.product_unique) {
-        throw bad(`${l.name} solo acepta ${TYPE_NAME[l.product_unique]}`);
+      for (const lid of p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId]) {
+        const l = byId.get(lid);
+        // el Super Palé es un palé: entra donde se acepta palé
+        const kind = p.type === 'super_pale' ? 'pale' : p.type;
+        if (l.product_unique && kind !== l.product_unique) {
+          throw bad(`${l.name} solo acepta ${TYPE_NAME[l.product_unique]}`);
+        }
+      }
+    }
+    // el Super Palé necesita su pago configurado (Pagos → Super Palé) para las dos loterías
+    if (plays.some((p) => p.type === 'super_pale')) {
+      const pays = await superPalePays(c, t.banca_id);
+      for (const p of plays.filter((x) => x.type === 'super_pale')) {
+        if (!spPayOf(pays, p.lotteryId, p.lottery2Id)) {
+          throw bad(`Super Palé ${byId.get(p.lotteryId).name} + ${byId.get(p.lottery2Id).name}: no tiene pago configurado (Pagos → Super Palé)`);
+        }
       }
     }
 
@@ -360,10 +402,11 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     )).rows[0];
 
     await c.query(
-      `insert into ticket_plays (ticket_id, lottery_id, number, play_type, amount)
-       select $1, x.l, x.n, x.t, x.a
-         from unnest($2::text[], $3::text[], $4::text[], $5::numeric[]) as x(l, n, t, a)`,
-      [ins.id, plays.map((p) => p.lotteryId), plays.map((p) => p.number), plays.map((p) => p.type), plays.map((p) => p.amount)],
+      `insert into ticket_plays (ticket_id, lottery_id, number, play_type, amount, lottery2_id)
+       select $1, x.l, x.n, x.t, x.a, x.l2
+         from unnest($2::text[], $3::text[], $4::text[], $5::numeric[], $6::text[]) as x(l, n, t, a, l2)`,
+      [ins.id, plays.map((p) => p.lotteryId), plays.map((p) => p.number), plays.map((p) => p.type), plays.map((p) => p.amount),
+        plays.map((p) => p.lottery2Id)],
     );
 
     return { ...(await c.query(`${TICKET_SELECT} where t.id = $1`, [ins.id])).rows[0], payCode: fmtPayCode(payCode) };
