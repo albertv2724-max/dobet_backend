@@ -4,6 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DObet | Consorcio de Bancas, Administración & POS</title>
+    <!-- Panel instalable en el teléfono -->
+    <link rel="manifest" href="/panel/manifest.webmanifest">
+    <meta name="theme-color" content="#0038A8">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="DObet">
+    <link rel="apple-touch-icon" href="/panel/icon-192.png">
+    <link rel="icon" type="image/png" href="/panel/icon-192.png">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts -->
@@ -70,6 +78,7 @@
         }
         @page { margin: 10mm; }
     </style>
+    <link rel="stylesheet" href="/panel/movil.css">
 </head>
 <body class="text-slate-800 antialiased min-h-screen flex flex-col overflow-x-hidden">
 
@@ -251,7 +260,7 @@
     <main class="flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-6 space-y-5">
 
         <!-- KPIs GLOBALES -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div id="mv-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div class="bg-white rounded-xl p-3.5 border-l-4 border-[#0038A8] shadow-2xs">
                 <span class="text-[11px] font-bold uppercase text-slate-500 block">Venta Bruta del Día</span>
                 <strong id="top-kpi-sales" class="font-mono text-lg text-[#0038A8]">RD$ 0.00</strong>
@@ -260,9 +269,9 @@
                 <span class="text-[11px] font-bold uppercase text-slate-500 block">Premios del Día</span>
                 <strong id="top-kpi-prizes" class="font-mono text-lg text-[#CE1126]">RD$ 0.00</strong>
             </div>
-            <div class="bg-white rounded-xl p-3.5 border-l-4 border-emerald-600 shadow-2xs">
+            <div class="bg-white rounded-xl p-3.5 border-l-4 border-[#0038A8] shadow-2xs">
                 <span class="text-[11px] font-bold uppercase text-slate-500 block">Balance Neto</span>
-                <strong id="top-kpi-net" class="font-mono text-lg text-emerald-700">RD$ 0.00</strong>
+                <strong id="top-kpi-net" class="font-mono text-lg text-[#0038A8]">RD$ 0.00</strong>
             </div>
         </div>
 
@@ -429,7 +438,7 @@
             </div>
 
             <!-- Pizarra Rápida de Premios en Inicio -->
-            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            <div data-mv-hide="1" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
                 <div class="bg-[#0038A8] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2.5">
                         <h3 class="text-sm font-extrabold tracking-wide">Premios</h3>

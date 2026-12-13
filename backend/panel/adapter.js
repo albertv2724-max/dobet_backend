@@ -694,6 +694,7 @@
   const origOpenSub = window.openSubmenuPage;
   window.openSubmenuPage = function (key) {
     origOpenSub(key);
+    document.body.classList.add('mv-sub');
     if (key === 'limites') loadLimitList();
     if (key === 'comisiones') loadCommissionList();
     if (key === 'pagos') loadPayoutList();
@@ -707,6 +708,53 @@
     if (key === 'app-pos') apLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
   };
+
+  // ------------------------------------------------------------------ panel en el teléfono
+  // Inicio móvil: solo estas opciones. En la computadora se ve todo igual.
+  const MOVIL = ['bancas', 'terminales', 'monitor', 'manejo-ticket', 'pagos', 'controles', 'monitorear-balance', 'reporte-ventas'];
+  function mvSetup() {
+    const home = $('spa-home-view');
+    if (!home) return;
+    home.querySelectorAll('button[onclick^="openSubmenuPage"]').forEach((b) => {
+      const k = (b.getAttribute('onclick').match(/openSubmenuPage\('([^']+)'\)/) || [])[1];
+      if (MOVIL.includes(k)) b.setAttribute('data-movil', '1');
+    });
+    // secciones del Inicio que no tienen ninguna opción móvil, y la pizarra de premios
+    home.querySelectorAll(':scope > div').forEach((blk) => {
+      if (blk.matches('[data-mv-hide]')) { blk.classList.add('mv-hide'); return; }
+      if (blk.id === 'home-tope') return;
+      const hasBtn = blk.querySelector('button[onclick^="openSubmenuPage"]');
+      if (hasBtn && !blk.querySelector('[data-movil]')) blk.classList.add('mv-hide');
+    });
+    home.querySelectorAll('h2').forEach((h) => {
+      const box = h.closest('div.space-y-3, div.rounded-2xl');
+      const grid = box && box.querySelector('div.grid');
+      if (grid && !grid.querySelector('[data-movil]')) grid.parentElement.classList.add('mv-hide');
+    });
+  }
+  // tablas anchas → tarjetas en el teléfono (Bancas, Terminales, Pagos)
+  function mvLabel(table) {
+    const heads = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    table.querySelectorAll('tbody tr').forEach((tr) => {
+      [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i] || ''); });
+    });
+  }
+  function mvCards() {
+    ['bancas-tbody', 'terminales-tbody', 'payouts-tbody'].forEach((id) => {
+      const tb = $(id);
+      if (!tb) return;
+      const table = tb.closest('table');
+      table.classList.add('mv-cards');
+      const wrap = table.parentElement;
+      if (wrap && /overflow/.test(wrap.className)) wrap.classList.add('mv-scroll-off');
+      mvLabel(table);
+      new MutationObserver(() => mvLabel(table)).observe(tb, { childList: true });
+    });
+  }
+  const origGoHome = window.goHomeMenu;
+  window.goHomeMenu = function () { document.body.classList.remove('mv-sub'); return origGoHome.apply(this, arguments); };
+  mvSetup(); mvCards();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/panel/sw.js', { scope: '/panel/' }).catch(() => {});
 
   // ------------------------------------------------------------------ comisiones y pagos
   const PF_TYPES = ['quiniela', 'pale', 'super_pale', 'tripleta'];
