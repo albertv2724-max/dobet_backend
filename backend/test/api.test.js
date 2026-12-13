@@ -1407,7 +1407,7 @@ test('Ticket: número desde 1000, serial de 6 números y 3 letras; pagar y anula
   await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-serial-1') } });
   const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-serial-1' } })).token;
   await pool.query(`insert into lotteries (id, name, close_time, sort)
-    values ('ser-lot', 'Serial Lot', ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::time, 90) on conflict do nothing`);
+    values ('ser-lot', 'Serial Lot', (case when ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::date > (now() at time zone 'America/Santo_Domingo')::date then time '23:59:59' else ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::time end), 90) on conflict do nothing`);
   const sell = () => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'ser-lot', number: '27', amount: 5 }] } });
   const a = await sell(); const b = await sell();
   assert.equal(a.status, 201);
@@ -1436,4 +1436,28 @@ test('Ticket: número desde 1000, serial de 6 números y 3 letras; pagar y anula
   const blk = await api('POST', '/api/pos/tickets/find', { token: tok, body: { ticketNo: b.ticket.ticketNo, payCode: b.ticket.payCode } });
   assert.equal(blk.status, 403);
   assert.match(blk.body.error, /intentos/);
+});
+
+test('Aviso cerca del tope: números al 90 % o más de su límite', async () => {
+  const { deviceCode } = await import('../src/device-code.js');
+  await pool.query(`insert into lotteries (id, name, close_time, sort)
+    values ('tope-lot', 'Tope Lot', (case when ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::date > (now() at time zone 'America/Santo_Domingo')::date then time '23:59:59' else ((now() at time zone 'America/Santo_Domingo') + interval '2 hours')::time end), 91) on conflict do nothing`);
+  const values = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ type: 'quiniela', lotteryId: 'tope-lot', dow: d, amount: 100 }));
+  const lim = await api('POST', '/api/admin/limits', { token: S.admin, body: { name: 'TOPE AVISO', values } });
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Tope', limitProfileId: lim.limit.id, config: { limitBanca: 'Aplicar' } } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '956', name: 'Banca Tope', groupId: g.group.id } });
+  await api('POST', `/api/admin/terminals/${nb.terminal.id}/authorize-device`, { token: S.admin, body: { code: deviceCode('tel-tope-1') } });
+  const tok = (await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'tel-tope-1' } })).token;
+  const sell = (number, amount) => api('POST', '/api/pos/tickets', { token: tok, body: { plays: [{ lotteryId: 'tope-lot', number, amount }] } });
+  assert.equal((await sell('11', 95)).status, 201); // 95 %
+  assert.equal((await sell('22', 50)).status, 201); // 50 %: no avisa
+  assert.equal((await sell('33', 100)).status, 201); // lleno
+  const r = await api('GET', '/api/admin/limit-alerts', { token: S.admin });
+  assert.equal(r.status, 200);
+  const mine = r.alerts.filter((a) => a.lottery === 'Tope Lot');
+  assert.deepEqual(mine.map((a) => [a.number, a.pct, a.full]), [['33', 100, true], ['11', 95, false]]);
+  assert.equal(mine[1].left, 5);
+  assert.match(mine[0].where, /956/);
+  // otro consorcio no lo ve
+  assert.ok(!(await api('GET', '/api/admin/limit-alerts', { token: S.adminB })).alerts.some((a) => a.lottery === 'Tope Lot'));
 });

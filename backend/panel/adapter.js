@@ -1865,6 +1865,34 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ números cerca del tope
+  window.topeLoad = async function () {
+    const box = $('home-tope-body');
+    if (!box) return;
+    try {
+      const { alerts, configured } = await api('/limit-alerts?pct=90');
+      $('home-tope-count').textContent = alerts.length;
+      if (!configured) { box.innerHTML = '<p class="text-slate-500">No hay límites asignados. Asigne un registro en <b>Límites</b> al consorcio, a un grupo o a una banca.</p>'; return; }
+      if (!alerts.length) { box.innerHTML = '<p class="text-slate-500">Ningún número ha llegado al 90 % de su tope hoy.</p>'; return; }
+      box.innerHTML = `<div class="overflow-x-auto"><table class="w-full text-sm">
+        <thead><tr class="text-left text-[11px] uppercase text-slate-500 border-b border-slate-200">
+          <th class="py-1.5 px-2">Lotería</th><th class="py-1.5 px-2">Jugada</th><th class="py-1.5 px-2 text-right">Vendido</th>
+          <th class="py-1.5 px-2 text-right">Tope</th><th class="py-1.5 px-2 text-right">Queda</th><th class="py-1.5 px-2 w-40"></th><th class="py-1.5 px-2">Dónde</th></tr></thead>
+        <tbody>${alerts.map((a) => `<tr class="border-b border-slate-100">
+          <td class="py-1.5 px-2 font-semibold">${esc(a.lottery)}</td>
+          <td class="py-1.5 px-2"><span class="font-mono font-bold text-[#0038A8]">${esc(a.number)}</span> <span class="text-slate-500">${esc(a.type)}</span></td>
+          <td class="py-1.5 px-2 text-right font-mono">${fmtMoney(a.sold)}</td>
+          <td class="py-1.5 px-2 text-right font-mono">${fmtMoney(a.limit)}</td>
+          <td class="py-1.5 px-2 text-right font-mono font-bold ${a.full ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${a.full ? 'LLENO' : fmtMoney(a.left)}</td>
+          <td class="py-1.5 px-2"><div class="h-2.5 rounded-full bg-[#e6ecf8] overflow-hidden"><div class="h-full ${a.full ? 'bg-[#CE1126]' : 'bg-[#0038A8]'}" style="width:${a.pct}%"></div></div>
+            <div class="text-[10px] text-right font-bold ${a.full ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${a.pct}%</div></td>
+          <td class="py-1.5 px-2 text-slate-500 whitespace-nowrap">${esc(a.where)}</td></tr>`).join('')}</tbody></table></div>`;
+    } catch (err) { box.innerHTML = `<p class="text-[#CE1126]">${esc(err.message)}</p>`; }
+  };
+  function fmtMoney(n) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  setTimeout(() => window.topeLoad(), 1500);
+  setInterval(() => { if (!document.hidden && $('spa-home-view') && !$('spa-home-view').classList.contains('hidden')) window.topeLoad(); }, 60000);
+
   // ------------------------------------------------------------------ mensajes POS
   async function mpLoad() {
     try {
