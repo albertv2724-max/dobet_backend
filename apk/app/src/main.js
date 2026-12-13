@@ -577,7 +577,7 @@ function spModal() {
 function spPaint() {
   const lots = S.boot.lotteries;
   const pick = S.spPick;
-  openModal(`<h2>Super Palé ${esc(showNumber(KP.num))} · ${money(Number(KP.amt))}</h2>
+  openModal(`<div class="sp-menu"><div class="sp-head"><b>SUPER PALÉ</b><span>${esc(showNumber(KP.num))} · ${money(Number(KP.amt))}</span></div>
     <p class="muted" style="margin:0 0 8px">Escoja <b>2 loterías</b>. Gana si los dos números salen en primera, uno en cada una.</p>
     <div class="chips">${lots.map((l) => {
       const open = isOpen(l);
@@ -587,7 +587,7 @@ function spPaint() {
     <div class="muted center" style="margin-top:8px">${pick.length}/2 escogidas</div>
     <div class="row" style="gap:8px;margin-top:12px">
       <button class="btn gray grow" data-act="close-modal">Cancelar</button>
-      <button class="btn grow" data-act="sp-ok" ${pick.length === 2 ? '' : 'disabled'}>Listo</button></div>`);
+      <button class="btn red grow" data-act="sp-ok" ${pick.length === 2 ? '' : 'disabled'}>Listo</button></div></div>`);
 }
 function spChip(id) {
   const i = S.spPick.indexOf(id);
