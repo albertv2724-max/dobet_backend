@@ -416,6 +416,18 @@
                 </div>
             </div>
 
+            <!-- Números cerca del tope (90 %) -->
+            <div id="home-tope" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+                <div class="bg-[#CE1126] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="text-sm font-extrabold tracking-wide"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>Números cerca del tope <span class="font-semibold opacity-90">(90 % o más, hoy)</span></h3>
+                    <div class="flex items-center gap-2">
+                        <span id="home-tope-count" class="px-2 py-0.5 rounded bg-white text-[#CE1126] text-xs font-black">0</span>
+                        <button type="button" onclick="topeLoad()" title="Actualizar" class="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-xs font-bold"><i class="fa-solid fa-rotate"></i></button>
+                    </div>
+                </div>
+                <div id="home-tope-body" class="p-3 text-xs text-slate-500">Cargando…</div>
+            </div>
+
             <!-- Pizarra Rápida de Premios en Inicio -->
             <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
                 <div class="bg-[#0038A8] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
