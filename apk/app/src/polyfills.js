@@ -6,6 +6,20 @@
   if (typeof globalThis === 'undefined') g.globalThis = g;
 })(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : this);
 
+if (!String.prototype.padStart) {
+  String.prototype.padStart = function padStart(n, f = ' ') {
+    const s = String(this); if (s.length >= n || !f) return s;
+    const need = n - s.length; return f.repeat(Math.ceil(need / f.length)).slice(0, need) + s;
+  };
+}
+if (!String.prototype.padEnd) {
+  String.prototype.padEnd = function padEnd(n, f = ' ') {
+    const s = String(this); if (s.length >= n || !f) return s;
+    const need = n - s.length; return s + f.repeat(Math.ceil(need / f.length)).slice(0, need);
+  };
+}
+if (!Object.values) Object.values = (o) => Object.keys(o).map((k) => o[k]);
+if (!Object.entries) Object.entries = (o) => Object.keys(o).map((k) => [k, o[k]]);
 if (!Object.fromEntries) {
   Object.fromEntries = function (it) {
     const o = {};
