@@ -371,6 +371,10 @@
                             <strong class="block text-slate-900">Pizarra Automática</strong>
                             <span class="text-[10px] text-slate-500">Programa e IA</span>
                         </button>
+                        <button type="button" id="btn-doble-verificacion" onclick="openSubmenuPage('doble-verificacion')" class="hidden p-3 rounded-xl bg-[#fbe7e9] hover:bg-[#f6d3d7] border border-[#CE1126]/40 text-left transition">
+                            <strong class="block text-[#CE1126]"><i class="fa-solid fa-shield-halved mr-1"></i>Doble Verificación</strong>
+                            <span class="text-[10px] text-slate-500">Código por WhatsApp al entrar</span>
+                        </button>
                         <button type="button" onclick="openSubmenuPage('mensajes-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Mensajes POS <span id="mp-badge" class="hidden ml-1 text-[10px] font-extrabold text-white bg-[#CE1126] px-1.5 py-0.5 rounded-full"></span></strong>
                             <span class="text-[10px] text-slate-500">Avisos a las bancas y respuestas</span>
@@ -2066,6 +2070,15 @@
             </div>
         </section>
 
+        <section id="sec-doble-verificacion" class="subpage-view hidden text-xs space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+                <h2 class="text-xl font-semibold text-[#CE1126]">Doble Verificación</h2>
+                <p class="text-slate-500 mb-3">Solo para el superadministrador: además de la clave, al entrar al panel se pide un código de 6 números que llega por WhatsApp.</p>
+                <div id="tf-body">Cargando…</div>
+                <button type="button" onclick="goHomeMenu()" class="mt-4 h-10 px-5 bg-[#CE1126] text-white font-semibold">Regresar</button>
+            </div>
+        </section>
+
         <section id="sec-mensajes-pos" class="subpage-view hidden text-xs space-y-4">
             <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
                 <h2 class="text-xl font-semibold text-[#CE1126]">Mensajes POS</h2>
@@ -3122,6 +3135,7 @@
                 'supervisores': ['Administrativo', 'Supervisores'],
                 'recargas': ['Administrativo', 'Recargas'],
                 'mensajes-pos': ['Administrativo', 'Mensajes POS'],
+                'doble-verificacion': ['Administrativo', 'Doble Verificación'],
                 'pizarra-auto': ['Administrativo', 'Pizarra Automática'],
                 'app-pos': ['Administrativo', 'App POS'],
                 'monitorear-balance': ['Administrativo', 'Monitorear Balance'],

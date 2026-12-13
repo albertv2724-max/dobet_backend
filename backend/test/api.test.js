@@ -1026,7 +1026,7 @@ test('pizarra automática: lector, IA de rescate, sugerencias y aprobación', as
   // configuración (solo superadministrador)
   // cerraron hace 20 minutos
   await pool.query(`insert into lotteries (id, name, close_time, sort)
-    select v.id, v.name, ((now() at time zone 'America/Santo_Domingo') - interval '20 minutes')::time, v.sort
+    select v.id, v.name, (case when ((now() at time zone 'America/Santo_Domingo') - interval '20 minutes')::date < (now() at time zone 'America/Santo_Domingo')::date then time '00:00:01' else ((now() at time zone 'America/Santo_Domingo') - interval '20 minutes')::time end), v.sort
       from (values ('auto-nac', 'Nacional', 50), ('auto-ang', 'Angui 9 PM', 51), ('auto-x', 'Sin Fuente', 52)) as v(id, name, sort)`);
   assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.adminB, body: { settings: { aiEnabled: 'Si' } } })).status, 403);
   const cfg = await api('PUT', '/api/admin/auto-results', { token: S.admin, body: {
@@ -1436,4 +1436,63 @@ test('Ticket: número desde 1000, serial de 6 números y 3 letras; pagar y anula
   const blk = await api('POST', '/api/pos/tickets/find', { token: tok, body: { ticketNo: b.ticket.ticketNo, payCode: b.ticket.payCode } });
   assert.equal(blk.status, 403);
   assert.match(blk.body.error, /intentos/);
+});
+
+test('Doble verificación del superadmin por WhatsApp', async () => {
+  const twofa = await import('../src/twofa.js');
+  const sent = [];
+  const orig = twofa.sender.send;
+  twofa.sender.send = async (phone, code) => { sent.push({ phone, code }); };
+  try {
+    // apagada: entra solo con la clave
+    let lg = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } });
+    assert.ok(lg.token);
+    assert.equal((await api('GET', '/api/admin/twofa', { token: S.admin })).enabled, false);
+    // un admin que no es superadmin no puede configurarla
+    assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.adminB, body: { phone: '18095551234' } })).status, 403);
+    // activar: llega un código de prueba; código malo no activa
+    assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '809' } })).status, 400);
+    const st = await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '1 (809) 555-1234' } });
+    assert.equal(sent.at(-1).phone, '18095551234');
+    assert.equal((await api('POST', '/api/admin/twofa/confirm', { token: S.admin, body: { challenge: st.challenge, code: '000000' === sent.at(-1).code ? '111111' : '000000' } })).status, 401);
+    const ok = await api('POST', '/api/admin/twofa/confirm', { token: S.admin, body: { challenge: st.challenge, code: sent.at(-1).code } });
+    assert.equal(ok.enabled, true);
+    assert.equal(ok.phone, '•••••••1234');
+
+    // ahora la clave sola no da token: pide el código
+    lg = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } });
+    assert.equal(lg.token, undefined);
+    assert.equal(lg.twofa, true);
+    const code = sent.at(-1).code;
+    assert.equal((await api('POST', '/api/admin/login/verify', { body: { challenge: lg.challenge, code: code === '123456' ? '654321' : '123456' } })).status, 401);
+    const v = await api('POST', '/api/admin/login/verify', { body: { challenge: lg.challenge, code } });
+    assert.ok(v.token);
+    assert.equal((await api('GET', '/api/admin/me', { token: v.token })).isSuper, true);
+    // el mismo código no sirve dos veces
+    assert.equal((await api('POST', '/api/admin/login/verify', { body: { challenge: lg.challenge, code } })).status, 400);
+    // 5 intentos malos queman el código
+    lg = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } });
+    const good = sent.at(-1).code; const wrong = good === '000001' ? '000002' : '000001';
+    for (let i = 0; i < 5; i++) await api('POST', '/api/admin/login/verify', { body: { challenge: lg.challenge, code: wrong } });
+    assert.equal((await api('POST', '/api/admin/login/verify', { body: { challenge: lg.challenge, code: good } })).status, 429);
+    // los otros administradores no la tienen
+    assert.ok((await api('POST', '/api/admin/login', { body: { username: 'adminsur', password: S.adminBPass || 'x' } })).twofa === undefined);
+    // emergencia: ADMIN_2FA=off en el servidor
+    process.env.ADMIN_2FA = 'off';
+    assert.ok((await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } })).token);
+    delete process.env.ADMIN_2FA;
+    // si WhatsApp falla, avisa claro y no deja entrar
+    twofa.sender.send = async () => { throw new Error('sin conexión'); };
+    const fail = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } });
+    assert.equal(fail.status, 503);
+    assert.match(fail.body.error, /WhatsApp/);
+    twofa.sender.send = async (phone, c) => { sent.push({ phone, c }); };
+    // apagarla pide la clave
+    assert.equal((await api('POST', '/api/admin/twofa/disable', { token: S.admin, body: { password: 'mala' } })).status, 403);
+    assert.equal((await api('POST', '/api/admin/twofa/disable', { token: S.admin, body: { password: 'clave-admin-123' } })).enabled, false);
+    assert.ok((await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } })).token);
+  } finally {
+    twofa.sender.send = orig;
+    await q('update admin_users set twofa_enabled = false where lower(username) = $1', ['admin']);
+  }
 });

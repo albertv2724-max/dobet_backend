@@ -23,7 +23,7 @@
     });
     let data = {};
     try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
-    if (res.status === 401 && path !== '/login') { logout(true); throw new Error('Sesión vencida. Entre otra vez.'); }
+    if (res.status === 401 && path !== '/login' && path !== '/login/verify') { logout(true); throw new Error('Sesión vencida. Entre otra vez.'); }
     if (!res.ok) throw new Error(res.status === 409 && opts.method === 'DELETE' ? 'No se puede eliminar: ya tiene tickets o movimientos. Desactívela en su lugar.' : (data.error || `Error ${res.status}`));
     return data;
   }
@@ -114,6 +114,7 @@
       btn.disabled = true; btn.textContent = 'Conectando… (puede tardar hasta 1 minuto)'; msg.textContent = '';
       try {
         const out = await api('/login', { method: 'POST', body: { username: $('dobet-user').value, password: $('dobet-pass').value } });
+        if (out.twofa) { $('dobet-pass').value = ''; showCodeStep(out); return; }
         token = out.token;
         try { sessionStorage.setItem(TOKEN_KEY, token); } catch (err) { /* ignorar */ }
         $('dobet-pass').value = '';
@@ -126,6 +127,39 @@
       }
     });
     setTimeout(() => { const u = $('dobet-user'); if (u) u.focus(); }, 50);
+
+    // segundo paso: código de WhatsApp (doble verificación del superadmin)
+    function showCodeStep(out) {
+      const old = $('dobet-login-form');
+      const form = old.cloneNode(false); // sin los eventos del paso de la clave
+      old.replaceWith(form);
+      form.innerHTML = `
+        <div style="font-weight:900;font-size:24px;color:#0038A8;text-align:center">DObet</div>
+        <div style="text-align:center;color:#0038A8;font-size:14px;font-weight:800;margin:6px 0 4px">Doble verificación</div>
+        <div style="text-align:center;color:#64748b;font-size:12px;margin-bottom:12px">Le enviamos un código por WhatsApp al <b>${esc(out.phone)}</b>. Vence en 5 minutos.</div>
+        <input id="dobet-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"
+               style="width:100%;padding:12px;border:2px solid #0038A8;border-radius:8px;margin-bottom:8px;font:800 26px 'JetBrains Mono',monospace;text-align:center;letter-spacing:8px">
+        <div id="dobet-login-msg" style="min-height:18px;color:#CE1126;font-size:12px;font-weight:700;margin-bottom:6px"></div>
+        <button id="dobet-code-btn" type="submit" style="width:100%;background:#0038A8;color:#fff;font-weight:800;padding:10px;border-radius:8px">Entrar</button>
+        <button id="dobet-code-back" type="button" style="width:100%;background:#fff;color:#CE1126;font-weight:800;padding:8px;border-radius:8px;margin-top:6px;border:1.5px solid #CE1126">Volver</button>`;
+      const inp = $('dobet-code');
+      inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 6); if (inp.value.length === 6) form.requestSubmit(); });
+      $('dobet-code-back').onclick = () => { wrap.remove(); buildLogin(); };
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const b = $('dobet-code-btn'); const m = $('dobet-login-msg');
+        if (inp.value.length !== 6) { m.textContent = 'Escriba los 6 números'; return; }
+        b.disabled = true; b.textContent = 'Verificando…'; m.textContent = '';
+        try {
+          const r = await api('/login/verify', { method: 'POST', body: { challenge: out.challenge, code: inp.value } });
+          token = r.token;
+          try { sessionStorage.setItem(TOKEN_KEY, token); } catch (err) { /* ignorar */ }
+          wrap.remove();
+          await refresh(true);
+        } catch (err) { m.textContent = err.message; inp.value = ''; inp.focus(); b.disabled = false; b.textContent = 'Entrar'; }
+      });
+      setTimeout(() => inp.focus(), 50);
+    }
   }
 
   function logout(silent) {
@@ -178,6 +212,7 @@
     try {
       const me = await api('/me');
       window.dobetIsSuper = !!me.isSuper;
+      if (me.isSuper && $('btn-doble-verificacion')) $('btn-doble-verificacion').classList.remove('hidden');
       const el = document.createElement('div');
       el.id = 'dobet-consortium-badge';
       el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;background:#0038A8;color:#fff;font:800 12px Inter,sans-serif;padding:8px 12px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center';
@@ -703,6 +738,7 @@
     if (key === 'supervisores') window.supBack();
     if (key === 'recargas') rcLoad();
     if (key === 'mensajes-pos') mpLoad();
+    if (key === 'doble-verificacion') tfLoad();
     if (key === 'pizarra-auto') arLoad();
     if (key === 'app-pos') apLoad();
     if (key === 'reporte-ventas') { rvData = null; $('rv-report').classList.add('hidden'); rvInit(); }
@@ -1865,6 +1901,56 @@
     const t = window.generateNumericCobradorToken();
     await act(() => api(`/collectors/${id}`, { method: 'PUT', body: { token: t } }), `Nuevo token: ${t}`);
   };
+  // ------------------------------------------------------------------ doble verificación (superadmin)
+  let tfChallenge = null;
+  async function tfLoad() {
+    const box = $('tf-body');
+    if (!box) return;
+    try {
+      const st = await api('/twofa');
+      tfChallenge = null;
+      const warn = [];
+      if (!st.whatsapp) warn.push('WhatsApp no está configurado en el servidor (Render). Sin eso no se pueden mandar los códigos.');
+      if (st.emergencyOff) warn.push('Está apagada por emergencia (ADMIN_2FA=off en Render). Quite esa variable para que vuelva a pedir el código.');
+      box.innerHTML = `${warn.map((w) => `<p class="mb-2 p-2 rounded bg-[#fbe7e9] text-[#CE1126] font-bold">${esc(w)}</p>`).join('')}
+        ${st.enabled ? `
+          <p class="text-sm mb-3"><span class="px-2 py-0.5 rounded bg-[#0038A8] text-white font-bold">ACTIVA</span>
+            Al entrar al panel se pide un código que llega por WhatsApp al <b>${esc(st.phone)}</b>.</p>
+          <div class="flex flex-wrap gap-2 items-end">
+            <div><label class="block font-bold mb-1">Su clave para apagarla</label><input id="tf-pass" type="password" autocomplete="current-password" class="h-10 px-2 border border-slate-300"></div>
+            <button type="button" onclick="tfDisable()" class="h-10 px-4 border-2 border-[#CE1126] text-[#CE1126] font-bold">Apagar</button>
+          </div>`
+        : `
+          <p class="text-sm mb-3"><span class="px-2 py-0.5 rounded bg-[#fbe7e9] text-[#CE1126] font-bold">APAGADA</span> Hoy se entra solo con usuario y clave.</p>
+          <div class="flex flex-wrap gap-2 items-end">
+            <div><label class="block font-bold mb-1">Número de WhatsApp (con 1 delante)</label><input id="tf-phone" inputmode="tel" placeholder="18095551234" class="h-10 px-2 border border-slate-300 font-mono"></div>
+            <button type="button" onclick="tfStart()" class="h-10 px-4 bg-[#0038A8] text-white font-bold">Enviar código de prueba</button>
+          </div>
+          <div id="tf-step2" class="hidden mt-3 flex flex-wrap gap-2 items-end">
+            <div><label class="block font-bold mb-1">Código que le llegó</label><input id="tf-code" inputmode="numeric" maxlength="6" class="h-10 px-2 border-2 border-[#0038A8] font-mono text-lg tracking-widest w-36 text-center"></div>
+            <button type="button" onclick="tfConfirm()" class="h-10 px-4 bg-[#0038A8] text-white font-bold">Activar</button>
+          </div>
+          <p class="text-slate-500 mt-3">Solo se activa si el código de prueba llega bien, así no se queda fuera del panel.</p>`}`;
+    } catch (err) { box.innerHTML = `<p class="text-[#CE1126]">${esc(err.message)}</p>`; }
+  }
+  window.tfStart = async function () {
+    try {
+      const r = await api('/twofa/start', { method: 'POST', body: { phone: val('tf-phone') } });
+      tfChallenge = r.challenge; $('tf-step2').classList.remove('hidden'); $('tf-code').focus();
+      toast(`Código enviado al ${r.phone}.`, 'success');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.tfConfirm = async function () {
+    if (!tfChallenge) return toast('Primero envíe el código de prueba.', 'error');
+    try { await api('/twofa/confirm', { method: 'POST', body: { challenge: tfChallenge, code: val('tf-code') } }); toast('Doble verificación activada.', 'success'); tfLoad(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+  window.tfDisable = async function () {
+    if (!confirm('¿Apagar la doble verificación? Se podrá entrar solo con usuario y clave.')) return;
+    try { await api('/twofa/disable', { method: 'POST', body: { password: val('tf-pass') } }); toast('Doble verificación apagada.', 'success'); tfLoad(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+
   // ------------------------------------------------------------------ mensajes POS
   async function mpLoad() {
     try {

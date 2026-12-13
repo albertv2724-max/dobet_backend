@@ -577,3 +577,22 @@ create table if not exists ticket_counters (
   last_no       bigint not null
 );
 create index if not exists tickets_ticket_no on tickets (ticket_no);
+-- =====================================================================
+-- DOBLE VERIFICACIÓN DEL SUPERADMIN: al entrar al panel, además de la clave,
+-- un código de 6 números que llega por WhatsApp. Se activa solo después de
+-- comprobar que el código llega. Emergencia: ADMIN_2FA=off en Render la apaga.
+-- =====================================================================
+alter table admin_users add column if not exists twofa_phone   text;
+alter table admin_users add column if not exists twofa_enabled boolean not null default false;
+create table if not exists admin_login_codes (
+  id          uuid primary key,
+  admin_id    int  not null references admin_users(id) on delete cascade,
+  purpose     text not null check (purpose in ('login','setup')),
+  code_hash   text not null,
+  phone       text not null,
+  attempts    int  not null default 0,
+  expires_at  timestamptz not null,
+  used_at     timestamptz,
+  created_at  timestamptz not null default now()
+);
+create index if not exists admin_login_codes_admin on admin_login_codes (admin_id, created_at desc);
