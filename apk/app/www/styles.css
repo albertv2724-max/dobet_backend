@@ -203,3 +203,7 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .qr-reader video { width: 100% !important; object-fit: cover; }
 
 .nonet-ico { width: 56px; height: 56px; line-height: 56px; margin: 0 auto 8px; border-radius: 50%; background: var(--red); color: #fff; font-size: 34px; font-weight: 800; text-align: center; }
+
+/* el teclado no se desarma: cada columna mide igual aunque una tecla diga "…" */
+.keypad { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+.keypad .key { overflow: hidden; white-space: nowrap; }

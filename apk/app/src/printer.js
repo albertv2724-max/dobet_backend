@@ -258,7 +258,7 @@ export function testReceipt(label, w) {
 // ------------------------------------------------------------------ Bluetooth ESC/POS
 async function ensureBluetooth(address) {
   if (await CapacitorThermalPrinter.isConnected().catch(() => false)) return;
-  if (!address) throw new Error('Configure la impresora en Ajustes (Bluetooth).');
+  if (!address) throw new Error('Configure la impresora en ⚙ Configuración (pantalla de entrada).');
   const dev = await CapacitorThermalPrinter.connect({ address });
   if (!dev) throw new Error('No se pudo conectar con la impresora. Verifique que esté encendida.');
 }
