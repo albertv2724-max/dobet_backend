@@ -1,4 +1,7 @@
-import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
+import {
+  CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint, CapacitorBarcodeScannerAndroidScanningLibrary,
+  CapacitorBarcodeScannerCameraDirection,
+} from '@capacitor/barcode-scanner';
 import {
   $, esc, money, uuid, toast, openModal, closeModal, confirmModal, busy, drParts, fmt12,
 } from './util.js';
@@ -800,22 +803,24 @@ async function findSerial(qr) {
     showTicket(ticket.serial, { ...ticket, action: S.findKind });
   } catch (e) { toast(e.message, 'bad'); }
 }
+// Lector de QR con ZXing: funciona sin los servicios de Google (POS Sunmi y teléfonos sin Google)
 async function scanQr() {
   try {
-    const { available } = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
-    if (!available) {
-      toast('Preparando el lector de QR. Intente de nuevo en un momento.', 'bad');
-      BarcodeScanner.installGoogleBarcodeScannerModule().catch(() => {});
-      return;
-    }
-    const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.QrCode] });
-    const raw = barcodes?.[0]?.rawValue || '';
+    const r = await CapacitorBarcodeScanner.scanBarcode({
+      hint: CapacitorBarcodeScannerTypeHint.QR_CODE,
+      scanInstructions: 'Apunte al código QR del ticket',
+      scanButton: false,
+      cameraDirection: CapacitorBarcodeScannerCameraDirection.BACK,
+      android: { scanningLibrary: CapacitorBarcodeScannerAndroidScanningLibrary.ZXING },
+    });
+    const raw = String(r?.ScanResult || '').trim();
     if (!raw) return;
-    if (!/^DOBET:\d+:[0-9A-Z]{9}$/i.test(raw.trim())) return toast('Ese QR no es de un ticket DObet', 'bad');
-    findSerial(raw.trim());
+    if (!/^DOBET:\d+:[0-9A-Z]{9}$/i.test(raw)) return toast('Ese QR no es de un ticket DObet', 'bad');
+    findSerial(raw);
   } catch (e) {
-    if (/cancel/i.test(String(e?.message || e))) return;
-    toast('No se pudo abrir la cámara. Escriba el Ticket y el Serial.', 'bad');
+    const m = String(e?.message || e);
+    if (/cancel/i.test(m)) return;
+    toast(/permis/i.test(m) ? 'Permita el uso de la cámara para leer el QR.' : 'No se pudo abrir la cámara. Escriba el Ticket y el Serial.', 'bad');
   }
 }
 
