@@ -10,16 +10,18 @@ import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../result
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
 import { askAssistant } from '../assistant.js';
 import { normCode } from '../device-code.js';
+import { sendCode, checkCode, twofaOff, maskPhone } from '../twofa.js';
 import { APP_UPDATE_DEFAULTS } from './pos.js';
 import {
   h, bad, notFound, forbidden, str, num, bool, isoDate, twoDigits, hash, verify, genPairCode, randomDigits, pingStatus,
+  HttpError,
 } from '../util.js';
 
 const r = Router();
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 20,
+  limit: Number(process.env.ADMIN_LOGIN_LIMIT) || 20, // intentos por IP cada 15 min
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Demasiados intentos. Espere unos minutos.' },
@@ -35,7 +37,23 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   )).rows[0];
   await guardedLogin('admin_users', row, () => verify(password, row.password_hash));
   if (!row.consortium_active && !row.is_super) throw forbidden('Consorcio desactivado');
+  // doble verificación del superadmin: el token solo sale después del código de WhatsApp
+  if (row.is_super && row.twofa_enabled && row.twofa_phone && !twofaOff()) {
+    let challenge;
+    try { challenge = await sendCode(row.id, 'login', row.twofa_phone); } catch (e) {
+      if (e.status) throw e;
+      throw new HttpError(503, `No se pudo enviar el código por WhatsApp: ${e.message}`);
+    }
+    return res.json({ twofa: true, challenge, phone: maskPhone(row.twofa_phone) });
+  }
   res.json({ token: sign({ typ: 'admin', sub: row.id }, '8h') });
+}));
+
+// segundo paso: el código que llegó por WhatsApp
+r.post('/login/verify', loginLimiter, h(async (req, res) => {
+  const row = await checkCode(req.body.challenge, req.body.code, 'login');
+  await audit(`admin:${row.admin_id}`, 'admin.login.2fa', {}, undefined, null);
+  res.json({ token: sign({ typ: 'admin', sub: row.admin_id }, '8h') });
 }));
 
 r.use(requireAdmin);
@@ -61,6 +79,51 @@ async function own(kind, rawId, cid, c = { query: q }) {
 }
 /** Igual que own(), pero acepta vacío (devuelve null). */
 const ownOpt = (kind, rawId, cid, c) => (rawId ? own(kind, rawId, cid, c) : null);
+
+// ---------------------------------------------------------------- doble verificación (solo superadmin)
+r.get('/twofa', requireSuper, h(async (req, res) => {
+  const a = (await q('select twofa_enabled, twofa_phone from admin_users where id = $1', [req.admin.id])).rows[0];
+  res.json({ enabled: a.twofa_enabled, phone: a.twofa_phone ? maskPhone(a.twofa_phone) : '', whatsapp: waConfigured(), emergencyOff: twofaOff() });
+}));
+// 1) mandar un código de prueba al número
+r.post('/twofa/start', requireSuper, h(async (req, res) => {
+  const phone = String(req.body.phone || '').replace(/\D/g, '');
+  if (phone.length < 10 || phone.length > 15) throw bad('Escriba el número de WhatsApp con el código del país (ej. 18095551234)');
+  let challenge;
+  try { challenge = await sendCode(req.admin.id, 'setup', phone); } catch (e) {
+    if (e.status) throw e;
+    throw new HttpError(503, `No se pudo enviar el código por WhatsApp: ${e.message}`);
+  }
+  res.json({ challenge, phone: maskPhone(phone) });
+}));
+// 2) si el código llegó y está bien, se activa
+r.post('/twofa/confirm', requireSuper, h(async (req, res) => {
+  const row = await checkCode(req.body.challenge, req.body.code, 'setup');
+  if (row.admin_id !== req.admin.id) throw forbidden();
+  await q('update admin_users set twofa_enabled = true, twofa_phone = $2 where id = $1', [req.admin.id, row.phone]);
+  await audit(who(req), 'admin.2fa.on', { phone: maskPhone(row.phone) }, undefined, req.cid);
+  res.json({ enabled: true, phone: maskPhone(row.phone) });
+}));
+// apagar: pide la clave
+r.post('/twofa/disable', requireSuper, h(async (req, res) => {
+  const a = (await q('select password_hash from admin_users where id = $1', [req.admin.id])).rows[0];
+  if (!(await verify(str(req.body.password, 'clave', { max: 100 }), a.password_hash))) throw forbidden('Clave incorrecta');
+  await q('update admin_users set twofa_enabled = false where id = $1', [req.admin.id]);
+  await audit(who(req), 'admin.2fa.off', {}, undefined, req.cid);
+  res.json({ enabled: false });
+}));
+
+// Cambiar mi clave: pide la clave actual; cierra las demás sesiones abiertas
+r.post('/me/password', h(async (req, res) => {
+  const cur = str(req.body.current, 'clave actual', { max: 100 });
+  const next = str(req.body.password, 'clave nueva', { min: 10, max: 100 });
+  if (!/\d/.test(next) || !/[a-zA-Z]/.test(next)) throw bad('La clave nueva debe tener letras y números (mínimo 10)');
+  const a = (await q('select password_hash from admin_users where id = $1', [req.admin.id])).rows[0];
+  if (!(await verify(cur, a.password_hash))) throw forbidden('La clave actual no es correcta');
+  await q('update admin_users set password_hash = $2, tokens_valid_after = now() where id = $1', [req.admin.id, await hash(next)]);
+  await audit(who(req), 'admin.password', {}, undefined, req.cid);
+  res.json({ token: sign({ typ: 'admin', sub: req.admin.id }, '8h') });
+}));
 
 r.get('/me', h(async (req, res) => {
   const k = (await q('select id, slug, name, max_bancas, active from consortiums where id = $1', [req.cid])).rows[0];
@@ -1524,7 +1587,7 @@ const REPORT_COMPUTE = {
 
 /** Reportes genéricos (ver src/reports.js). */
 r.get('/reports/run/:key', h(async (req, res) => {
-  const rep = REPORTS[req.params.key];
+  const rep = Object.hasOwn(REPORTS, req.params.key) ? REPORTS[req.params.key] : null;
   if (!rep) throw notFound('Reporte no encontrado');
   const today = await businessDate();
   const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
@@ -1535,7 +1598,7 @@ r.get('/reports/run/:key', h(async (req, res) => {
   const status = ['valid', 'void', 'paid'].includes(req.query.status) ? req.query.status : null;
   const f = { groupId: opt(req.query.groupId), bancaId: opt(req.query.bancaId), routeId: opt(req.query.routeId) };
   let rows;
-  if (REPORT_COMPUTE[req.params.key]) {
+  if (Object.hasOwn(REPORT_COMPUTE, req.params.key)) {
     rows = await REPORT_COMPUTE[req.params.key]({ cid: req.cid, from, to, today, f, account: req.query.account ? String(req.query.account) : null });
   } else {
     // Multi: el superadministrador ve todos los consorcios (o el que elija); los demás solo el suyo
@@ -2396,7 +2459,7 @@ r.post('/consortiums/:id/admins', requireSuper, h(async (req, res) => {
   const row = (await q(
     `insert into admin_users (username, password_hash, consortium_id) values ($1,$2,$3)
      on conflict (username) do update set password_hash = excluded.password_hash,
-            failed_attempts = 0, locked_until = null
+            failed_attempts = 0, locked_until = null, tokens_valid_after = now()
        where admin_users.consortium_id = excluded.consortium_id and not admin_users.is_super
      returning id`,
     [username, await hash(password), id],

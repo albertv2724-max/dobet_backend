@@ -697,7 +697,7 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
   const kind = POS_MOVE[req.body.kind];
   if (!kind) throw bad('Tipo de movimiento inválido');
   const amount = num(req.body.amount, 'monto', { min: 1, max: 10_000_000 });
-  const note = req.body.note ? String(req.body.note).trim().slice(0, 200) : '';
+  const note = req.body.note ? String(req.body.note).replace(/[<>]/g, '').trim().slice(0, 200) : '';
   if (kind.action === 'gasto' && !note) throw bad('Escriba el concepto del gasto');
   const clientRef = req.body.clientRef ? String(req.body.clientRef).slice(0, 60) : null;
   const out = await tx(async (c) => {
@@ -775,7 +775,7 @@ r.get('/messages', requireTerminal, h(async (req, res) => {
 
 r.post('/messages', requireTerminal, h(async (req, res) => {
   const t = req.terminal;
-  const body = str(req.body.body, 'mensaje', { max: 500 });
+  const body = str(req.body.body, 'mensaje', { max: 500 }).replace(/[<>]/g, '');
   const row = (await q(
     `insert into pos_messages (consortium_id, banca_id, from_office, body, created_by) values ($1,$2,false,$3,$4)
      returning id`, [t.consortium_id, t.banca_id, body, `terminal:${t.cashier}`],
