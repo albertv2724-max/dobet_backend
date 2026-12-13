@@ -198,3 +198,6 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .kvbox div { background: #e6ecf8; border-radius: 10px; padding: 8px 10px; }
 .kvbox span { display: block; font-size: 12px; color: var(--muted); }
 .kvbox b { font-size: 20px; color: var(--blue-dark); }
+
+.qr-reader { width: 100%; min-height: 260px; background: #000; border-radius: 12px; overflow: hidden; }
+.qr-reader video { width: 100% !important; object-fit: cover; }

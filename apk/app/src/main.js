@@ -1,7 +1,4 @@
-import {
-  CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint, CapacitorBarcodeScannerAndroidScanningLibrary,
-  CapacitorBarcodeScannerCameraDirection,
-} from '@capacitor/barcode-scanner';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import {
   $, esc, money, uuid, toast, openModal, closeModal, confirmModal, busy, drParts, fmt12,
 } from './util.js';
@@ -803,25 +800,38 @@ async function findSerial(qr) {
     showTicket(ticket.serial, { ...ticket, action: S.findKind });
   } catch (e) { toast(e.message, 'bad'); }
 }
-// Lector de QR con ZXing: funciona sin los servicios de Google (POS Sunmi y teléfonos sin Google)
+// Lector de QR con ZXing (en JavaScript, dentro de la app): no necesita los servicios de Google
+// y funciona en cualquier Android, también en las POS viejas.
+let QR = null;
 async function scanQr() {
+  const kind = S.findKind;
+  openModal(`<h2>Escanear código QR</h2>
+    <div id="qr-reader" class="qr-reader"></div>
+    <div class="muted center" style="margin-top:6px">Apunte al código QR del ticket</div>
+    <button class="btn gray block" data-act="qr-cancel" style="margin-top:10px">Cancelar</button>`);
   try {
-    const r = await CapacitorBarcodeScanner.scanBarcode({
-      hint: CapacitorBarcodeScannerTypeHint.QR_CODE,
-      scanInstructions: 'Apunte al código QR del ticket',
-      scanButton: false,
-      cameraDirection: CapacitorBarcodeScannerCameraDirection.BACK,
-      android: { scanningLibrary: CapacitorBarcodeScannerAndroidScanningLibrary.ZXING },
-    });
-    const raw = String(r?.ScanResult || '').trim();
-    if (!raw) return;
-    if (!/^DOBET:\d+:[0-9A-Z]{9}$/i.test(raw)) return toast('Ese QR no es de un ticket DObet', 'bad');
-    findSerial(raw);
+    QR = new Html5Qrcode('qr-reader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], verbose: false });
+    await QR.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, async (text) => {
+      const raw = String(text || '').trim();
+      await qrStop();
+      if (!/^DOBET:\d+:[0-9A-Z]{9}$/i.test(raw)) { closeModal(); serialModal(kind); return toast('Ese QR no es de un ticket DObet', 'bad'); }
+      S.findKind = kind;
+      findSerial(raw);
+    }, () => {});
+    // si cierran la ventana de otra forma, se apaga la cámara
+    const iv = setInterval(() => { if (!QR || !document.getElementById('qr-reader')) { clearInterval(iv); qrStop(); } }, 500);
   } catch (e) {
+    await qrStop();
+    closeModal();
+    serialModal(kind);
     const m = String(e?.message || e);
-    if (/cancel/i.test(m)) return;
-    toast(/permis/i.test(m) ? 'Permita el uso de la cámara para leer el QR.' : 'No se pudo abrir la cámara. Escriba el Ticket y el Serial.', 'bad');
+    toast(/permis|NotAllowed/i.test(m) ? 'Permita el uso de la cámara para leer el QR.' : 'No se pudo abrir la cámara. Escriba el Ticket y el Serial.', 'bad');
   }
+}
+async function qrStop() {
+  const q = QR; QR = null;
+  if (!q) return;
+  try { if (q.isScanning) await q.stop(); q.clear(); } catch { /* ya estaba detenido */ }
 }
 
 // ---- Ticket Pendiente: ganadores sin pagar
@@ -1212,6 +1222,7 @@ const actions = {
   'm-pay': () => serialModal('pay'),
   'm-find': () => findSerial(),
   'm-scan': () => scanQr(),
+  'qr-cancel': async () => { const k = S.findKind; await qrStop(); closeModal(); serialModal(k); },
   'print-orig': () => { closeModal(); if (S.lastPrinted) printTicket(S.lastPrinted, false); },
   'pend-pay': (el) => serialModal('pay', el.dataset.no),
   'm-summary': () => setTab('summary'),

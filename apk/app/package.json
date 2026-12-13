@@ -10,12 +10,12 @@
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
-    "@capacitor/barcode-scanner": "^2.2.6",
     "@capacitor/core": "^7.0.0",
     "@capacitor/device": "^7.0.0",
     "@capacitor/preferences": "^7.0.0",
     "@kduma-autoid/capacitor-sunmi-printer": "^0.5.6",
-    "capacitor-thermal-printer": "^0.2.5"
+    "capacitor-thermal-printer": "^0.2.5",
+    "html5-qrcode": "^2.3.9"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0",
