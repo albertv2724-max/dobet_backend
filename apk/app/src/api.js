@@ -46,19 +46,23 @@ export function normalizeUrl(input) {
 }
 
 export async function call(method, path, body, { auth = true, timeout = 15000 } = {}) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeout);
+  // AbortController no existe en el navegador viejo de las POS (Android 7): ahí el límite de tiempo va con Promise.race
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer;
+  const late = new Promise((_, rej) => {
+    timer = setTimeout(() => { if (ctrl) ctrl.abort(); const e = new Error('timeout'); e.name = 'AbortError'; rej(e); }, timeout);
+  });
   let res;
   try {
-    res = await fetch(baseUrl + path, {
+    res = await Promise.race([late, fetch(baseUrl + path, {
       method,
       headers: {
         'Content-Type': 'application/json',
         ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
-    });
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    })]);
   } catch (e) {
     throw new ApiError(0, e.name === 'AbortError' ? 'La conexión tardó demasiado' : 'Sin conexión con el servidor');
   } finally {

@@ -65,12 +65,12 @@ export function busy(btn, on, label) {
 export const TZ = 'America/Santo_Domingo';
 
 /** Hora de República Dominicana a partir del reloj del servidor. */
+// República Dominicana es UTC-4 todo el año (no cambia la hora). Se calcula a mano porque
+// Intl.formatToParts no existe en el navegador viejo de las POS.
 export function drParts(ms) {
-  const f = new Intl.DateTimeFormat('en-GB', {
-    timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  });
-  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
-  return { hh: p.hour === '24' ? '00' : p.hour, mm: p.minute, ss: p.second };
+  const d = new Date(ms - 4 * 3600 * 1000);
+  const two = (n) => String(n).padStart(2, '0');
+  return { hh: two(d.getUTCHours()), mm: two(d.getUTCMinutes()), ss: two(d.getUTCSeconds()) };
 }
 
 export function fmt12(hhmm) {
