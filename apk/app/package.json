@@ -4,12 +4,14 @@
   "private": true,
   "description": "DObet POS + Cobrador (Android, Capacitor)",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=iife --target=chrome55 --outfile=www/app.js",
+    "build": "node build.mjs",
     "sync": "npm run build && cap sync android",
-    "open": "cap open android"
+    "open": "cap open android",
+    "check": "eslint src && node check-css.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.1.2",
     "@capacitor/core": "^7.0.0",
     "@capacitor/device": "^7.0.0",
     "@capacitor/preferences": "^7.0.0",
@@ -20,6 +22,10 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0",
-    "esbuild": "^0.24.0"
+    "doiuse": "^6.0.6",
+    "esbuild": "^0.24.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-compat": "^6.2.1",
+    "postcss": "^8.5.35"
   }
 }

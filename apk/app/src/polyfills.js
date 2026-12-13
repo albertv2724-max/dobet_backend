@@ -1,7 +1,7 @@
 // Las POS (Sunmi y otras) traen Android con un navegador interno (WebView) viejo que no
 // conoce funciones nuevas de JavaScript. Si falta una, la app se queda en blanco.
 // Aquí se agregan las que usa la app y sus librerías. Va primero que todo.
-/* eslint-disable no-extend-native */
+
 (function (g) {
   if (typeof globalThis === 'undefined') g.globalThis = g;
 })(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : this);

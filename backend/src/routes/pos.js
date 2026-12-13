@@ -67,7 +67,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
 const updateLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
   message: { error: 'Demasiados intentos. Espere unos minutos.' } });
 export const APP_UPDATE_DEFAULTS = {
-  code: '', version: '',
+  code: '', version: '', minVersion: '',
   url: 'https://github.com/albertv2724-max/dobet_backend/releases/latest/download/DObet-POS.apk',
 };
 /** Botón Descargar de la app: con el código de actualización devuelve el enlace de la versión disponible. */
@@ -77,6 +77,24 @@ r.post('/app/update', updateLimiter, h(async (req, res) => {
   if (!st.code) throw forbidden('La oficina todavía no ha puesto un código de actualización');
   if (!code || code !== st.code) throw forbidden('Código de actualización incorrecto');
   res.json({ url: st.url, version: st.version || null });
+}));
+
+/** Compara versiones tipo 1.0.50. Devuelve null si alguna no es un número de versión. */
+export function cmpVersion(a, b) {
+  const ok = (v) => /^\d+(\.\d+){0,3}$/.test(String(v || ''));
+  if (!ok(a) || !ok(b)) return null;
+  const pa = String(a).split('.').map(Number); const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+/** La app pregunta al abrir si su versión todavía se puede usar (actualización obligatoria). */
+r.get('/app/check', h(async (req, res) => {
+  const st = { ...APP_UPDATE_DEFAULTS, ...((await q("select value from app_settings where key = 'app_update'")).rows[0]?.value || {}) };
+  const required = !!st.minVersion && cmpVersion(req.query.v, st.minVersion) === -1;
+  res.json({ required, minVersion: st.minVersion || null, url: st.url });
 }));
 
 // ---------------------------------------------------------------- bootstrap
