@@ -37,7 +37,13 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   if (b.phone) out.push(line(`Tel: ${b.phone}`, { align: 'center' }));
   out.push(line(rule(w)));
   if (copy) out.push(line('*** COPIA ***', { align: 'center', bold: true }));
-  out.push(line(`Ticket: ${ticket.serial}`, { bold: true }));
+  if (ticket.ticketNo) {
+    out.push(line(cols('Ticket:', String(ticket.ticketNo), w), { bold: true, big: true }));
+    // el serial y el QR solo van en el original: la copia no sirve para cobrar
+    if (!copy && ticket.payCode) out.push(line(cols('Serial:', ticket.payCode, w), { bold: true }));
+  } else {
+    out.push(line(`Ticket: ${ticket.serial}`, { bold: true }));
+  }
   out.push(line(`Fecha: ${ticket.printedAt}`));
   out.push(line(`Terminal: ${boot.terminal.terminalNo}  Cajero: ${boot.terminal.cashier}`));
   out.push(line(rule(w)));
@@ -55,9 +61,17 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
   }
   out.push(line(rule(w)));
   out.push(line(cols('TOTAL RD$', money(ticket.total), w), { bold: true, big: true }));
-  out.push({ barcode: ticket.serial });
+  if (ticket.ticketNo && ticket.payCode && !copy) {
+    out.push({ qr: `DOBET:${ticket.ticketNo}:${ticket.payCode.replace('-', '')}` });
+    out.push(line('Escanee para pagar', { align: 'center' }));
+  } else if (!ticket.ticketNo) {
+    out.push({ barcode: ticket.serial });
+  }
+  out.push(line(rule(w)));
   out.push(line(b.footer || 'Revise su ticket. Gracias por su jugada.', { align: 'center' }));
-  out.push(line('Pague solo con este ticket original', { align: 'center' }));
+  if (copy) out.push(line('COPIA: no valida para cobrar', { align: 'center', bold: true }));
+  else if (ticket.ticketNo) out.push(line('Para cobrar presente este ticket con su Ticket y Serial', { align: 'center' }));
+  else out.push(line('Pague solo con este ticket original', { align: 'center' }));
   return out;
 }
 
@@ -211,7 +225,8 @@ export function testReceipt(label, w) {
     line(cols('Pale 25-48', '5.00', w)),
     line(rule(w)),
     line('Acentos: a e i o u n', { align: 'center' }),
-    { barcode: '0010000123-4821' },
+    { qr: 'DOBET:1000:123456ABC' },
+    { text: 'Prueba de QR', align: 'center' },
   ];
 }
 
@@ -225,30 +240,26 @@ async function ensureBluetooth(address) {
 
 async function printBluetooth(lines, { address, cut }) {
   await ensureBluetooth(address);
-
-  // Texto
+  // Se imprime en orden; el QR o el código de barras van en su sitio. Si el modelo no los soporta, el texto sale igual.
   let b = CapacitorThermalPrinter.begin();
-  const barcodes = [];
+  let pending = false;
+  const flush = async () => { if (pending) { await b.clearFormatting().write(); pending = false; } b = CapacitorThermalPrinter.begin(); };
   for (const l of lines) {
-    if (l.barcode) { barcodes.push(l.barcode); continue; }
-    b = b.align(l.align || 'left').bold(!!l.bold).doubleWidth(false).doubleHeight(!!l.big).text(`${ascii(l.text)}\n`);
-  }
-  b = b.clearFormatting();
-  if (!barcodes.length) b = b.text('\n\n\n');
-  if (!barcodes.length && cut) b = b.cutPaper();
-  await b.write();
-
-  // Código de barras (si el modelo no lo soporta, el ticket de texto ya salió completo)
-  if (barcodes.length) {
-    try {
-      let c = CapacitorThermalPrinter.begin().align('center');
-      for (const code of barcodes) c = c.barcode('CODE128', code).text('\n');
-      await c.clearFormatting().text('\n\n\n').write();
-    } catch {
-      await CapacitorThermalPrinter.begin().text('\n\n\n').write().catch(() => {});
+    if (l.qr || l.barcode) {
+      await flush();
+      try {
+        let c = CapacitorThermalPrinter.begin().align('center');
+        c = l.qr ? c.qr(l.qr) : c.barcode('CODE128', l.barcode);
+        await c.text('\n').clearFormatting().write();
+      } catch { /* sin soporte: se sigue con el texto */ }
+      continue;
     }
-    if (cut) await CapacitorThermalPrinter.begin().cutPaper().write().catch(() => {});
+    b = b.align(l.align || 'left').bold(!!l.bold).doubleWidth(false).doubleHeight(!!l.big).text(`${ascii(l.text)}\n`);
+    pending = true;
   }
+  b = b.clearFormatting().text('\n\n\n');
+  if (cut) b = b.cutPaper();
+  await b.write();
 }
 
 // ------------------------------------------------------------------ Sunmi (impresora interna)
@@ -262,6 +273,12 @@ async function printSunmi(lines) {
   await SunmiPrinter.enterPrinterBuffer({ clean: true });
   try {
     for (const l of lines) {
+      if (l.qr) {
+        await SunmiPrinter.setAlignment({ alignment: 'center' });
+        await SunmiPrinter.printQRCode({ content: l.qr, size: 8, error_correction: 1 });
+        await SunmiPrinter.printText({ text: '\n' });
+        continue;
+      }
       if (l.barcode) {
         await SunmiPrinter.setAlignment({ alignment: 'center' });
         await SunmiPrinter.printBarCode({
