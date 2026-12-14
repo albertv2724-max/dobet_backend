@@ -448,7 +448,8 @@ function kpRender() {
   $('#kp-amt').classList.toggle('ph', !KP.amt);
   $('#fb-num').classList.toggle('on', !KP.mode && KP.f === 'num');
   $('#fb-amt').classList.toggle('on', !KP.mode && KP.f === 'amt');
-  $('#kp-count').textContent = `${S.cart.length} jugada${S.cart.length === 1 ? '' : 's'}`;
+  const nG = cartGroups().length;
+  $('#kp-count').textContent = `${nG} jugada${nG === 1 ? '' : 's'}`;
   $('#kp-total').textContent = `Total: ${money(cartTotal())}`;
   kpPanel();
 }
@@ -502,12 +503,13 @@ function kpPanel() {
     return;
   }
   if (KP.mode === 'ju') {
-    const names = lotNames();
-    box.innerHTML = `<div class="card"><h3>Jugadas (JU)</h3>${S.cart.length ? `<div class="list">${S.cart.map((p, i) => {
+    const ab = lotAbbr();
+    box.innerHTML = `<div class="card"><h3>Jugadas (JU)</h3>${S.cart.length ? `<div class="list">${cartGroups().map((g, i) => {
+      const p = g.plays[0];
       const ed = KP.edit && KP.edit.i === i;
       return `<div class="item ${ed ? 'editing' : ''}"><div class="grow">
           <b class="mono" ${ed ? 'data-act="kp-edit-f" data-f="number"' : ''}>${esc(showNumber(ed && KP.edit.f === 'number' ? KP.edit.v : p.number))}</b>
-          <div class="muted" style="font-size:12px" ${ed ? 'data-act="kp-edit-f" data-f="amount"' : ''}>${TYPE_LABEL[p.type]} · ${esc(names[p.lotteryId] || p.lotteryId)}${p.lottery2Id ? ` + ${esc(names[p.lottery2Id] || p.lottery2Id)}` : ''} · ${ed ? `editando ${KP.edit.f === 'number' ? 'número' : 'monto'}: <b>${esc(KP.edit.v || '0')}</b>` : money(p.amount)}</div></div>
+          <div class="muted" style="font-size:12px" ${ed ? 'data-act="kp-edit-f" data-f="amount"' : ''}>${TYPE_LABEL[p.type]} · ${esc(p.lottery2Id ? `${ab(p.lotteryId)} + ${ab(p.lottery2Id)}` : g.lots.map(ab).join(' - '))} · ${ed ? `editando ${KP.edit.f === 'number' ? 'número' : 'monto'}: <b>${esc(KP.edit.v || '0')}</b>` : money(p.amount)}</div></div>
         ${ed ? `<button class="ib blue" data-act="kp-e" aria-label="Guardar">✓</button><button class="ib red-line" data-act="kp-edit-x" aria-label="Cancelar">✕</button>`
           : `<button class="ib blue-line" data-act="kp-edit" data-i="${i}" aria-label="Modificar">✎</button><button class="ib red-line" data-act="rm" data-i="${i}" aria-label="Eliminar">🗑</button>`}</div>`;
     }).join('')}</div><div class="total"><span>Total</span><span>${money(cartTotal())}</span></div>
@@ -735,21 +737,40 @@ function genConfirm() {
   kpRender();
 }
 
+// ---- JU: la pizarra muestra cada jugada UNA vez con las siglas de sus loterías abajo
+// ("Palé · NAC - LE · 10.00"); el total cuenta todas las loterías. Modificar o borrar
+// una jugada lo hace en todas sus loterías.
+function cartGroups() {
+  const m = new Map();
+  for (const p of S.cart) {
+    const k = p.lottery2Id ? `sp|${p.lotteryId}|${p.lottery2Id}|${p.number}|${p.amount}` : `${p.type}|${p.number}|${p.amount}`;
+    if (!m.has(k)) m.set(k, { plays: [], lots: [] });
+    const g = m.get(k);
+    g.plays.push(p);
+    if (!g.lots.includes(p.lotteryId)) g.lots.push(p.lotteryId);
+  }
+  return [...m.values()];
+}
+function lotAbbr() {
+  const m = new Map(S.boot.lotteries.map((l) => [l.id, l]));
+  return (id) => { const l = m.get(id); return ((l && l.abbr) || ((l && l.name) || id).replace(/[^A-Za-z0-9]/g, '').slice(0, 3)).toUpperCase(); };
+}
+
 // ---- JU: modificar
 function editStart(i) {
-  const p = S.cart[i];
-  if (!p) return;
-  KP.edit = { i, f: 'amount', v: String(p.amount) };
+  const g = cartGroups()[i];
+  if (!g) return;
+  KP.edit = { i, plays: g.plays, f: 'amount', v: String(g.plays[0].amount) };
   kpRender();
 }
 function editConfirm() {
-  const p = S.cart[KP.edit.i];
+  const p = KP.edit.plays[0];
   const number = KP.edit.f === 'number' ? KP.edit.v : p.number;
   const amount = KP.edit.f === 'amount' ? Number(KP.edit.v) : p.amount;
   if (p.type === 'super_pale' && number.length !== 4) return toast('El Super Palé lleva 4 dígitos (un palé)', 'bad');
   const err = validPlay(number, amount);
   if (err) return toast(err, 'bad');
-  Object.assign(p, { number, amount, type: p.type === 'super_pale' ? 'super_pale' : TYPE_BY_LEN[number.length] });
+  for (const x of KP.edit.plays) Object.assign(x, { number, amount, type: x.type === 'super_pale' ? 'super_pale' : TYPE_BY_LEN[number.length] });
   S.clientRef = null; KP.edit = null;
   kpRender();
 }
@@ -1473,9 +1494,13 @@ const actions = {
   'ct-scan': () => ctScan(),
   'kp-cancel': () => { KP.mode = null; KP.gen = null; kpRender(); },
   'kp-edit': (el) => editStart(Number(el.dataset.i)),
-  'kp-edit-f': (el) => { const p = S.cart[KP.edit.i]; KP.edit.f = el.dataset.f; KP.edit.v = el.dataset.f === 'number' ? p.number : String(p.amount); kpRender(); },
+  'kp-edit-f': (el) => { const p = KP.edit.plays[0]; KP.edit.f = el.dataset.f; KP.edit.v = el.dataset.f === 'number' ? p.number : String(p.amount); kpRender(); },
   'kp-edit-x': () => { KP.edit = null; kpRender(); },
-  rm: (el) => { S.cart.splice(Number(el.dataset.i), 1); S.clientRef = null; KP.edit = null; updateCart(); },
+  rm: (el) => {
+    const g = cartGroups()[Number(el.dataset.i)];
+    if (g) S.cart = S.cart.filter((p) => !g.plays.includes(p));
+    S.clientRef = null; KP.edit = null; updateCart();
+  },
   clear: () => { S.cart = []; S.clientRef = null; KP.edit = null; updateCart(); },
   sell: (el) => sell(el),
   search: async () => {
