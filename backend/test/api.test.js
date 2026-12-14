@@ -14,7 +14,9 @@ if (!url) {
 process.env.DATABASE_URL = url;
 process.env.JWT_SECRET = 'x'.repeat(48);
 process.env.COLLECTOR_API = 'on';
+process.env.REQUIRE_PROFILES = 'off'; // las pruebas viejas venden sin Pagos/Límites; hay una prueba aparte que lo exige
 process.env.ADMIN_LOGIN_LIMIT = '500';
+process.env.POS_LOGIN_LIMIT = '500';
 
 const { pool, q } = await import('../src/db.js');
 const { buildApp } = await import('../src/server.js');
@@ -1627,4 +1629,35 @@ test('Super Palé: dos loterías, gana con los dos números en primera (cualquie
   assert.equal(Number((await api('GET', `/api/pos/tickets/${w2.ticket.serial}`, { token: tok })).ticket.prizeTotal), 20000);
   assert.equal(Number((await api('GET', `/api/pos/tickets/${l1.ticket.serial}`, { token: tok })).ticket.prizeTotal), 0);
   // el super palé no se paga como palé normal: 05-77 salió 1ra-2da en SP Uno, pero es super palé → 0
+});
+
+test('una banca sin Pagos ni Límites asignados no puede vender', async () => {
+  process.env.REQUIRE_PROFILES = 'on';
+  try {
+    await api('PUT', '/api/admin/consortiums/1', { token: S.admin, body: { limitProfileId: null } });
+    const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Exige' } });
+    const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '097', name: 'Banca Exige', groupId: g.group.id } });
+    const lg = await api('POST', '/api/pos/login', {
+      body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-EXI097', pairCode: nb.terminal.pairCode },
+    });
+    assert.ok(lg.token, JSON.stringify({ nb, lg }));
+    const pos = lg.token;
+    const plays = [{ lotteryId: 'abierta', number: '12', amount: 5 }];
+    let r = await api('POST', '/api/pos/tickets', { token: pos, body: { plays } });
+    assert.equal(r.status, 400);
+    assert.match(r.error, /no tiene Pagos ni Límites asignados/);
+    assert.equal((await api('POST', '/api/pos/tickets/check', { token: pos, body: { plays } })).status, 400);
+
+    const pay = await api('POST', '/api/admin/payouts', { token: S.admin, body: { name: 'Pagos Exige', values: [] } });
+    assert.equal(pay.status, 201);
+    await api('PUT', `/api/admin/groups/${g.group.id}`, { token: S.admin, body: { payoutProfileId: pay.payout.id } });
+    r = await api('POST', '/api/pos/tickets', { token: pos, body: { plays } });
+    assert.equal(r.status, 400);
+    assert.match(r.error, /no tiene Límites asignados/);
+
+    const lim = await api('POST', '/api/admin/limits', { token: S.admin, body: { name: 'Límites Exige', values: [] } });
+    assert.equal(lim.status, 201);
+    await api('PUT', `/api/admin/bancas/${nb.banca.id}`, { token: S.admin, body: { limitProfileId: lim.limit.id } });
+    assert.equal((await api('POST', '/api/pos/tickets', { token: pos, body: { plays } })).status, 201);
+  } finally { process.env.REQUIRE_PROFILES = 'off'; }
 });
