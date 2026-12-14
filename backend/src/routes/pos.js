@@ -13,7 +13,7 @@ const r = Router();
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 40,
+  limit: Number(process.env.POS_LOGIN_LIMIT) || 40, // intentos por IP cada 15 min
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Demasiados intentos desde este dispositivo. Espere unos minutos.' },
@@ -313,6 +313,22 @@ async function checkNumberLimits(c, t, date, plays, lotById, lock = true) {
   }
 }
 
+/**
+ * Una banca solo vende si tiene Pagos y Límites asignados (en la banca o en su grupo;
+ * el límite también puede venir del consorcio). Se puede apagar con REQUIRE_PROFILES=off.
+ */
+async function requireProfiles(c, t) {
+  if (process.env.REQUIRE_PROFILES === 'off') return;
+  const r = (await c.query(
+    `select coalesce(b.payout_profile_id, g.payout_profile_id) as pay,
+            coalesce(b.limit_profile_id, g.limit_profile_id, k.limit_profile_id) as lim
+       from bancas b join groups g on g.id = b.group_id join consortiums k on k.id = b.consortium_id
+      where b.id = $1`, [t.banca_id],
+  )).rows[0];
+  const falta = [!r?.pay && 'Pagos', !r?.lim && 'Límites'].filter(Boolean);
+  if (falta.length) throw bad(`Esta banca no tiene ${falta.join(' ni ')} asignados: no puede vender. Asígnelos en el panel (Lotería → ${falta.join(' / ')} → Asignar).`);
+}
+
 /** Convierte y valida las jugadas que manda el POS. */
 function parsePlays(list) {
   return list.map((p) => {
@@ -341,6 +357,7 @@ function parsePlays(list) {
  * límites por número y límite diario. Con lock=false solo consulta (lo usa el POS al anotar la jugada).
  */
 async function validatePlays(c, t, plays, lock) {
+  await requireProfiles(c, t);
   const lotIds = [...new Set(plays.flatMap((p) => (p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId])))];
   const lots = (await c.query(
     `select l.id, l.name, l.product_unique, lottery_open_now(l, $2) as open
