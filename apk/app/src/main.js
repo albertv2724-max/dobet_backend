@@ -467,7 +467,11 @@ function updateChips() {
   const sig = (S.sp ? `sp:${S.sp.join('+')}|` : '') + lots.map((l) => `${l.id}:${isOpen(l) ? 1 : 0}:${S.sel.has(l.id) ? 1 : 0}`).join('|');
   if (sig === S.chipSig) return;
   S.chipSig = sig;
-  for (const l of lots) if (!isOpen(l)) S.sel.delete(l.id);
+  for (const l of lots) {
+    if (isOpen(l) || !S.sel.has(l.id)) continue;
+    S.sel.delete(l.id);
+    if (S.cart.some((p) => p.lotteryId === l.id || p.lottery2Id === l.id)) toast(`Lotería cerrada: ${l.name}. Quite sus jugadas del ticket`, 'bad');
+  }
   if (S.sp) {
     const names = lotNames();
     box.innerHTML = `<button class="sp-band" data-act="kp-sp"><b>SUPER PALÉ</b> ${esc(names[S.sp[0]])} + ${esc(names[S.sp[1]])}</button>`;
@@ -559,16 +563,88 @@ function pushPlays(list) {
     if (list.some(({ number }) => number.length !== 4)) { toast('Super Palé: solo palés (4 dígitos). Quite el SP para vender quinielas o tripletas', 'bad'); return false; }
     if (S.cart.length + list.length > 60) { toast('Máximo 60 jugadas por ticket', 'bad'); return false; }
     const [lotteryId, lottery2Id] = S.sp;
-    for (const { number, amount } of list) S.cart.push({ lotteryId, lottery2Id, number, type: 'super_pale', amount });
+    const added = list.map(({ number, amount }) => ({ lotteryId, lottery2Id, number, type: 'super_pale', amount }));
+    S.cart.push(...added);
     S.clientRef = null;
+    checkAdded(added);
     return true;
   }
   const lots = [...S.sel];
   if (!lots.length) { toast('Seleccione al menos una lotería (botón L)', 'bad'); return false; }
   if (S.cart.length + list.length * lots.length > 60) { toast('Máximo 60 jugadas por ticket', 'bad'); return false; }
-  for (const { number, amount } of list) for (const lotteryId of lots) S.cart.push({ lotteryId, number, type: TYPE_BY_LEN[number.length], amount });
+  const added = [];
+  const skip = new Set();
+  for (const { number, amount } of list) {
+    for (const lotteryId of lots) {
+      const type = TYPE_BY_LEN[number.length];
+      if (accepts(lotteryId, type)) added.push({ lotteryId, number, type, amount }); else skip.add(lotteryId);
+    }
+  }
+  onlyNotice(skip);
+  if (!added.length) return false;
+  S.cart.push(...added);
   S.clientRef = null;
+  checkAdded(added);
   return true;
+}
+
+// Al anotar, se le pregunta al servidor (sin vender) si la lotería sigue abierta y si queda tope
+// para ese número. Si no: se quita lo anotado y sale el aviso ("Lotería cerrada: ..." o
+// "Quiniela 67 · Nacional: 700 pesos disponibles"). Sin internet no se detiene: se revisa al vender.
+async function checkAdded(added) {
+  if (!added.length) return;
+  try {
+    await post('/api/pos/tickets/check', { plays: S.cart.map(({ lotteryId, lottery2Id, number, type, amount }) => ({ lotteryId, lottery2Id, number, type, amount })) }, { timeout: 8000 });
+  } catch (e) {
+    if (e.status !== 400) return;
+    for (const p of added) { const i = S.cart.indexOf(p); if (i >= 0) S.cart.splice(i, 1); }
+    S.clientRef = null;
+    kpRender();
+    toast(e.message, 'bad');
+  }
+}
+
+// Las jugadas van para todas las loterías marcadas: si después se marca otra, se le ponen
+// las mismas jugadas; si se desmarca (y queda otra marcada), se le quitan.
+function copyToLottery(id) {
+  let skip = false;
+  const seen = new Set(S.cart.filter((p) => p.lotteryId === id && !p.lottery2Id).map((p) => `${p.number}|${p.amount}`));
+  const added = [];
+  for (const p of S.cart) {
+    if (p.lottery2Id || p.lotteryId === id) continue;
+    const k = `${p.number}|${p.amount}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (!accepts(id, p.type)) { skip = true; continue; }
+    added.push({ lotteryId: id, number: p.number, type: p.type, amount: p.amount });
+  }
+  if (skip) onlyNotice(new Set([id]));
+  if (!added.length) return;
+  if (S.cart.length + added.length > 60) return toast('Máximo 60 jugadas por ticket: no se copiaron a esta lotería', 'bad');
+  S.cart.push(...added);
+  S.clientRef = null;
+  checkAdded(added);
+}
+// Lotería de producto único (ej. solo palé): no se le ponen otras jugadas
+const ONLY_NAME = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
+function accepts(lotteryId, type) {
+  const l = S.boot.lotteries.find((x) => x.id === lotteryId);
+  return !l || !l.onlyType || l.onlyType === type;
+}
+function onlyNotice(ids) {
+  const l = S.boot.lotteries.find((x) => ids.has(x.id));
+  if (l) toast(`${l.name} solo acepta ${ONLY_NAME[l.onlyType] || l.onlyType}`, 'bad');
+}
+function dropLottery(id) {
+  if (!S.sel.size) return;
+  S.cart = S.cart.filter((p) => p.lottery2Id || p.lotteryId !== id);
+  S.clientRef = null;
+}
+function chipToggle(id) {
+  const l = S.boot.lotteries.find((x) => x.id === id);
+  if (l && !isOpen(l)) return toast(`Lotería cerrada: ${l.name}`, 'bad');
+  if (S.sel.has(id)) { S.sel.delete(id); dropLottery(id); } else { S.sel.add(id); copyToLottery(id); }
+  S.chipSig = ''; updateChips(); kpRender();
 }
 
 function addPlay() {
@@ -596,7 +672,7 @@ function spPaint() {
     <p class="muted" style="margin:0 0 8px">Escoja <b>2 loterías</b>. Todos los palés que venda se harán Super Palé hasta que quite el SP.</p>
     <div class="chips">${lots.map((l) => {
       const open = isOpen(l);
-      return `<button class="chip ${pick.includes(l.id) ? 'on' : ''} ${open ? '' : 'closed'}" data-act="sp-chip" data-id="${esc(l.id)}" ${open ? '' : 'disabled'}>
+      return `<button class="chip ${pick.includes(l.id) ? 'on' : ''} ${open ? '' : 'closed'}" data-act="sp-chip" data-id="${esc(l.id)}">
         ${esc(l.name)}<small>${open ? 'Cierra ' : 'Cerró '}${fmt12(l.closeTime)}</small></button>`;
     }).join('')}</div>
     <div class="muted center" style="margin-top:8px">${pick.length}/2 escogidas</div>
@@ -605,6 +681,8 @@ function spPaint() {
       <button class="btn red grow" data-act="sp-ok" ${pick.length === 2 ? '' : 'disabled'}>Listo</button></div></div>`);
 }
 function spChip(id) {
+  const l = S.boot.lotteries.find((x) => x.id === id);
+  if (l && !isOpen(l)) return toast(`Lotería cerrada: ${l.name}`, 'bad');
   const i = S.spPick.indexOf(id);
   if (i >= 0) S.spPick.splice(i, 1);
   else if (S.spPick.length >= 2) return toast('Solo 2 loterías para el Super Palé', 'bad');
@@ -683,7 +761,7 @@ function lotteryModal() {
   openModal(`<h2>Loterías</h2>
     <div class="chips">${lots.map((l) => {
       const open = isOpen(l);
-      return `<button class="chip ${S.sel.has(l.id) ? 'on' : ''} ${open ? '' : 'closed'}" data-act="chip" data-id="${esc(l.id)}" ${open ? '' : 'disabled'}>
+      return `<button class="chip ${S.sel.has(l.id) ? 'on' : ''} ${open ? '' : 'closed'}" data-act="chip" data-id="${esc(l.id)}">
         ${esc(l.name)}<small>${open ? 'Cierra ' : 'Cerró '}${fmt12(l.closeTime)}</small></button>`;
     }).join('')}</div>
     <div class="quick" style="margin-top:10px"><button data-act="sel-all">Todas abiertas</button><button data-act="sel-none">Ninguna</button></div>
@@ -1370,12 +1448,11 @@ const actions = {
   logout: () => logout(),
   tab: (el) => setTab(el.dataset.v),
   reload: () => renderTab(),
-  chip: (el) => {
-    const id = el.dataset.id;
-    if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
-    S.chipSig = ''; updateChips();
+  chip: (el) => chipToggle(el.dataset.id),
+  'sel-all': () => {
+    S.boot.lotteries.filter(isOpen).forEach((l) => { if (!S.sel.has(l.id)) { S.sel.add(l.id); copyToLottery(l.id); } });
+    S.chipSig = ''; updateChips(); kpRender();
   },
-  'sel-all': () => { S.boot.lotteries.filter(isOpen).forEach((l) => S.sel.add(l.id)); S.chipSig = ''; updateChips(); },
   'sel-none': () => { S.sel.clear(); S.chipSig = ''; updateChips(); },
   'kp-d': (el) => kpDigit(el.dataset.d),
   'kp-del': () => kpDel(),
