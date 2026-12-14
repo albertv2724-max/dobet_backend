@@ -223,6 +223,7 @@ function spPayOf(pays, a, b) {
 /** Palé y tripleta valen igual en cualquier orden (12-34 = 34-12). */
 const normNumber = (n) => (n.length <= 2 ? n : n.match(/../g).sort().join(''));
 const showNumber = (n) => n.match(/../g).join('-');
+const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 
 /**
  * Límites de venta por número.
@@ -234,7 +235,7 @@ const showNumber = (n) => n.match(/../g).join('-');
  *     Utilizar el del grupo → lo que diga el grupo.
  * Lo ya vendido del mismo número + lo nuevo no puede pasar el límite de ese día.
  */
-async function checkNumberLimits(c, t, date, plays, lotById) {
+async function checkNumberLimits(c, t, date, plays, lotById, lock = true) {
   const prof = (await c.query(
     `select b.limit_profile_id as bp, g.limit_profile_id as gp, k.limit_profile_id as kp,
             b.config->>'limitBanca' as b_mode, g.config->>'limitBanca' as g_mode,
@@ -273,11 +274,11 @@ async function checkNumberLimits(c, t, date, plays, lotById) {
   let scopeId;
   if (scope === 'banca') { where = 'tk.banca_id = $1'; scopeId = t.banca_id; }
   if (scope === 'group') {
-    await c.query('select 1 from groups where id = $1 for update', [prof.group_id]);
+    if (lock) await c.query('select 1 from groups where id = $1 for update', [prof.group_id]);
     where = 'bb.group_id = $1'; scopeId = prof.group_id;
   }
   if (scope === 'consortium') {
-    await c.query('select 1 from consortiums where id = $1 for update', [prof.consortium_id]);
+    if (lock) await c.query('select 1 from consortiums where id = $1 for update', [prof.consortium_id]);
     where = 'bb.consortium_id = $1'; scopeId = prof.consortium_id;
   }
 
@@ -304,21 +305,17 @@ async function checkNumberLimits(c, t, date, plays, lotById) {
     if (used + p.add > limit + 1e-9) {
       const left = Math.max(0, Math.round((limit - used) * 100) / 100);
       const name = lotById.get(p.lotteryId)?.name || p.lotteryId;
-      const where2 = { banca: '', group: ' (límite del grupo)', consortium: ' (límite del consorcio)' }[scope];
-      throw bad(`Límite de ${TYPE_LABEL[p.type]} ${showNumber(p.number)} en ${name}${where2}: disponible RD$ ${left.toFixed(2)}`);
+      const pesos = Number.isInteger(left) ? String(left) : left.toFixed(2);
+      const e = bad(`${cap(TYPE_LABEL[p.type])} ${showNumber(p.number)} · ${name}: ${pesos} pesos disponibles`);
+      e.available = left;
+      throw e;
     }
   }
 }
 
-r.post('/tickets', requireTerminal, h(async (req, res) => {
-  const t = req.terminal;
-  const body = req.body || {};
-  const clientRef = body.clientRef ? str(body.clientRef, 'clientRef', { max: 64 }) : null;
-  if (!Array.isArray(body.plays) || body.plays.length < 1 || body.plays.length > 60) {
-    throw bad('El ticket debe tener entre 1 y 60 jugadas');
-  }
-
-  const plays = body.plays.map((p) => {
+/** Convierte y valida las jugadas que manda el POS. */
+function parsePlays(list) {
+  return list.map((p) => {
     const sp = p.type === 'super_pale';
     const number = digits(p.number, 'número', sp ? [4] : [2, 4, 6]);
     const parts = number.match(/../g);
@@ -337,6 +334,83 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     }
     return out;
   });
+}
+
+/**
+ * Revisa que se puedan vender: loterías abiertas, producto único, pago del Super Palé, monto máximo,
+ * límites por número y límite diario. Con lock=false solo consulta (lo usa el POS al anotar la jugada).
+ */
+async function validatePlays(c, t, plays, lock) {
+  const lotIds = [...new Set(plays.flatMap((p) => (p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId])))];
+  const lots = (await c.query(
+    `select l.id, l.name, l.product_unique, lottery_open_now(l, $2) as open
+       from lotteries l where l.id = any($1::text[])`,
+    [lotIds, TZ],
+  )).rows;
+  const byId = new Map(lots.map((l) => [l.id, l]));
+  for (const id of lotIds) {
+    const l = byId.get(id);
+    if (!l) throw bad('Lotería no válida');
+    if (!l.open) throw bad(`Lotería cerrada: ${l.name}`);
+  }
+  // Lotería de producto único: solo acepta ese tipo de jugada
+  const TYPE_NAME = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
+  for (const p of plays) {
+    for (const lid of p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId]) {
+      const l = byId.get(lid);
+      // el Super Palé es un palé: entra donde se acepta palé
+      const kind = p.type === 'super_pale' ? 'pale' : p.type;
+      if (l.product_unique && kind !== l.product_unique) {
+        throw bad(`${l.name} solo acepta ${TYPE_NAME[l.product_unique]}`);
+      }
+    }
+  }
+  // el Super Palé necesita su pago configurado (Pagos → Super Palé) para las dos loterías
+  if (plays.some((p) => p.type === 'super_pale')) {
+    const pays = await superPalePays(c, t.banca_id);
+    for (const p of plays.filter((x) => x.type === 'super_pale')) {
+      if (!spPayOf(pays, p.lotteryId, p.lottery2Id)) {
+        throw bad(`Super Palé ${byId.get(p.lotteryId).name} + ${byId.get(p.lottery2Id).name}: no tiene pago configurado (Pagos → Super Palé)`);
+      }
+    }
+  }
+
+  const total = Math.round(plays.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+  if (t.max_play > 0 && plays.some((p) => p.amount > t.max_play)) {
+    throw bad(`El monto máximo por jugada es ${t.max_play}`);
+  }
+
+  const date = await businessDate(c);
+  await checkNumberLimits(c, t, date, plays, byId, lock);
+  if (t.daily_limit > 0) {
+    const used = (await c.query(
+      `select coalesce(sum(total),0) as s from tickets
+        where banca_id = $1 and business_date = $2 and status <> 'void'`,
+      [t.banca_id, date],
+    )).rows[0].s;
+    if (used + total > t.daily_limit) throw bad('Se excede el límite de venta diario de la banca');
+  }
+  return { byId, total, date };
+}
+
+/** El POS pregunta al anotar una jugada: ¿la lotería está abierta y queda tope para ese número? */
+r.post('/tickets/check', requireTerminal, h(async (req, res) => {
+  const list = (req.body || {}).plays;
+  if (!Array.isArray(list) || list.length < 1 || list.length > 60) throw bad('El ticket debe tener entre 1 y 60 jugadas');
+  const plays = parsePlays(list);
+  await tx((c) => validatePlays(c, req.terminal, plays, false));
+  res.json({ ok: true });
+}));
+
+r.post('/tickets', requireTerminal, h(async (req, res) => {
+  const t = req.terminal;
+  const body = req.body || {};
+  const clientRef = body.clientRef ? str(body.clientRef, 'clientRef', { max: 64 }) : null;
+  if (!Array.isArray(body.plays) || body.plays.length < 1 || body.plays.length > 60) {
+    throw bad('El ticket debe tener entre 1 y 60 jugadas');
+  }
+
+  const plays = parsePlays(body.plays);
 
   const result = await tx(async (c) => {
     if (clientRef) {
@@ -353,55 +427,7 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     // Serializa las ventas de la banca para controlar el límite diario sin condiciones de carrera
     await c.query('select 1 from bancas where id = $1 for update', [t.banca_id]);
 
-    const lotIds = [...new Set(plays.flatMap((p) => (p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId])))];
-    const lots = (await c.query(
-      `select l.id, l.name, l.product_unique, lottery_open_now(l, $2) as open
-         from lotteries l where l.id = any($1::text[])`,
-      [lotIds, TZ],
-    )).rows;
-    const byId = new Map(lots.map((l) => [l.id, l]));
-    for (const id of lotIds) {
-      const l = byId.get(id);
-      if (!l) throw bad('Lotería no válida');
-      if (!l.open) throw bad(`${l.name} está cerrada`);
-    }
-    // Lotería de producto único: solo acepta ese tipo de jugada
-    const TYPE_NAME = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
-    for (const p of plays) {
-      for (const lid of p.lottery2Id ? [p.lotteryId, p.lottery2Id] : [p.lotteryId]) {
-        const l = byId.get(lid);
-        // el Super Palé es un palé: entra donde se acepta palé
-        const kind = p.type === 'super_pale' ? 'pale' : p.type;
-        if (l.product_unique && kind !== l.product_unique) {
-          throw bad(`${l.name} solo acepta ${TYPE_NAME[l.product_unique]}`);
-        }
-      }
-    }
-    // el Super Palé necesita su pago configurado (Pagos → Super Palé) para las dos loterías
-    if (plays.some((p) => p.type === 'super_pale')) {
-      const pays = await superPalePays(c, t.banca_id);
-      for (const p of plays.filter((x) => x.type === 'super_pale')) {
-        if (!spPayOf(pays, p.lotteryId, p.lottery2Id)) {
-          throw bad(`Super Palé ${byId.get(p.lotteryId).name} + ${byId.get(p.lottery2Id).name}: no tiene pago configurado (Pagos → Super Palé)`);
-        }
-      }
-    }
-
-    const total = Math.round(plays.reduce((s, p) => s + p.amount, 0) * 100) / 100;
-    if (t.max_play > 0 && plays.some((p) => p.amount > t.max_play)) {
-      throw bad(`El monto máximo por jugada es ${t.max_play}`);
-    }
-
-    const date = await businessDate(c);
-    await checkNumberLimits(c, t, date, plays, byId);
-    if (t.daily_limit > 0) {
-      const used = (await c.query(
-        `select coalesce(sum(total),0) as s from tickets
-          where banca_id = $1 and business_date = $2 and status <> 'void'`,
-        [t.banca_id, date],
-      )).rows[0].s;
-      if (used + total > t.daily_limit) throw bad('Se excede el límite de venta diario de la banca');
-    }
+    const { total, date } = await validatePlays(c, t, plays, true);
 
     const seq = (await c.query("select nextval('ticket_seq') as n")).rows[0].n;
     const serial = `${t.banca_code}${String(seq).padStart(7, '0')}-${randomDigits(4)}`;

@@ -111,6 +111,7 @@ test('POS: enlace de dispositivo con Código de Validación', async () => {
 test('POS: venta de tickets y validaciones', async () => {
   const cerrada = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'cerrada', number: '25', amount: 10 }] } });
   assert.equal(cerrada.status, 400);
+  assert.equal(cerrada.error, 'Lotería cerrada: Cerrada');
 
   const numMalo = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '255', amount: 10 }] } });
   assert.equal(numMalo.status, 400);
@@ -497,7 +498,12 @@ test('límites: registros, asignación a grupo/consorcio y tope por número', as
   assert.equal((await sell('44', 60)).status, 201);
   const pasa = await sell('44', 50);
   assert.equal(pasa.status, 400);
-  assert.match(pasa.error, /disponible RD\$ 40\.00/);
+  assert.match(pasa.error, /: 40 pesos disponibles$/);
+  // el POS pregunta al anotar la jugada, sin vender
+  const chk = await api('POST', '/api/pos/tickets/check', { token: pos, body: { plays: [{ lotteryId: 'abierta', number: '44', amount: 50 }] } });
+  assert.equal(chk.status, 400);
+  assert.match(chk.error, /40 pesos disponibles/);
+  assert.equal((await api('POST', '/api/pos/tickets/check', { token: pos, body: { plays: [{ lotteryId: 'abierta', number: '44', amount: 40 }] } })).status, 200);
   assert.equal((await sell('44', 40)).status, 201);
 
   // palé: 12-34 y 34-12 cuentan como el mismo número
@@ -540,7 +546,7 @@ test('límites: banca = tope propio; grupo = tope compartido entre sus bancas', 
   assert.equal((await b1.sell('77', 600)).status, 201);
   const otra = await b2.sell('77', 1);
   assert.equal(otra.status, 400);
-  assert.match(otra.error, /límite del grupo/);
+  assert.match(otra.error, /77 · Otra: 0 pesos disponibles/);
 
   // Banca con "Límite por Banca: Aplicar": tiene sus 600 aparte
   await api('PUT', `/api/admin/bancas/${b3.id}`, { token: S.admin, body: { limitProfileId: lim.limit.id, config: { limitBanca: 'Aplicar' } } });
