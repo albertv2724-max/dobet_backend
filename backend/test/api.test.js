@@ -1661,3 +1661,20 @@ test('una banca sin Pagos ni Límites asignados no puede vender', async () => {
     assert.equal((await api('POST', '/api/pos/tickets', { token: pos, body: { plays } })).status, 201);
   } finally { process.env.REQUIRE_PROFILES = 'off'; }
 });
+
+test('opciones del consorcio: el superadmin escoge qué ve cada consorcio', async () => {
+  const malo = await api('POST', '/api/admin/consortiums', {
+    token: S.admin, body: { slug: 'opcx', name: 'Opc X', adminUser: 'adminopcx', featuresOff: ['no-existe'] },
+  });
+  assert.equal(malo.status, 400);
+  const k = await api('POST', '/api/admin/consortiums', {
+    token: S.admin, body: { slug: 'opc', name: 'Consorcio Opc', adminUser: 'adminopc', featuresOff: ['recargas', 'controles'] },
+  });
+  assert.equal(k.status, 201);
+  const tok = (await api('POST', '/api/admin/login', { body: { username: 'adminopc', password: k.admin.initialPassword } })).token;
+  assert.deepEqual((await api('GET', '/api/admin/me', { token: tok })).featuresOff.sort(), ['controles', 'recargas']);
+  assert.equal((await api('PUT', `/api/admin/consortiums/${k.consortium.id}`, { token: tok, body: { featuresOff: [] } })).status, 403);
+  assert.equal((await api('PUT', `/api/admin/consortiums/${k.consortium.id}`, { token: S.admin, body: { featuresOff: ['pizarra'] } })).status, 200);
+  assert.deepEqual((await api('GET', '/api/admin/me', { token: tok })).featuresOff, ['pizarra']);
+  assert.deepEqual((await api('GET', '/api/admin/me', { token: S.admin })).featuresOff, []);
+});

@@ -615,3 +615,6 @@ do $$ begin
     check ((play_type = 'super_pale') = (lottery2_id is not null));
 exception when duplicate_object then null; end $$;
 create index if not exists plays_lottery2 on ticket_plays (lottery2_id) where lottery2_id is not null;
+
+-- Opciones del panel que el superadministrador le apaga a un consorcio (vacío = las ve todas)
+alter table consortiums add column if not exists features_off text[] not null default '{}';

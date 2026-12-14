@@ -34,6 +34,14 @@
   #secret .box { background:#fff; border-radius:16px; padding:22px; max-width:420px; width:100%; }
   #secret pre { background:#f1f5f9; padding:12px; border-radius:8px; font-size:14px; white-space:pre-wrap; user-select:all; }
   .wrap { overflow-x:auto; }
+  .feats { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; margin-top:12px; }
+  .feats fieldset { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:0; }
+  .feats legend { font-size:11px; font-weight:900; text-transform:uppercase; color:var(--blue); padding:0 4px; }
+  .feats label.ck { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; color:var(--ink); margin:6px 0; cursor:pointer; }
+  .feats input[type=checkbox] { width:18px; height:18px; accent-color:var(--blue); }
+  .feats .all { font-size:11px; color:var(--blue); background:none; padding:0 4px; }
+  #featBox { position:fixed; inset:0; background:rgba(15,23,42,.7); display:none; align-items:flex-start; justify-content:center; z-index:25; padding:16px; overflow:auto; }
+  #featBox .box { background:#fff; border-radius:16px; padding:20px; max-width:980px; width:100%; }
 </style>
 </head>
 <body>
@@ -52,6 +60,9 @@
         <div><label>Usuario administrador</label><input id="nUser" required minlength="3" maxlength="40" placeholder="adminsur"></div>
         <div><label>Máx. bancas (0 = sin límite)</label><input id="nMax" type="number" min="0" value="0"></div>
       </div>
+      <h2 style="margin:16px 0 0">Opciones que verá este consorcio</h2>
+      <p class="hint" style="margin-top:4px">Desmarque lo que este consorcio <b>no</b> debe ver en su panel. Se puede cambiar después con el botón <b>Opciones</b>.</p>
+      <div class="feats" id="nFeats"></div>
       <p class="hint">El código se usa delante del usuario de cada terminal nueva (ejemplo: banca <b>001</b> del consorcio <b>sur</b> → usuario <b>sur001</b>). La clave del administrador se genera sola y se muestra una sola vez.</p>
       <button class="primary" type="submit">Crear consorcio</button>
     </form>
@@ -69,6 +80,12 @@
 </main>
 
 <div id="msg"></div>
+<div id="featBox"><div class="box">
+  <h2 style="margin-top:0" id="fTitle">Opciones</h2>
+  <p class="hint" style="margin-top:0">Lo marcado es lo que verá este consorcio en su panel.</p>
+  <div class="feats" id="fFeats"></div>
+  <div class="actions" style="margin-top:14px"><button class="primary" id="fSave">Guardar</button><button class="ghost" id="fCancel">Cancelar</button></div>
+</div></div>
 <div id="secret"><div class="box">
   <h2 style="margin-top:0" id="sTitle"></h2>
   <pre id="sBody"></pre>
@@ -117,12 +134,53 @@
   }
   $('sClose').onclick = () => { $('secret').style.display = 'none'; $('sBody').textContent = ''; };
 
+  // Opciones del inicio del panel, en el mismo orden en que se ven
+  const FEATS = [
+    ['Arriba', [['kpis', 'Venta bruta, premios y balance del día']]],
+    ['Consorcio', [['grupo-banca', 'Grupo de Banca'], ['rutas', 'Rutas'], ['bancas', 'Bancas'], ['terminales', 'Terminales POS']]],
+    ['Monitoreo y Lotería', [['monitor', 'Monitor (Ventas Brutas)'], ['monitorear-sucursales', 'Monitorear Sucursales'],
+      ['manejo-ticket', 'Manejo de Ticket'], ['digitacion', 'Digitación de Premios'], ['loterias', 'Loterías'], ['comisiones', 'Comisiones'],
+      ['limites', 'Límites'], ['pagos', 'Pagos'], ['premios', 'Premios'], ['controles', 'Controles']]],
+    ['Área Administrativa', [['grupos-admin', 'Grupos Admin'], ['cobrador', 'Cobrador'], ['app-pos', 'App POS'], ['pizarra-auto', 'Pizarra Automática'],
+      ['mensajes-pos', 'Mensajes POS'], ['recargas', 'Recargas'], ['supervisores', 'Supervisores'], ['cuentas-contables', 'Cuentas Contables'],
+      ['monitorear-balance', 'Monitorear Balance'], ['registrar-movimiento', 'Registrar Movimiento']]],
+    ['Reportes', [['reportes-menu', 'Todos los Reportes'], ['reporte-ventas', 'Resumen de Ventas']]],
+    ['Abajo', [['tope', 'Números cerca del tope'], ['pizarra', 'Pizarra de Premios']]],
+  ];
+  function featsHtml(off) {
+    const o = new Set(off || []);
+    return FEATS.map(([sec, items]) => `<fieldset><legend>${esc(sec)} <button type="button" class="all" data-all="1">todas</button></legend>
+      ${items.map(([k, t]) => `<label class="ck"><input type="checkbox" value="${k}" ${o.has(k) ? '' : 'checked'}> ${esc(t)}</label>`).join('')}</fieldset>`).join('');
+  }
+  const featsOff = (box) => [...box.querySelectorAll('input[type=checkbox]')].filter((c) => !c.checked).map((c) => c.value);
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-all]');
+    if (!b) return;
+    const cks = [...b.closest('fieldset').querySelectorAll('input[type=checkbox]')];
+    const on = !cks.every((c) => c.checked);
+    cks.forEach((c) => { c.checked = on; });
+  });
+  $('nFeats').innerHTML = featsHtml([]);
+  let featId = null;
+  $('fCancel').onclick = () => { $('featBox').style.display = 'none'; };
+  $('fSave').onclick = async () => {
+    try {
+      await api(`/consortiums/${featId}`, { method: 'PUT', body: { featuresOff: featsOff($('fFeats')) } });
+      $('featBox').style.display = 'none';
+      toast('Opciones guardadas', true);
+      await load();
+    } catch (err) { toast(err.message, false); }
+  };
+  let rowsById = {};
+
   let me = null;
   async function load() {
     try {
       const [{ consortiums }, { limits }] = await Promise.all([api('/consortiums'), api('/limits')]);
       const limitOpts = (sel) => '<option value="">Sin límites</option>'
         + limits.map((l) => `<option value="${l.id}" ${l.id === sel ? 'selected' : ''}>${esc(l.name)}</option>`).join('');
+      rowsById = Object.fromEntries(consortiums.map((k) => [k.id, k]));
+      const total = FEATS.reduce((n, [, items]) => n + items.length, 0);
       $('rows').innerHTML = consortiums.map((k) => `
         <tr>
           <td>${k.id}</td>
@@ -135,6 +193,7 @@
           <td><select data-limit="${k.id}" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-weight:700">${limitOpts(k.limit_profile_id)}</select></td>
           <td><span class="pill ${k.active ? 'on' : 'off'}">${k.active ? 'Activo' : 'Desactivado'}</span></td>
           <td><div class="actions">
+ <button class="ghost" data-act="feats" data-id="${k.id}">Opciones (${total - (k.features_off || []).length}/${total})</button>
             <button class="ghost" data-act="limit" data-id="${k.id}" data-max="${k.max_bancas}">Máx. bancas</button>
             <button class="ghost" data-act="admin" data-id="${k.id}">Admin / clave</button>
             ${me && me.consortium.id === k.id ? '' : (k.active
@@ -161,7 +220,14 @@
     if (!b) return;
     const id = b.dataset.id;
     try {
-      if (b.dataset.act === 'limit') {
+      if (b.dataset.act === 'feats') {
+        const k = rowsById[id];
+        featId = id;
+        $('fTitle').textContent = `Opciones · ${k.name}`;
+        $('fFeats').innerHTML = featsHtml(k.features_off);
+        $('featBox').style.display = 'flex';
+        return;
+      } else if (b.dataset.act === 'limit') {
         const v = prompt('Máximo de bancas para este consorcio (0 = sin límite):', b.dataset.max);
         if (v === null) return;
         await api(`/consortiums/${id}`, { method: 'PUT', body: { maxBancas: Number(v) } });
@@ -192,9 +258,11 @@
         body: {
           name: $('nName').value, slug: $('nSlug').value.trim().toLowerCase(),
           adminUser: $('nUser').value.trim(), maxBancas: Number($('nMax').value || 0),
+          featuresOff: featsOff($('nFeats')),
         },
       });
       e.target.reset();
+      $('nFeats').innerHTML = featsHtml([]);
       showSecret(`Consorcio "${out.consortium.name}" creado`,
         `Entrada: ${location.origin}/panel/\nUsuario: ${out.admin.username}\nClave: ${out.admin.initialPassword}`);
       await load();

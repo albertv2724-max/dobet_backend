@@ -260,7 +260,7 @@
     <main class="flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-6 space-y-5">
 
         <!-- KPIs GLOBALES -->
-        <div id="mv-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div id="mv-kpis" data-feat="kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div class="bg-white rounded-xl p-3.5 border-l-4 border-[#0038A8] shadow-2xs">
                 <span class="text-[11px] font-bold uppercase text-slate-500 block">Venta Bruta del Día</span>
                 <strong id="top-kpi-sales" class="font-mono text-lg text-[#0038A8]">RD$ 0.00</strong>
@@ -286,22 +286,22 @@
                     <span id="home-cnt-bancas" class="text-[11px] font-mono font-bold text-slate-500">0 Bancas</span>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                    <button type="button" onclick="openSubmenuPage('grupo-banca')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
+                    <button type="button" data-feat="grupo-banca" onclick="openSubmenuPage('grupo-banca')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
                         <i class="fa-solid fa-layer-group text-[#0038A8] text-base mb-1.5 block"></i>
                         <strong class="block text-slate-900">Grupo de Banca</strong>
                         <span class="text-[10px] text-slate-500">Parámetros y reglas</span>
                     </button>
-                    <button type="button" onclick="openSubmenuPage('rutas')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
+                    <button type="button" data-feat="rutas" onclick="openSubmenuPage('rutas')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
                         <i class="fa-solid fa-route text-[#0038A8] text-base mb-1.5 block"></i>
                         <strong class="block text-slate-900">Rutas</strong>
                         <span class="text-[10px] text-slate-500">Recolección por zona</span>
                     </button>
-                    <button type="button" onclick="openSubmenuPage('bancas')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
+                    <button type="button" data-feat="bancas" onclick="openSubmenuPage('bancas')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
                         <i class="fa-solid fa-store text-[#0038A8] text-base mb-1.5 block"></i>
                         <strong class="block text-slate-900">Bancas</strong>
                         <span class="text-[10px] text-slate-500">Entrelazada con POS</span>
                     </button>
-                    <button type="button" onclick="openSubmenuPage('terminales')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
+                    <button type="button" data-feat="terminales" onclick="openSubmenuPage('terminales')" class="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition">
                         <i class="fa-solid fa-mobile-screen text-[#0038A8] text-base mb-1.5 block"></i>
                         <strong class="block text-slate-900">Terminales POS</strong>
                         <span class="text-[10px] text-slate-500">Entrelazada con Bancas</span>
@@ -316,43 +316,43 @@
                         <i class="fa-solid fa-chart-line mr-1.5"></i> Monitoreo y Lotería
                     </h2>
                     <div class="grid grid-cols-2 gap-2.5 text-xs">
-                        <button type="button" onclick="openSubmenuPage('monitor')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="monitor" onclick="openSubmenuPage('monitor')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitor (Ventas Brutas)</strong>
                             <span class="text-[10px] text-slate-500">Sub-totales por grupo</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('monitorear-sucursales')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="monitorear-sucursales" onclick="openSubmenuPage('monitorear-sucursales')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitorear Sucursales</strong>
                             <span class="text-[10px] text-slate-500">Ping en vivo cada 3m</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('manejo-ticket')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="manejo-ticket" onclick="openSubmenuPage('manejo-ticket')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-slate-900">Manejo de Ticket</strong>
                             <span id="home-cnt-tickets" class="text-[10px] text-slate-500">0 Tickets</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('premios')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="digitacion" onclick="openSubmenuPage('premios')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-slate-900">Digitación de Premios</strong>
                             <span class="text-[10px] text-slate-500">Pizarra oficial</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('loterias')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="loterias" onclick="openSubmenuPage('loterias')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Loterías</strong>
                             <span class="text-[10px] text-slate-500">Horarios y estado</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('comisiones')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="comisiones" onclick="openSubmenuPage('comisiones')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Comisiones</strong>
                             <span class="text-[10px] text-slate-500">Por banca y grupo</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('limites')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="limites" onclick="openSubmenuPage('limites')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Límites</strong>
                             <span class="text-[10px] text-slate-500">Topes de venta</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('pagos')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="pagos" onclick="openSubmenuPage('pagos')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Pagos</strong>
                             <span class="text-[10px] text-slate-500">Reglas de pago</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('premios')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="premios" onclick="openSubmenuPage('premios')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Premios</strong>
                             <span class="text-[10px] text-slate-500">Pago por jugada</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('controles')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                        <button type="button" data-feat="controles" onclick="openSubmenuPage('controles')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                             <strong class="block text-[#0038A8]">Controles</strong>
                             <span class="text-[10px] text-slate-500">Bloqueos y reglas</span>
                         </button>
@@ -364,19 +364,19 @@
                         <i class="fa-solid fa-briefcase mr-1.5"></i> Área Administrativa
                     </h2>
                     <div class="grid grid-cols-2 gap-2.5 text-xs">
-                        <button type="button" onclick="openSubmenuPage('grupos-admin')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
+                        <button type="button" data-feat="grupos-admin" onclick="openSubmenuPage('grupos-admin')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-slate-900">Grupos Admin</strong>
                             <span class="text-[10px] text-slate-500">Activar/Apagar Terminales</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('cobrador')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
+                        <button type="button" data-feat="cobrador" onclick="openSubmenuPage('cobrador')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-slate-900">Cobrador</strong>
                             <span class="text-[10px] text-slate-500">Registro de Responsables</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('app-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                        <button type="button" data-feat="app-pos" onclick="openSubmenuPage('app-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">App POS</strong>
                             <span class="text-[10px] text-slate-500">Código de actualización</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('pizarra-auto')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                        <button type="button" data-feat="pizarra-auto" onclick="openSubmenuPage('pizarra-auto')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Pizarra Automática</strong>
                             <span class="text-[10px] text-slate-500">Programa e IA</span>
                         </button>
@@ -384,27 +384,27 @@
                             <strong class="block text-[#CE1126]"><i class="fa-solid fa-shield-halved mr-1"></i>Doble Verificación</strong>
                             <span class="text-[10px] text-slate-500">Código por WhatsApp al entrar</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('mensajes-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                        <button type="button" data-feat="mensajes-pos" onclick="openSubmenuPage('mensajes-pos')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Mensajes POS <span id="mp-badge" class="hidden ml-1 text-[10px] font-extrabold text-white bg-[#CE1126] px-1.5 py-0.5 rounded-full"></span></strong>
                             <span class="text-[10px] text-slate-500">Avisos a las bancas y respuestas</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('recargas')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                        <button type="button" data-feat="recargas" onclick="openSubmenuPage('recargas')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Recargas</strong>
                             <span class="text-[10px] text-slate-500">Compañías y ventas</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('supervisores')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
+                        <button type="button" data-feat="supervisores" onclick="openSubmenuPage('supervisores')" class="p-3 rounded-xl bg-blue-50/60 hover:bg-blue-100 border border-blue-200 text-left transition">
                             <strong class="block text-slate-900">Supervisores</strong>
                             <span class="text-[10px] text-slate-500">% de la venta bruta</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('cuentas-contables')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
+                        <button type="button" data-feat="cuentas-contables" onclick="openSubmenuPage('cuentas-contables')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-slate-900">Cuentas Contables</strong>
                             <span class="text-[10px] text-slate-500">Catálogo de cuentas</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('monitorear-balance')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
+                        <button type="button" data-feat="monitorear-balance" onclick="openSubmenuPage('monitorear-balance')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-[#0038A8]">Monitorear Balance</strong>
                             <span class="text-[10px] text-slate-500">Sucursales y Cuadre</span>
                         </button>
-                        <button type="button" onclick="openSubmenuPage('registrar-movimiento')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
+                        <button type="button" data-feat="registrar-movimiento" onclick="openSubmenuPage('registrar-movimiento')" class="p-3 rounded-xl bg-emerald-50/60 hover:bg-emerald-100 border border-emerald-200 text-left transition">
                             <strong class="block text-slate-900">Registrar Movimiento</strong>
                             <span class="text-[10px] text-slate-500">Cobros, entregas y gastos</span>
                         </button>
@@ -418,11 +418,11 @@
                     <i class="fa-solid fa-file-lines mr-1.5"></i> Reportes
                 </h2>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                    <button type="button" onclick="openSubmenuPage('reportes-menu')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                    <button type="button" data-feat="reportes-menu" onclick="openSubmenuPage('reportes-menu')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                         <strong class="block text-[#0038A8]">Todos los Reportes</strong>
                         <span class="text-[10px] text-slate-500">Lotería y administrativos</span>
                     </button>
-                    <button type="button" onclick="openSubmenuPage('reporte-ventas')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
+                    <button type="button" data-feat="reporte-ventas" onclick="openSubmenuPage('reporte-ventas')" class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-left transition">
                         <strong class="block text-[#0038A8]">Resumen de Ventas</strong>
                         <span class="text-[10px] text-slate-500">Venta, comisión, premios y resultado</span>
                     </button>
@@ -430,7 +430,7 @@
             </div>
 
             <!-- Números cerca del tope (90 %) -->
-            <div id="home-tope" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            <div id="home-tope" data-feat="tope" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
                 <div class="bg-[#CE1126] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
                     <h3 class="text-sm font-extrabold tracking-wide"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>Números cerca del tope <span class="font-semibold opacity-90">(90 % o más, hoy)</span></h3>
                     <div class="flex items-center gap-2">
@@ -442,7 +442,7 @@
             </div>
 
             <!-- Pizarra Rápida de Premios en Inicio -->
-            <div data-mv-hide="1" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            <div data-feat="pizarra" data-mv-hide="1" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
                 <div class="bg-[#0038A8] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2.5">
                         <h3 class="text-sm font-extrabold tracking-wide">Premios</h3>

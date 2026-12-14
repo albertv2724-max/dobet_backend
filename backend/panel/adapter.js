@@ -214,6 +214,26 @@
     }
   }
 
+  // ------------------------------------------------------------------ opciones del consorcio
+  // El superadministrador escoge qué opciones ve cada consorcio (Consorcios → Opciones).
+  // Las apagadas no salen en el inicio y no se pueden abrir.
+  let featOff = new Set();
+  const PAGE_FEATS = { premios: ['digitacion', 'premios', 'pizarra'] }; // páginas con más de una entrada
+  function pageBlocked(key) {
+    if (!featOff.size) return false;
+    const feats = PAGE_FEATS[key] || [key];
+    return feats.every((f) => featOff.has(f));
+  }
+  function applyFeatures(off) {
+    featOff = new Set(off);
+    document.querySelectorAll('[data-feat]').forEach((el) => el.classList.toggle('hidden', featOff.has(el.dataset.feat)));
+    // una sección del inicio sin ninguna opción visible tampoco se muestra
+    document.querySelectorAll('#spa-home-view div.rounded-2xl').forEach((sec) => {
+      const opts = sec.querySelectorAll('button[data-feat]');
+      if (opts.length) sec.classList.toggle('hidden', [...opts].every((b) => b.classList.contains('hidden')));
+    });
+  }
+
   // ------------------------------------------------------------------ consorcio actual (y acceso del superadministrador)
   let badgeShown = false;
   async function showConsortiumBadge() {
@@ -222,6 +242,7 @@
     try {
       const me = await api('/me');
       window.dobetIsSuper = !!me.isSuper;
+      applyFeatures(me.featuresOff || []);
       if (me.isSuper && $('btn-doble-verificacion')) $('btn-doble-verificacion').classList.remove('hidden');
       const el = document.createElement('div');
       el.id = 'dobet-consortium-badge';
@@ -739,6 +760,7 @@
   // Al abrir la página Límites, cargar la lista
   const origOpenSub = window.openSubmenuPage;
   window.openSubmenuPage = function (key) {
+    if (pageBlocked(key)) { toast('Esta opción no está activa para su consorcio', 'error'); return; }
     origOpenSub(key);
     document.body.classList.add('mv-sub');
     if (key === 'limites') loadLimitList();
