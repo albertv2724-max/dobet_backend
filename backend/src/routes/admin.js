@@ -126,9 +126,26 @@ r.post('/me/password', h(async (req, res) => {
 }));
 
 r.get('/me', h(async (req, res) => {
-  const k = (await q('select id, slug, name, max_bancas, active from consortiums where id = $1', [req.cid])).rows[0];
-  res.json({ username: req.admin.username, isSuper: req.admin.is_super, consortium: k });
+  const k = (await q('select id, slug, name, max_bancas, active, features_off from consortiums where id = $1', [req.cid])).rows[0];
+  // el superadministrador siempre ve todas las opciones
+  const featuresOff = req.admin.is_super ? [] : (k?.features_off || []);
+  res.json({ username: req.admin.username, isSuper: req.admin.is_super, consortium: k, featuresOff });
 }));
+
+/** Opciones del panel que se le pueden apagar a un consorcio (las tarjetas del inicio). */
+const FEATURE_KEYS = new Set([
+  'kpis', 'grupo-banca', 'rutas', 'bancas', 'terminales',
+  'monitor', 'monitorear-sucursales', 'manejo-ticket', 'digitacion', 'loterias', 'comisiones', 'limites', 'pagos', 'premios', 'controles',
+  'grupos-admin', 'cobrador', 'app-pos', 'pizarra-auto', 'mensajes-pos', 'recargas', 'supervisores', 'cuentas-contables',
+  'monitorear-balance', 'registrar-movimiento', 'reportes-menu', 'reporte-ventas', 'tope', 'pizarra',
+]);
+function featuresOff(v) {
+  if (!Array.isArray(v)) throw bad('Opciones inválidas');
+  const out = [...new Set(v.map(String))];
+  const badKey = out.find((k) => !FEATURE_KEYS.has(k));
+  if (badKey) throw bad(`Opción desconocida: ${badKey}`);
+  return out;
+}
 
 // ---------------------------------------------------------------- grupos
 const GROUP_FIELDS = ['commission_pct', 'pay_q1', 'pay_q2', 'pay_q3', 'pay_pale', 'pay_pale23', 'pay_tripleta', 'pay_tripleta2'];
@@ -2401,7 +2418,7 @@ const SLUG_RE = /^[a-z0-9]{2,20}$/;
 
 r.get('/consortiums', requireSuper, h(async (_req, res) => {
   res.json({ consortiums: (await q(
-    `select k.id, k.slug, k.name, k.cashier_prefix, k.max_bancas, k.active, k.created_at, k.limit_profile_id,
+    `select k.id, k.slug, k.name, k.cashier_prefix, k.max_bancas, k.active, k.created_at, k.limit_profile_id, k.features_off,
             (select name from limit_profiles lp where lp.id = k.limit_profile_id) as limit_profile_name,
             (select count(*)::int from bancas b where b.consortium_id = k.id) as bancas,
             (select count(*)::int from terminals t join bancas b on b.id = t.banca_id where b.consortium_id = k.id) as terminals,
@@ -2420,10 +2437,11 @@ r.post('/consortiums', requireSuper, h(async (req, res) => {
   const adminPassword = req.body.adminPassword
     ? str(req.body.adminPassword, 'clave', { min: 10, max: 100 })
     : `${randomDigits(5)}-${randomDigits(5)}`;
+  const off = req.body.featuresOff !== undefined ? featuresOff(req.body.featuresOff) : [];
   const out = await tx(async (c) => {
     const k = (await c.query(
-      'insert into consortiums (slug, name, cashier_prefix, max_bancas) values ($1,$2,$3,$4) returning *',
-      [slug, name, slug, maxBancas],
+      'insert into consortiums (slug, name, cashier_prefix, max_bancas, features_off) values ($1,$2,$3,$4,$5) returning *',
+      [slug, name, slug, maxBancas, off],
     )).rows[0];
     await c.query(
       'insert into admin_users (username, password_hash, consortium_id) values ($1,$2,$3)',
@@ -2443,6 +2461,13 @@ r.put('/consortiums/:id', requireSuper, h(async (req, res) => {
   if (req.body.limitProfileId !== undefined) {
     data.limit_profile_id = req.body.limitProfileId ? num(req.body.limitProfileId, 'límites', { min: 1 }) : null;
     await checkLimitProfile(data.limit_profile_id);
+  }
+  if (req.body.featuresOff !== undefined) data.features_off = featuresOff(req.body.featuresOff);
+  if (req.body.slug !== undefined) {
+    const slug = str(req.body.slug, 'código', { max: 20 }).toLowerCase();
+    if (!SLUG_RE.test(slug)) throw bad('El código debe tener de 2 a 20 letras minúsculas o números, sin espacios');
+    data.slug = slug;
+    data.cashier_prefix = slug; // solo cambia el usuario de las terminales nuevas
   }
   if (req.body.active !== undefined) {
     data.active = bool(req.body.active);
