@@ -40,6 +40,8 @@
   .feats label.ck { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; color:var(--ink); margin:6px 0; cursor:pointer; }
   .feats input[type=checkbox] { width:18px; height:18px; accent-color:var(--blue); }
   .feats .all { font-size:11px; color:var(--blue); background:none; padding:0 4px; }
+  #newBox { position:fixed; inset:0; background:rgba(15,23,42,.7); display:none; align-items:flex-start; justify-content:center; z-index:24; padding:16px; overflow:auto; }
+  #newBox .box { background:#fff; border-radius:16px; padding:20px; max-width:1040px; width:100%; }
   #featBox { position:fixed; inset:0; background:rgba(15,23,42,.7); display:none; align-items:flex-start; justify-content:center; z-index:25; padding:16px; overflow:auto; }
   #featBox .box { background:#fff; border-radius:16px; padding:20px; max-width:980px; width:100%; }
 </style>
@@ -51,25 +53,12 @@
 </header>
 
 <main>
-  <section class="card">
-    <h2>Nuevo consorcio</h2>
-    <form id="newForm">
-      <div class="grid">
-        <div><label>Nombre del consorcio</label><input id="nName" required maxlength="100" placeholder="Consorcio del Sur"></div>
-        <div><label>Código (sin espacios)</label><input id="nSlug" required maxlength="20" pattern="[a-z0-9]{2,20}" placeholder="sur"></div>
-        <div><label>Usuario administrador</label><input id="nUser" required minlength="3" maxlength="40" placeholder="adminsur"></div>
-        <div><label>Máx. bancas (0 = sin límite)</label><input id="nMax" type="number" min="0" value="0"></div>
-      </div>
-      <h2 style="margin:16px 0 0">Opciones que verá este consorcio</h2>
-      <p class="hint" style="margin-top:4px">Desmarque lo que este consorcio <b>no</b> debe ver en su panel. Se puede cambiar después con el botón <b>Opciones</b>.</p>
-      <div class="feats" id="nFeats"></div>
-      <p class="hint">El código se usa delante del usuario de cada terminal nueva (ejemplo: banca <b>001</b> del consorcio <b>sur</b> → usuario <b>sur001</b>). La clave del administrador se genera sola y se muestra una sola vez.</p>
-      <button class="primary" type="submit">Crear consorcio</button>
-    </form>
-  </section>
 
   <section class="card">
-    <h2>Consorcios</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
+      <h2 style="margin:0">Consorcios</h2>
+      <button class="primary" id="nOpen" type="button">+ Crear consorcio</button>
+    </div>
     <div class="wrap">
       <table>
         <thead><tr><th>#</th><th>Nombre</th><th>Código</th><th>Administradores</th><th>Bancas</th><th>Terminales</th><th>Máx. bancas</th><th>Límites de venta</th><th>Estado</th><th></th></tr></thead>
@@ -79,6 +68,22 @@
   </section>
 </main>
 
+<div id="newBox"><div class="box">
+    <h2 style="margin-top:0;font-size:18px;font-weight:900">Nuevo consorcio</h2>
+    <form id="newForm">
+      <div class="grid">
+        <div><label>Nombre del consorcio</label><input id="nName" required maxlength="100" placeholder="Consorcio del Sur"></div>
+        <div><label>Código (sin espacios)</label><input id="nSlug" required maxlength="20" pattern="[a-z0-9]{2,20}" placeholder="sur"></div>
+        <div><label>Usuario administrador</label><input id="nUser" required minlength="3" maxlength="40" placeholder="adminsur"></div>
+        <div><label>Máx. bancas (0 = sin límite)</label><input id="nMax" type="number" min="0" value="0"></div>
+      </div>
+      <h2 style="margin:16px 0 0;font-size:16px;font-weight:900">Opciones que verá este consorcio</h2>
+      <p class="hint" style="margin-top:4px">Desmarque lo que este consorcio <b>no</b> debe ver en su panel. Se puede cambiar después con el botón <b>Opciones</b>.</p>
+      <div class="feats" id="nFeats"></div>
+      <p class="hint">El código se usa delante del usuario de cada terminal nueva (ejemplo: banca <b>001</b> del consorcio <b>sur</b> → usuario <b>sur001</b>). La clave del administrador se genera sola y se muestra una sola vez.</p>
+      <div class="actions"><button class="primary" type="submit">Crear consorcio</button><button class="ghost" type="button" id="nCancel">Cancelar</button></div>
+    </form>
+</div></div>
 <div id="msg"></div>
 <div id="featBox"><div class="box">
   <h2 style="margin-top:0" id="fTitle">Opciones</h2>
@@ -161,6 +166,8 @@
     cks.forEach((c) => { c.checked = on; });
   });
   $('nFeats').innerHTML = featsHtml([]);
+  $('nOpen').onclick = () => { $('newForm').reset(); $('nFeats').innerHTML = featsHtml([]); $('newBox').style.display = 'flex'; $('nName').focus(); };
+  $('nCancel').onclick = () => { $('newBox').style.display = 'none'; };
   let featId = null;
   $('fCancel').onclick = () => { $('featBox').style.display = 'none'; };
   $('fSave').onclick = async () => {
@@ -263,6 +270,7 @@
       });
       e.target.reset();
       $('nFeats').innerHTML = featsHtml([]);
+      $('newBox').style.display = 'none';
       showSecret(`Consorcio "${out.consortium.name}" creado`,
         `Entrada: ${location.origin}/panel/\nUsuario: ${out.admin.username}\nClave: ${out.admin.initialPassword}`);
       await load();
