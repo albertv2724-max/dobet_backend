@@ -1677,4 +1677,32 @@ test('opciones del consorcio: el superadmin escoge qué ve cada consorcio', asyn
   assert.equal((await api('PUT', `/api/admin/consortiums/${k.consortium.id}`, { token: S.admin, body: { featuresOff: ['pizarra'] } })).status, 200);
   assert.deepEqual((await api('GET', '/api/admin/me', { token: tok })).featuresOff, ['pizarra']);
   assert.deepEqual((await api('GET', '/api/admin/me', { token: S.admin })).featuresOff, []);
+
+  // en la POS: Recargas/Mensajes apagados no se pueden usar; sin "Terminales POS" ninguna terminal funciona
+  const g = await api('POST', '/api/admin/groups', { token: tok, body: { name: 'Grupo Opc' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: tok, body: { code: '001', name: 'Banca Opc', groupId: g.group.id } });
+  const login = () => api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-OPC001', pairCode: nb.terminal.pairCode },
+  });
+  const pos = (await login()).token;
+  assert.ok(pos);
+  const put = (off) => api('PUT', `/api/admin/consortiums/${k.consortium.id}`, { token: S.admin, body: { featuresOff: off } });
+  await put(['mensajes-pos', 'recargas']);
+  let boot = await api('GET', '/api/pos/bootstrap', { token: pos });
+  assert.deepEqual(boot.featuresOff.sort(), ['mensajes-pos', 'recargas']);
+  assert.equal(boot.recharges, false);
+  assert.equal((await api('GET', '/api/pos/messages', { token: pos })).status, 403);
+  await put(['terminales']);
+  boot = await api('GET', '/api/pos/bootstrap', { token: pos });
+  assert.equal(boot.status, 403);
+  assert.match(boot.error, /desactivada por la oficina/);
+  assert.equal((await login()).status, 403);
+  await put([]);
+  assert.equal((await api('GET', '/api/pos/bootstrap', { token: pos })).status, 200);
+  assert.equal((await api('GET', '/api/pos/messages', { token: pos })).status, 200);
+
+  // editar el código del consorcio
+  const ed = await api('PUT', `/api/admin/consortiums/${k.consortium.id}`, { token: S.admin, body: { slug: 'opcnuevo', name: 'Opc Nuevo' } });
+  assert.equal(ed.status, 200);
+  assert.equal(ed.consortium.cashier_prefix, 'opcnuevo');
 });

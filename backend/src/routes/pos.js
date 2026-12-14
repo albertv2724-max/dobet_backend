@@ -10,6 +10,7 @@ import {
 } from '../util.js';
 
 const r = Router();
+const TERMINALES_OFF = 'Terminal desactivada por la oficina. Comuníquese con su consorcio.';
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -27,7 +28,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   const pairCode = req.body.pairCode ? String(req.body.pairCode).trim().toUpperCase() : null;
 
   const row = (await q(
-    `select t.*, b.active as banca_active, g.active as group_active, k.active as consortium_active, b.consortium_id
+    `select t.*, b.active as banca_active, g.active as group_active, k.active as consortium_active, b.consortium_id, k.features_off
        from terminals t
        join bancas b on b.id = t.banca_id
        join groups g on g.id = b.group_id
@@ -39,6 +40,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   await guardedLogin('terminals', row, () => verify(password, row.password_hash));
 
   if (!row.active || !row.banca_active || !row.group_active || !row.consortium_active) throw forbidden('Terminal desactivada');
+  if ((row.features_off || []).includes('terminales')) throw forbidden(TERMINALES_OFF);
 
   if (!row.device_id) {
     // Primer uso: la oficina tiene que haber autorizado el Código de Validación de ESTE teléfono.
@@ -112,7 +114,8 @@ r.get('/bootstrap', requireTerminal, h(async (req, res) => {
   res.json({
     serverTime: new Date().toISOString(),
     businessDate: await businessDate(),
-    recharges: !!k?.recharges_enabled,
+    recharges: !!k?.recharges_enabled && !(t.features_off || []).includes('recargas'),
+    featuresOff: t.features_off || [],
     terminal: {
       id: t.id, name: t.name, terminalNo: t.terminal_no, cashier: t.cashier,
       printerType: t.printer_type,
@@ -128,12 +131,18 @@ r.get('/bootstrap', requireTerminal, h(async (req, res) => {
   });
 }));
 
+// Opciones que el superadministrador le apagó al consorcio: la POS tampoco las puede usar
+const feat = (key) => (req, _res, next) => {
+  if ((req.terminal.features_off || []).includes(key)) return next(forbidden('Esta opción no está activa para su consorcio'));
+  next();
+};
+
 // ---------------------------------------------------------------- recargas
 const R_STATUS = { pending: 'Pendiente', done: 'Aplicada', failed: 'Fallida', void: 'Anulada' };
 const rechargeOut = (x) => ({ id: Number(x.id), operator: x.operator, phone: x.phone, amount: Number(x.amount), status: x.status,
   statusLabel: R_STATUS[x.status], printedAt: x.printed_at, ref: x.provider_ref || null });
 
-r.get('/recharges/operators', requireTerminal, h(async (req, res) => {
+r.get('/recharges/operators', requireTerminal, feat('recargas'), h(async (req, res) => {
   const k = (await q('select recharges_enabled from consortiums where id = $1', [req.terminal.consortium_id])).rows[0];
   const ops = k?.recharges_enabled
     ? (await q('select id, name, min_amount, max_amount from recharge_operators where consortium_id = $1 and active order by name', [req.terminal.consortium_id])).rows
@@ -141,7 +150,7 @@ r.get('/recharges/operators', requireTerminal, h(async (req, res) => {
   res.json({ enabled: !!k?.recharges_enabled, operators: ops.map((o) => ({ id: o.id, name: o.name, min: Number(o.min_amount), max: Number(o.max_amount) })) });
 }));
 
-r.post('/recharges', requireTerminal, h(async (req, res) => {
+r.post('/recharges', requireTerminal, feat('recargas'), h(async (req, res) => {
   const t = req.terminal;
   const k = (await q('select recharges_enabled, recharge_provider from consortiums where id = $1', [t.consortium_id])).rows[0];
   if (!k?.recharges_enabled) throw bad('Las recargas no están activadas');
@@ -174,7 +183,7 @@ r.post('/recharges', requireTerminal, h(async (req, res) => {
   res.status(201).json({ recharge: rechargeOut({ ...upd, operator: op.name }) });
 }));
 
-r.get('/recharges', requireTerminal, h(async (req, res) => {
+r.get('/recharges', requireTerminal, feat('recargas'), h(async (req, res) => {
   const rows = (await q(
     `select r.*, o.name as operator, to_char(r.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as printed_at
        from recharges r join recharge_operators o on o.id = r.operator_id
@@ -731,7 +740,7 @@ r.get('/tickets-pending', requireTerminal, h(async (req, res) => {
 
 // ---------------------------------------------------------------- menú: Entregar Cuadre
 // Monto en Caja = balance de la banca (mismo cálculo que Monitorear Balance)
-r.get('/cuadre', requireTerminal, h(async (req, res) => {
+r.get('/cuadre', requireTerminal, feat('cobrador'), h(async (req, res) => {
   const t = req.terminal;
   const today = await businessDate();
   const { branchBalances } = await import('./admin.js');
@@ -775,7 +784,7 @@ const POS_MOVE = {
 };
 const MOVE_TITLE = { cobro: 'Entregar Cuadre', entrega: 'Recibir Efectivo', gasto: 'Gasto' };
 
-r.get('/collectors', requireTerminal, h(async (req, res) => {
+r.get('/collectors', requireTerminal, feat('cobrador'), h(async (req, res) => {
   const t = req.terminal;
   const rows = (await q(
     `select c.id, c.name, (c.route_id is not null and c.route_id = b.route_id) as "sameRoute"
@@ -796,7 +805,7 @@ const MOVE_SELECT = `
          to_char(m.created_at at time zone '${TZ}', 'DD-MM-YYYY HH12:MI AM') as at
     from collector_moves m left join collectors c on c.id = coalesce(m.collector_id, m.authorized_by)`;
 
-r.post('/moves', requireTerminal, h(async (req, res) => {
+r.post('/moves', requireTerminal, feat('cobrador'), h(async (req, res) => {
   const t = req.terminal;
   const kind = POS_MOVE[req.body.kind];
   if (!kind) throw bad('Tipo de movimiento inválido');
@@ -838,7 +847,7 @@ r.post('/moves', requireTerminal, h(async (req, res) => {
 }));
 
 // Listado de transacciones de la banca
-r.get('/moves', requireTerminal, h(async (req, res) => {
+r.get('/moves', requireTerminal, feat('cobrador'), h(async (req, res) => {
   const today = await businessDate();
   const from = req.query.from ? isoDate(req.query.from, 'fecha desde') : today;
   const to = req.query.to ? isoDate(req.query.to, 'fecha hasta') : from;
@@ -854,7 +863,7 @@ r.get('/moves', requireTerminal, h(async (req, res) => {
 
 // ---------------------------------------------------------------- menú: mensajes
 // La oficina manda avisos (a una banca o a todas); la banca los lee y puede responder.
-r.get('/messages', requireTerminal, h(async (req, res) => {
+r.get('/messages', requireTerminal, feat('mensajes-pos'), h(async (req, res) => {
   const t = req.terminal;
   const rows = (await q(
     `select m.id, m.from_office as "fromOffice", m.body, m.banca_id is null as "toAll",
@@ -877,7 +886,7 @@ r.get('/messages', requireTerminal, h(async (req, res) => {
   res.json({ messages: rows, unread: rows.filter((x) => x.unread).length });
 }));
 
-r.post('/messages', requireTerminal, h(async (req, res) => {
+r.post('/messages', requireTerminal, feat('mensajes-pos'), h(async (req, res) => {
   const t = req.terminal;
   const body = str(req.body.body, 'mensaje', { max: 500 }).replace(/[<>]/g, '');
   const row = (await q(

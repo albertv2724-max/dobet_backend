@@ -1038,11 +1038,18 @@ const MENU = [
   ['Administrativo', [['m-cuadre', 'Entregar Cuadre'], ['m-efectivo', 'Recibir Efectivo'], ['m-gasto', 'Registrar Gasto'], ['m-trans', 'Listado Transacciones']]],
   ['Generales', [['m-msgs', 'Ver Mensajes'], ['m-send', 'Enviar Mensajes'], ['m-exit', 'Salir']]],
 ];
+// Opciones del menú que dependen de una opción del consorcio (si el superadministrador la apaga, no salen)
+const MENU_FEAT = { 'm-cuadre': 'cobrador', 'm-efectivo': 'cobrador', 'm-gasto': 'cobrador', 'm-trans': 'cobrador', 'm-msgs': 'mensajes-pos', 'm-send': 'mensajes-pos' };
+function menuItems() {
+  const off = new Set(S.boot?.featuresOff || []);
+  return MENU.map(([sec, items]) => [sec, items.filter(([act]) => !off.has(MENU_FEAT[act]))]).filter(([, items]) => items.length);
+}
 async function viewMenu() {
   S.inTickets = false;
-  view().innerHTML = `<div class="menu">${MENU.map(([sec, items]) => `<div class="menu-sec">${sec}</div>
+  view().innerHTML = `<div class="menu">${menuItems().map(([sec, items]) => `<div class="menu-sec">${sec}</div>
     ${items.map(([act, t]) => `<button class="menu-item ${act === 'm-exit' ? 'exit' : ''}" data-act="${act}">${t}
       ${act === 'm-msgs' ? '<span class="badge hidden" id="msg-badge"></span>' : ''}<span class="chev">›</span></button>`).join('')}`).join('')}</div>`;
+  if ((S.boot?.featuresOff || []).includes('mensajes-pos')) return;
   try {
     const { unread } = await get('/api/pos/messages?markRead=0');
     const bd = $('#msg-badge');

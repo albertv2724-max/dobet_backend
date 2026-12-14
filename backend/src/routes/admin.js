@@ -2463,6 +2463,12 @@ r.put('/consortiums/:id', requireSuper, h(async (req, res) => {
     await checkLimitProfile(data.limit_profile_id);
   }
   if (req.body.featuresOff !== undefined) data.features_off = featuresOff(req.body.featuresOff);
+  if (req.body.slug !== undefined) {
+    const slug = str(req.body.slug, 'código', { max: 20 }).toLowerCase();
+    if (!SLUG_RE.test(slug)) throw bad('El código debe tener de 2 a 20 letras minúsculas o números, sin espacios');
+    data.slug = slug;
+    data.cashier_prefix = slug; // solo cambia el usuario de las terminales nuevas
+  }
   if (req.body.active !== undefined) {
     data.active = bool(req.body.active);
     if (!data.active && id === req.cid) throw bad('No puede desactivar su propio consorcio');

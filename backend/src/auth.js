@@ -30,7 +30,7 @@ export async function requireTerminal(req, _res, next) {
     const r = await q(
       `select t.*, b.code as banca_code, b.name as banca_name, b.group_id, b.daily_limit, b.max_play,
               b.header1, b.header2, b.address, b.phone, b.footer,
-              b.active as banca_active, g.active as group_active, b.consortium_id, k.active as consortium_active,
+              b.active as banca_active, g.active as group_active, b.consortium_id, k.active as consortium_active, k.features_off,
               g.void_minutes, g.pay_days, g.pay_scope
          from terminals t
          join bancas b on b.id = t.banca_id
@@ -41,6 +41,8 @@ export async function requireTerminal(req, _res, next) {
     );
     const t = r.rows[0];
     if (!t || !t.active || !t.banca_active || !t.group_active || !t.consortium_active) throw forbidden('Terminal desactivada');
+    // el superadministrador le apagó la opción Terminales POS al consorcio (ej. no ha pagado)
+    if ((t.features_off || []).includes('terminales')) throw forbidden('Terminal desactivada por la oficina. Comuníquese con su consorcio.');
     if (!t.device_id || t.device_id !== p.did) throw forbidden('Terminal no enlazada a este dispositivo');
     req.terminal = t;
     next();
