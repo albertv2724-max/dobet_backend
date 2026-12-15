@@ -618,3 +618,12 @@ create index if not exists plays_lottery2 on ticket_plays (lottery2_id) where lo
 
 -- Opciones del panel que el superadministrador le apaga a un consorcio (vacío = las ve todas)
 alter table consortiums add column if not exists features_off text[] not null default '{}';
+
+-- Auditoría de seguridad: al cambiar la clave de una terminal o el PIN de un cobrador,
+-- las sesiones abiertas antes dejan de servir (igual que admin_users.tokens_valid_after).
+alter table terminals add column if not exists tokens_valid_after timestamptz;
+alter table collectors add column if not exists tokens_valid_after timestamptz;
+-- Intentos fallidos del token de mensajero en la POS, guardados en la base de datos
+alter table terminals add column if not exists token_fails int not null default 0;
+alter table terminals add column if not exists token_fails_day date;
+alter table terminals add column if not exists token_locked_until timestamptz;

@@ -35,7 +35,7 @@ El servidor está expuesto a internet en `dobet-api.onrender.com`, detrás del p
 - W3 Una venta pasa por encima de la hora de cierre, del tope por número o del límite diario. Where: S1. Why: riesgo financiero (assumed).
 - W4 Entrar al panel o a una terminal sin credenciales válidas, o seguir usando un token que debía dejar de valer (clave cambiada, terminal desactivada, consorcio apagado, opción Terminales POS apagada). Where: S1, S2, S3. Why: control de acceso (assumed).
 - W5 Texto guardado por un principal que se ejecuta como script en el panel de otro (XSS almacenado). Where: S2, S4. Why: el panel maneja dinero (assumed).
-- W6 Un resultado o un premio se cambia sin ser superadministrador. Where: S2. Why: integridad de premios (assumed).
+- W6 Un administrador cambia resultados o premios de OTRO consorcio, o la configuración global de loterías, sin ser superadministrador (cada consorcio digita su propia pizarra). Where: S2. Why: integridad de premios.
 
 ## Not wanted
 (Vacío en este borrador: el dueño debe decir qué reportes no le interesan.)

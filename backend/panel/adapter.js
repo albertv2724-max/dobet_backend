@@ -1526,6 +1526,8 @@
     window.print();
     setTimeout(() => document.body.classList.remove('print-report'), 500);
   };
+  // Un texto que empieza con = + - @ se abriría en Excel como fórmula: se le pone un apóstrofo delante
+  const csvCell = (c) => (typeof c === 'string' && /^[=+\-@\t\r]/.test(c) ? `'${c}` : String(c));
   window.rvSave = async function () {
     if (!rvData && !(await rvLoad())) return;
     const d = rvData;
@@ -1538,7 +1540,7 @@
       rows.push([g.name, 'TOTAL GRUPO', ...line('', g.totals).slice(2)]);
     });
     rows.push(['', 'TOTAL GENERAL', ...line('', d.totals).slice(2)]);
-    const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    const csv = '﻿' + rows.map((r) => r.map((c) => `"${csvCell(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     a.download = `Resumen de Ventas ${rvDmy(d.from)} al ${rvDmy(d.to)}.csv`;
@@ -2020,6 +2022,7 @@
           <p class="text-sm mb-3"><span class="px-2 py-0.5 rounded bg-[#fbe7e9] text-[#CE1126] font-bold">APAGADA</span> Hoy se entra solo con usuario y clave.</p>
           <div class="flex flex-wrap gap-2 items-end">
             <div><label class="block font-bold mb-1">Número de WhatsApp (con 1 delante)</label><input id="tf-phone" inputmode="tel" placeholder="18095551234" class="h-10 px-2 border border-slate-300 font-mono"></div>
+            <div><label class="block font-bold mb-1">Su clave del panel</label><input id="tf-pass" type="password" autocomplete="current-password" class="h-10 px-2 border border-slate-300"></div>
             <button type="button" onclick="tfStart()" class="h-10 px-4 bg-[#0038A8] text-white font-bold">Enviar código de prueba</button>
           </div>
           <div id="tf-step2" class="hidden mt-3 flex flex-wrap gap-2 items-end">
@@ -2031,7 +2034,7 @@
   }
   window.tfStart = async function () {
     try {
-      const r = await api('/twofa/start', { method: 'POST', body: { phone: val('tf-phone') } });
+      const r = await api('/twofa/start', { method: 'POST', body: { phone: val('tf-phone'), password: $('tf-pass').value } });
       tfChallenge = r.challenge; $('tf-step2').classList.remove('hidden'); $('tf-code').focus();
       toast(`Código enviado al ${r.phone}.`, 'success');
     } catch (err) { toast(err.message, 'error'); }

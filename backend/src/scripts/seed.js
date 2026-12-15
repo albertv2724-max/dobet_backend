@@ -24,7 +24,7 @@ try {
   await pool.query(
     `insert into admin_users (username, password_hash, consortium_id, is_super) values ($1,$2,1,true)
      on conflict (username) do ${force
-    ? 'update set password_hash = excluded.password_hash, failed_attempts = 0, locked_until = null'
+    ? 'update set password_hash = excluded.password_hash, failed_attempts = 0, locked_until = null, tokens_valid_after = now()'
     : 'nothing'}`,
     [user, await hash(pass)],
   );

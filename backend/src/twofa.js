@@ -64,16 +64,26 @@ export async function sendCode(adminId, purpose, phone) {
 /** Revisa el código. Devuelve la fila si está bien; si no, lanza un error claro. */
 export async function checkCode(id, code, purpose) {
   if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) throw new HttpError(400, 'Pida un código nuevo');
-  const row = (await q('select * from admin_login_codes where id = $1 and purpose = $2', [id, purpose])).rows[0];
   const fail = (m, status = 401) => new HttpError(status, m);
-  if (!row || row.used_at) throw fail('Pida un código nuevo', 400);
-  if (new Date(row.expires_at) < new Date()) throw fail('El código venció. Pida uno nuevo.', 400);
-  if (row.attempts >= MAX_TRIES) throw fail('Demasiados intentos. Pida un código nuevo.', 429);
-  const ok = sha(`${id}:${digits(code)}`) === row.code_hash;
-  if (!ok) {
-    await q('update admin_login_codes set attempts = attempts + 1 where id = $1', [id]);
-    throw fail(row.attempts + 1 >= MAX_TRIES ? 'Demasiados intentos. Pida un código nuevo.' : 'Código incorrecto');
+  // El intento se cuenta en la MISMA operación que lo permite: muchos intentos a la vez
+  // no pueden pasar del límite (antes se leía y se sumaba por separado).
+  const row = (await q(
+    `update admin_login_codes set attempts = attempts + 1
+      where id = $1 and purpose = $2 and used_at is null and attempts < $3 and expires_at > now()
+      returning *`,
+    [id, purpose, MAX_TRIES],
+  )).rows[0];
+  if (!row) {
+    const old = (await q('select used_at, expires_at, attempts from admin_login_codes where id = $1 and purpose = $2', [id, purpose])).rows[0];
+    if (!old || old.used_at) throw fail('Pida un código nuevo', 400);
+    if (new Date(old.expires_at) < new Date()) throw fail('El código venció. Pida uno nuevo.', 400);
+    throw fail('Demasiados intentos. Pida un código nuevo.', 429);
   }
-  await q('update admin_login_codes set used_at = now() where id = $1', [id]);
+  if (sha(`${id}:${digits(code)}`) !== row.code_hash) {
+    throw fail(row.attempts >= MAX_TRIES ? 'Demasiados intentos. Pida un código nuevo.' : 'Código incorrecto');
+  }
+  // se usa una sola vez
+  const used = (await q('update admin_login_codes set used_at = now() where id = $1 and used_at is null returning id', [id])).rows[0];
+  if (!used) throw fail('Pida un código nuevo', 400);
   return row;
 }

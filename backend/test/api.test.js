@@ -1476,8 +1476,8 @@ test('Doble verificación del superadmin por WhatsApp', async () => {
     // un admin que no es superadmin no puede configurarla
     assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.adminB, body: { phone: '18095551234' } })).status, 403);
     // activar: llega un código de prueba; código malo no activa
-    assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '809' } })).status, 400);
-    const st = await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '1 (809) 555-1234' } });
+    assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { password: 'clave-admin-123', phone: '809' } })).status, 400);
+    const st = await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { password: 'clave-admin-123', phone: '1 (809) 555-1234' } });
     assert.equal(sent.at(-1).phone, '18095551234');
     assert.equal((await api('POST', '/api/admin/twofa/confirm', { token: S.admin, body: { challenge: st.challenge, code: '000000' === sent.at(-1).code ? '111111' : '000000' } })).status, 401);
     const ok = await api('POST', '/api/admin/twofa/confirm', { token: S.admin, body: { challenge: st.challenge, code: sent.at(-1).code } });
@@ -1705,4 +1705,33 @@ test('opciones del consorcio: el superadmin escoge qué ve cada consorcio', asyn
   const ed = await api('PUT', `/api/admin/consortiums/${k.consortium.id}`, { token: S.admin, body: { slug: 'opcnuevo', name: 'Opc Nuevo' } });
   assert.equal(ed.status, 200);
   assert.equal(ed.consortium.cashier_prefix, 'opcnuevo');
+});
+
+test('auditoría: cambiar la clave de la terminal cierra su sesión; opciones apagadas bloqueadas en el servidor', async () => {
+  const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Clave' } });
+  const nb = await api('POST', '/api/admin/bancas', { token: S.admin, body: { code: '096', name: 'Banca Clave', groupId: g.group.id } });
+  const lg = await api('POST', '/api/pos/login', {
+    body: { cashier: nb.terminal.cashier, password: nb.terminal.initialPassword, deviceId: 'device-CLA096', pairCode: nb.terminal.pairCode },
+  });
+  assert.ok(lg.token);
+  assert.equal((await api('GET', '/api/pos/bootstrap', { token: lg.token })).status, 200);
+  await new Promise((r) => setTimeout(r, 2100)); // el token y el cambio en segundos distintos
+  await api('PUT', `/api/admin/terminals/${nb.terminal.id}`, { token: S.admin, body: { password: 'clave-nueva-1' } });
+  assert.equal((await api('GET', '/api/pos/bootstrap', { token: lg.token })).status, 401);
+  const lg2 = await api('POST', '/api/pos/login', { body: { cashier: nb.terminal.cashier, password: 'clave-nueva-1', deviceId: 'device-CLA096' } });
+  assert.equal((await api('GET', '/api/pos/bootstrap', { token: lg2.token })).status, 200);
+
+  // opciones apagadas: el administrador del consorcio no las puede usar llamando al servidor
+  const kB = (await api('GET', '/api/admin/me', { token: S.adminB })).consortium.id;
+  await api('PUT', `/api/admin/consortiums/${kB}`, { token: S.admin, body: { featuresOff: ['rutas', 'supervisores'] } });
+  assert.equal((await api('GET', '/api/admin/routes', { token: S.adminB })).status, 403);
+  assert.equal((await api('GET', '/api/admin/supervisors', { token: S.adminB })).status, 403);
+  assert.equal((await api('GET', '/api/admin/lotteries', { token: S.adminB })).status, 200);
+  assert.equal((await api('GET', '/api/admin/routes', { token: S.admin })).status, 200); // el superadmin siempre
+  await api('PUT', `/api/admin/consortiums/${kB}`, { token: S.admin, body: { featuresOff: [] } });
+  assert.equal((await api('GET', '/api/admin/routes', { token: S.adminB })).status, 200);
+
+  // cambiar el teléfono de la doble verificación pide la clave
+  assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '18095551234' } })).status, 400);
+  assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '18095551234', password: 'mala' } })).status, 403);
 });

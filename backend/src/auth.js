@@ -23,6 +23,11 @@ function bearer(req) {
 }
 
 /** Sesión de terminal POS: se revalida contra la base de datos en cada petición. */
+/** El token se emitió antes del último cambio de clave (con 1 s de margen por la resolución de iat). */
+function issuedBefore(p, validAfter) {
+  return !!validAfter && (p.iat || 0) * 1000 < new Date(validAfter).getTime() - 1000;
+}
+
 export async function requireTerminal(req, _res, next) {
   try {
     const p = bearer(req);
@@ -44,6 +49,8 @@ export async function requireTerminal(req, _res, next) {
     // el superadministrador le apagó la opción Terminales POS al consorcio (ej. no ha pagado)
     if ((t.features_off || []).includes('terminales')) throw forbidden('Terminal desactivada por la oficina. Comuníquese con su consorcio.');
     if (!t.device_id || t.device_id !== p.did) throw forbidden('Terminal no enlazada a este dispositivo');
+    // al cambiar la clave de la terminal, las sesiones abiertas antes dejan de servir
+    if (issuedBefore(p, t.tokens_valid_after)) throw unauthorized('Sesión vencida: entre otra vez');
     req.terminal = t;
     next();
   } catch (e) { next(e); }
@@ -54,12 +61,14 @@ export async function requireCollector(req, _res, next) {
     const p = bearer(req);
     if (p.typ !== 'collector') throw unauthorized();
     const r = await q(
-      `select c.*, k.active as consortium_active
+      `select c.*, k.active as consortium_active, k.features_off
          from collectors c join consortiums k on k.id = c.consortium_id where c.id = $1`,
       [p.sub],
     );
     const c = r.rows[0];
     if (!c || !c.active || !c.consortium_active) throw forbidden('Cobrador desactivado');
+    if ((c.features_off || []).includes('cobrador')) throw forbidden('Cobrador desactivado por la oficina');
+    if (issuedBefore(p, c.tokens_valid_after)) throw unauthorized('Sesión vencida: entre otra vez');
     req.collector = c;
     next();
   } catch (e) { next(e); }
