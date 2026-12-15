@@ -909,13 +909,24 @@ r.get('/tickets/:serial', h(async (req, res) => {
 }));
 
 r.post('/tickets/:serial/void', h(async (req, res) => {
-  const row = (await q(
-    `update tickets t set status = 'void', voided_at = now()
-       from bancas b
-      where b.id = t.banca_id and b.consortium_id = $2 and t.serial = $1 and t.status = 'valid' returning t.id`,
-    [String(req.params.serial).slice(0, 40), req.cid],
-  )).rows[0];
-  if (!row) throw bad('El ticket no existe o ya no está vigente');
+  const serial = String(req.params.serial).slice(0, 40);
+  const row = await tx(async (c) => {
+    const tk = (await c.query(
+      `select t.id, t.business_date::text as business_date from tickets t join bancas b on b.id = t.banca_id
+        where b.consortium_id = $2 and t.serial = $1 and t.status = 'valid' for update of t`,
+      [serial, req.cid],
+    )).rows[0];
+    if (!tk) throw bad('El ticket no existe o ya no está vigente');
+    // Nadie anula un ticket cuando alguna de sus loterías ya cerró (tampoco desde el panel)
+    if (tk.business_date.slice(0, 10) !== String(await businessDate(c)).slice(0, 10)) throw bad('No se puede anular: el ticket es de otro día');
+    const closed = (await c.query(
+      `select l.name from ticket_plays p join lotteries l on l.id = p.lottery_id or l.id = p.lottery2_id
+        where p.ticket_id = $1 and not lottery_open_now(l, $2) limit 1`,
+      [tk.id, TZ],
+    )).rows[0];
+    if (closed) throw bad(`No se puede anular: ${closed.name} ya cerró`);
+    return (await c.query("update tickets set status = 'void', voided_at = now() where id = $1 returning id", [tk.id])).rows[0];
+  });
   await audit(who(req), 'ticket.void_admin', { serial: req.params.serial }, undefined, req.cid);
   res.json({ ok: true });
 }));

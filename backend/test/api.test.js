@@ -1735,3 +1735,21 @@ test('auditoría: cambiar la clave de la terminal cierra su sesión; opciones ap
   assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '18095551234' } })).status, 400);
   assert.equal((await api('POST', '/api/admin/twofa/start', { token: S.admin, body: { phone: '18095551234', password: 'mala' } })).status, 403);
 });
+
+test('nadie anula un ticket cuando su lotería ya cerró (POS ni panel)', async () => {
+  await pool.query("insert into lotteries (id, name, close_time, sort) values ('cierra', 'Cierra', '23:59', 9) on conflict do nothing");
+  const sell = () => api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'cierra', number: '33', amount: 5 }] } });
+  const a = await sell();
+  const b = await sell();
+  assert.equal(a.status, 201);
+  // abierta: el panel sí puede anular
+  assert.equal((await api('POST', `/api/admin/tickets/${b.ticket.serial}/void`, { token: S.admin })).status, 200);
+  await pool.query("update lotteries set close_time = '00:00' where id = 'cierra'");
+  const pv = await api('POST', `/api/pos/tickets/${a.ticket.serial}/void`, { token: S.pos, body: { payCode: a.ticket.payCode } });
+  assert.equal(pv.status, 400);
+  assert.match(pv.error, /Cierra ya cerró/);
+  const av = await api('POST', `/api/admin/tickets/${a.ticket.serial}/void`, { token: S.admin });
+  assert.equal(av.status, 400);
+  assert.match(av.error, /Cierra ya cerró/);
+  await pool.query("update lotteries set active = false where id = 'cierra'");
+});
