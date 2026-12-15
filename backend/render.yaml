@@ -4,7 +4,7 @@ services:
     runtime: node
     name: dobet-api
     region: virginia
-    plan: free
+    plan: 0.5c-512mb          # Starter ($7/mes): no se duerme
     rootDir: backend
     buildCommand: npm install
     startCommand: npm run start:render
@@ -32,5 +32,5 @@ services:
 databases:
   - name: dobet-db
     region: virginia
-    plan: free
+    plan: 0.1c-256mb          # el pagado más pequeño: no vence y guarda copias
     ipAllowList: []           # solo accesible desde la API (red privada)
