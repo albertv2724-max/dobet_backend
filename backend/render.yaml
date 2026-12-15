@@ -33,4 +33,5 @@ databases:
   - name: dobet-db
     region: virginia
     plan: 0.5c-1g             # 0.5 CPU / 1 GB: aguanta los cierres; no vence y guarda copias
+    diskSizeGB: 10            # espacio para los tickets; se puede subir (no bajar)
     ipAllowList: []           # solo accesible desde la API (red privada)
