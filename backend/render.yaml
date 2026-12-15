@@ -4,7 +4,7 @@ services:
     runtime: node
     name: dobet-api
     region: virginia
-    plan: 0.5c-512mb          # Starter ($7/mes): no se duerme
+    plan: 1c-2g               # $25/mes (1 CPU, 2 GB): no se duerme
     rootDir: backend
     buildCommand: npm install
     startCommand: npm run start:render
