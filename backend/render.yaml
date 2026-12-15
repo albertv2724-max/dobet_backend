@@ -32,5 +32,5 @@ services:
 databases:
   - name: dobet-db
     region: virginia
-    plan: 0.1c-256mb          # el pagado más pequeño: no vence y guarda copias
+    plan: 0.5c-1g             # 0.5 CPU / 1 GB: aguanta los cierres; no vence y guarda copias
     ipAllowList: []           # solo accesible desde la API (red privada)
