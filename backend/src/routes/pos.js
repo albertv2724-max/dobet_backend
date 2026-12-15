@@ -593,9 +593,22 @@ r.post('/tickets/:serial/void', requireTerminal, h(async (req, res) => {
     )).rows[0].ok;
     if (!within) throw bad(`Solo se puede anular dentro de ${t.void_minutes} minutos`);
 
+    // Solo se anula mientras TODAS las loterías del ticket (también la segunda de un Súper Palé)
+    // siguen abiertas: después del cierre el sorteo puede ser público aunque no esté publicado aquí.
+    if (String(tk.business_date).slice(0, 10) !== String(await businessDate()).slice(0, 10)) {
+      throw bad('No se puede anular: el ticket es de otro día');
+    }
+    const closed = (await c.query(
+      `select l.name from ticket_plays p
+         join lotteries l on l.id = p.lottery_id or l.id = p.lottery2_id
+        where p.ticket_id = $1 and not lottery_open_now(l, $2) limit 1`,
+      [tk.id, TZ],
+    )).rows[0];
+    if (closed) throw bad(`No se puede anular: ${closed.name} ya cerró`);
     const published = (await c.query(
       `select 1 from ticket_plays p
-         join daily_results d on d.lottery_id = p.lottery_id and d.business_date = $2 and d.consortium_id = $3
+         join daily_results d on (d.lottery_id = p.lottery_id or d.lottery_id = p.lottery2_id)
+                             and d.business_date = $2 and d.consortium_id = $3
         where p.ticket_id = $1 and d.b1 is not null and d.b2 is not null and d.b3 is not null limit 1`,
       [tk.id, tk.business_date, t.consortium_id],
     )).rows[0];
@@ -765,17 +778,32 @@ r.get('/cuadre', requireTerminal, feat('cobrador'), h(async (req, res) => {
 // cuadre = la banca entrega el cuadre al cobrador (cobro, resta del balance de la banca)
 // efectivo = la banca recibe efectivo del cobrador (entrega, suma)
 // gasto = gasto de la banca (resta). Todo se guarda al instante.
-// 5 tokens malos seguidos bloquean el cuadre de esa terminal por 15 minutos
-const TOKEN_FAILS = new Map();
-function tokenGuard(tid) {
-  const f = TOKEN_FAILS.get(tid);
-  if (f && f.until > Date.now()) throw forbidden('Demasiados intentos. Espere 15 minutos.');
+// Token del mensajero: los intentos se guardan en la base de datos (no se pierden al reiniciar).
+// Cada intento se cuenta ANTES de comparar, en una sola operación: con muchos intentos a la vez
+// no se pasa del límite. 5 malos = 15 minutos de espera; 15 malos en el día = hasta mañana.
+const TOKEN_DAY_MAX = 15;
+async function tokenSlot(t) {
+  const day = await businessDate();
+  const row = (await q(
+    `update terminals set
+        token_fails = case when token_fails_day = $2::date then token_fails + 1 else 1 end,
+        token_fails_day = $2::date
+      where id = $1
+        and (token_locked_until is null or token_locked_until < now())
+        and not (token_fails_day = $2::date and token_fails >= $3)
+      returning token_fails`,
+    [t.id, day, TOKEN_DAY_MAX],
+  )).rows[0];
+  if (!row) throw forbidden('Demasiados intentos con el token. Espere o llame a la oficina.');
+  return { day, fails: row.token_fails };
 }
-function tokenFail(tid) {
-  const f = TOKEN_FAILS.get(tid) || { n: 0, until: 0 };
-  f.n += 1;
-  if (f.n >= 5) { f.until = Date.now() + 15 * 60 * 1000; f.n = 0; }
-  TOKEN_FAILS.set(tid, f);
+async function tokenResult(t, slot, ok) {
+  if (ok) { await q('update terminals set token_fails = 0, token_locked_until = null where id = $1', [t.id]); return; }
+  if (slot.fails >= TOKEN_DAY_MAX) {
+    await q(`update terminals set token_locked_until = (($2::date + 1)::timestamp at time zone '${TZ}') where id = $1`, [t.id, slot.day]);
+  } else if (slot.fails % 5 === 0) {
+    await q("update terminals set token_locked_until = now() + interval '15 minutes' where id = $1", [t.id]);
+  }
 }
 const POS_MOVE = {
   cuadre: { action: 'cobro', label: 'Cobro Terminal', title: 'Entregar Cuadre' },
@@ -813,6 +841,19 @@ r.post('/moves', requireTerminal, feat('cobrador'), h(async (req, res) => {
   const note = req.body.note ? String(req.body.note).replace(/[<>]/g, '').trim().slice(0, 200) : '';
   if (kind.action === 'gasto' && !note) throw bad('Escriba el concepto del gasto');
   const clientRef = req.body.clientRef ? String(req.body.clientRef).slice(0, 60) : null;
+  // el token del mensajero se revisa antes de guardar, con los intentos en la base de datos
+  const token = String(req.body.token || '').trim();
+  if (!token) throw bad('Escriba el token del mensajero');
+  let custodian = null;
+  if (!(clientRef && (await q(`${MOVE_SELECT} where m.terminal_id = $1 and m.client_ref = $2`, [t.id, clientRef])).rows[0])) {
+    const slot = await tokenSlot(t);
+    custodian = (await q(
+      `select id from collectors where consortium_id = $1 and active and kind = 'custodio' and token = $2 limit 1`,
+      [t.consortium_id, token],
+    )).rows[0]?.id || null;
+    await tokenResult(t, slot, !!custodian);
+    if (!custodian) throw forbidden('Token incorrecto');
+  }
   const out = await tx(async (c) => {
     if (clientRef) {
       const dup = (await c.query(`${MOVE_SELECT} where m.terminal_id = $1 and m.client_ref = $2`, [t.id, clientRef])).rows[0];
@@ -822,15 +863,9 @@ r.post('/moves', requireTerminal, feat('cobrador'), h(async (req, res) => {
     let authorizedBy = null;
     {
       // Entregar Cuadre, Recibir Efectivo y Registrar Gasto: solo se guardan con el token del mensajero
-      const token = String(req.body.token || '').trim();
-      if (!token) throw bad('Escriba el token del mensajero');
-      tokenGuard(t.id);
-      collectorId = (await c.query(
-        `select id from collectors where consortium_id = $1 and active and kind = 'custodio' and token = $2 limit 1`,
-        [t.consortium_id, token],
-      )).rows[0]?.id || null;
-      if (!collectorId) { tokenFail(t.id); throw forbidden('Token incorrecto'); }
-      TOKEN_FAILS.delete(t.id);
+      // (ya revisado arriba, con los intentos guardados)
+      collectorId = custodian;
+      if (!collectorId) throw forbidden('Token incorrecto');
       // el gasto no se le carga al mensajero: solo queda quién lo autorizó
       if (kind.action === 'gasto') { authorizedBy = collectorId; collectorId = null; }
     }

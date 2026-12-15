@@ -57,6 +57,28 @@ r.post('/login/verify', loginLimiter, h(async (req, res) => {
 }));
 
 r.use(requireAdmin);
+
+// Opciones que el superadministrador le apagó al consorcio: el servidor también las bloquea
+// (no basta con esconderlas en el panel). Ruta -> opciones; se bloquea si TODAS están apagadas.
+// Grupos y Bancas solo se bloquean al cambiar: otras pantallas necesitan leerlos.
+const ROUTE_FEATS = {
+  routes: ['rutas'], terminals: ['terminales'], commissions: ['comisiones'], payouts: ['pagos'], limits: ['limites'],
+  'limit-alerts': ['tope'], results: ['digitacion', 'premios', 'pizarra'], 'auto-results': ['pizarra-auto'],
+  'recharge-settings': ['recargas'], recharges: ['recargas'], supervisors: ['supervisores'],
+  'accounting-accounts': ['cuentas-contables'], balance: ['monitorear-balance'], moves: ['registrar-movimiento'],
+  collectors: ['cobrador'], responsables: ['cobrador'], 'custodian-groups': ['cobrador'], 'cash-accounts': ['cobrador'],
+  'pos-messages': ['mensajes-pos'], monitor: ['monitor'], tickets: ['manejo-ticket'], reports: ['reportes-menu', 'reporte-ventas'],
+};
+const WRITE_FEATS = { groups: ['grupo-banca'], bancas: ['bancas'] };
+r.use(h(async (req, _res, next) => {
+  if (req.admin.is_super) return next();
+  const seg = req.path.split('/')[1] || '';
+  const feats = ROUTE_FEATS[seg] || (req.method !== 'GET' && WRITE_FEATS[seg]);
+  if (!feats) return next();
+  const off = (await q('select features_off from consortiums where id = $1', [req.cid])).rows[0]?.features_off || [];
+  if (feats.every((f) => off.includes(f))) throw forbidden('Esta opción no está activa para su consorcio');
+  next();
+}));
 const who = (req) => `admin:${req.admin.username}`;
 
 // ---------------------------------------------------------------- aislamiento por consorcio
@@ -87,6 +109,9 @@ r.get('/twofa', requireSuper, h(async (req, res) => {
 }));
 // 1) mandar un código de prueba al número
 r.post('/twofa/start', requireSuper, h(async (req, res) => {
+  // cambiar el teléfono de la doble verificación pide la clave, igual que apagarla
+  const me = (await q('select password_hash from admin_users where id = $1', [req.admin.id])).rows[0];
+  if (!(await verify(str(req.body.password, 'clave', { max: 100 }), me.password_hash))) throw forbidden('Clave incorrecta');
   const phone = String(req.body.phone || '').replace(/\D/g, '');
   if (phone.length < 10 || phone.length > 15) throw bad('Escriba el número de WhatsApp con el código del país (ej. 18095551234)');
   let challenge;
@@ -449,7 +474,10 @@ r.put('/terminals/:id', h(async (req, res) => {
   if (b.perms !== undefined) {
     data.perms = JSON.stringify({ void: b.perms.void !== false, pay: b.perms.pay !== false });
   }
-  if (b.password !== undefined) data.password_hash = await hash(str(b.password, 'clave', { min: 6, max: 100 }));
+  if (b.password !== undefined) {
+    data.password_hash = await hash(str(b.password, 'clave', { min: 6, max: 100 }));
+    data.tokens_valid_after = new Date(); // la POS que estaba dentro tiene que entrar otra vez
+  }
   if (b.config !== undefined) data.config = cfgJson(b.config);
   const s = updateSql('terminals', await own('terminals', req.params.id, req.cid), data);
   const row = (await q(s.text, s.values)).rows[0];
@@ -933,6 +961,7 @@ r.put('/collectors/:id', h(async (req, res) => {
     data.pin_hash = await hash(newPin);
     data.failed_attempts = 0;
     data.locked_until = null;
+    data.tokens_valid_after = new Date();
   }
   const s = updateSql('collectors', await own('collectors', req.params.id, req.cid), data);
   const row = (await q(s.text, s.values)).rows[0];

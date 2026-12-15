@@ -18,12 +18,13 @@ r.post('/login', loginLimiter, h(async (req, res) => {
   const username = str(req.body.username, 'usuario', { max: 60 }).toLowerCase();
   const pin = str(req.body.pin, 'PIN', { max: 40 });
   const row = (await q(
-    `select c.*, k.active as consortium_active
+    `select c.*, k.active as consortium_active, k.features_off
        from collectors c join consortiums k on k.id = c.consortium_id where lower(c.username) = $1`,
     [username],
   )).rows[0];
   await guardedLogin('collectors', row, () => verify(pin, row.pin_hash));
   if (!row.active || !row.consortium_active) throw forbidden('Cobrador desactivado');
+  if ((row.features_off || []).includes('cobrador')) throw forbidden('Cobrador desactivado por la oficina');
   res.json({ token: sign({ typ: 'collector', sub: row.id }, '12h'), name: row.name });
 }));
 

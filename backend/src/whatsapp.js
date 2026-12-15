@@ -91,6 +91,8 @@ export async function waNotifyPending(fetchFn) {
 export async function waHandle(body, fetchFn, opts = {}) {
   const st = await waSettings();
   const out = [];
+  // con WhatsApp apagado en el panel, nada de lo que llegue aprueba ni consulta
+  if (!st.enabled || !st.to) return out;
   for (const entry of body?.entry || []) {
     for (const ch of entry.changes || []) {
       for (const m of ch.value?.messages || []) {
