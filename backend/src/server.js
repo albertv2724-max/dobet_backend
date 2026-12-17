@@ -111,4 +111,16 @@ if (isMain) {
   const port = Number(process.env.PORT) || 3000;
   buildApp().listen(port, () => console.log(`DObet API escuchando en el puerto ${port}`));
   startResultsWorker();
+  // Solo en el entorno de PRUEBAS: carga los datos de ejemplo una vez (si no existen). En producción no hace nada.
+  if (process.env.DOBET_ENV === 'pruebas' && process.env.ADMIN_PASSWORD) {
+    setTimeout(async () => {
+      try {
+        const { rows } = await q("select 1 from bancas where code = '901' limit 1");
+        if (rows.length) return console.log('[pruebas] datos de ejemplo ya cargados');
+        const { seedDemo } = await import('./demo.js');
+        const out = await seedDemo({ base: `http://127.0.0.1:${port}`, user: process.env.ADMIN_USER || 'admin', pass: process.env.ADMIN_PASSWORD });
+        console.log('[pruebas] datos de ejemplo cargados (bancas y terminales de prueba):', JSON.stringify(out));
+      } catch (e) { console.error('[pruebas] no se pudieron cargar los datos de ejemplo:', e.message); }
+    }, 3000);
+  }
 }
