@@ -859,8 +859,25 @@ async function copyTicket(serial) {
   } catch (e) { toast(e.message, 'bad'); }
 }
 
+// Todas las jugadas de un ticket deben estar en las mismas loterías: si una lotería no tiene alguna de las jugadas
+// que sí tienen las otras (por ejemplo tras "quitar todas" y volver a marcar), hay que hacer otro ticket.
+function mixedLotteries() {
+  const plain = S.cart.filter((p) => !p.lottery2Id);
+  const keyOf = (p) => `${p.type}|${p.number}|${p.amount}`;
+  const byLot = new Map();
+  for (const p of plain) {
+    if (!byLot.has(p.lotteryId)) byLot.set(p.lotteryId, new Set());
+    byLot.get(p.lotteryId).add(keyOf(p));
+  }
+  for (const [id, keys] of byLot) {
+    const want = new Set(plain.filter((p) => accepts(id, p.type)).map(keyOf));
+    if (want.size !== keys.size || [...want].some((k) => !keys.has(k))) return true;
+  }
+  return false;
+}
 async function sell(btn) {
   if (!S.cart.length) return toast('El ticket no tiene jugadas', 'bad');
+  if (mixedLotteries()) return toast('Todas las jugadas deben ir en las mismas loterías. Haga otro ticket para otras loterías', 'bad');
   if (!S.clientRef) S.clientRef = uuid();
   busy(btn, true, '…');
   try {
