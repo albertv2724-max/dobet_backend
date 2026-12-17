@@ -1753,3 +1753,18 @@ test('nadie anula un ticket cuando su lotería ya cerró (POS ni panel)', async 
   assert.match(av.error, /Cierra ya cerró/);
   await pool.query("update lotteries set active = false where id = 'cierra'");
 });
+
+test('validación de entradas: caracteres nulos, listas donde va texto, cuerpos raros y llaves peligrosas dan 400 (no 500)', async () => {
+  const nul = await api('POST', '/api/admin/login', { body: { username: 'a\u0000b', password: 'x' } });
+  assert.equal(nul.status, 400);
+  const lista = await api('POST', '/api/pos/login', { body: { cashier: ['a'], password: 'x', deviceId: 'device-DDDDDD' } });
+  assert.equal(lista.status, 400);
+  const arr = await api('POST', '/api/admin/login', { body: [1, 2] });
+  assert.equal(arr.status, 400);
+  const raw = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"__proto__":{"x":1},"username":"a","password":"b"}' });
+  assert.equal(raw.status, 400);
+  const q1 = await api('GET', '/api/admin/lotteries?x=%00', { token: S.admin });
+  assert.equal(q1.status, 400);
+  const largo = await api('POST', '/api/admin/login', { body: { username: 'a'.repeat(11000), password: 'x' } });
+  assert.equal(largo.status, 400);
+});
