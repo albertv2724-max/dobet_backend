@@ -21,6 +21,7 @@ process.env.POS_LOGIN_LIMIT = '500';
 const { pool, q } = await import('../src/db.js');
 const { buildApp } = await import('../src/server.js');
 const { hash } = await import('../src/util.js');
+const { clearLoginLocks } = await import('../src/auth.js');
 
 let server; let base;
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -246,6 +247,8 @@ test('bloqueo tras intentos fallidos', async () => {
   const bueno = await api('POST', '/api/pos/login', { body: { cashier: S.cashier, password: S.pass, deviceId: 'device-CCCCCC' } });
   assert.equal(bueno.status, 403); // sigue bloqueada aunque la clave sea correcta
   await q('update terminals set failed_attempts = 0, locked_until = null');
+  // otra dirección distinta no queda bloqueada por los fallos de la primera (no se puede dejar fuera al dueño)
+  clearLoginLocks();
 });
 
 test('cobrador: login, bancas de su ruta y movimientos', async () => {

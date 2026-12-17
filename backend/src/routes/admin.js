@@ -35,7 +35,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
        from admin_users a join consortiums k on k.id = a.consortium_id where lower(a.username) = $1`,
     [username],
   )).rows[0];
-  await guardedLogin('admin_users', row, () => verify(password, row.password_hash));
+  await guardedLogin('admin_users', row, () => verify(password, row.password_hash), req.ip);
   if (!row.consortium_active && !row.is_super) throw forbidden('Consorcio desactivado');
   // doble verificación del superadmin: el token solo sale después del código de WhatsApp
   if (row.is_super && row.twofa_enabled && row.twofa_phone && !twofaOff()) {

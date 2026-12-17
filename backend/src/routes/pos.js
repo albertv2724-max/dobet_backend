@@ -37,7 +37,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
     [cashier],
   )).rows[0];
 
-  await guardedLogin('terminals', row, () => verify(password, row.password_hash));
+  await guardedLogin('terminals', row, () => verify(password, row.password_hash), req.ip);
 
   if (!row.active || !row.banca_active || !row.group_active || !row.consortium_active) throw forbidden('Terminal desactivada');
   if ((row.features_off || []).includes('terminales')) throw forbidden(TERMINALES_OFF);
