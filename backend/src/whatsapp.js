@@ -29,6 +29,23 @@ async function graph(payload, fetchFn = globalThis.fetch) {
   return data;
 }
 
+// Meta distingue "Spanish" (es) de "Spanish (SPA)" (es_ES), (MEX) y (ARG): la plantilla solo existe en el idioma en que se creó.
+// Si no está en el idioma pedido (error 132001), se prueban los otros españoles para que no importe cuál se eligió en Meta.
+const ES_LANGS = ['es', 'es_ES', 'es_MX', 'es_AR', 'es_CO'];
+export async function sendTemplate({ to, name, lang = 'es', components }, fetchFn) {
+  const order = [lang, ...ES_LANGS.filter((x) => x !== lang)];
+  let last;
+  for (const code of order) {
+    try {
+      return await graph({ to, type: 'template', template: { name, language: { code }, components } }, fetchFn);
+    } catch (e) {
+      if (e.code !== 132001) throw e; // otro error: no es cuestión de idioma
+      last = e;
+    }
+  }
+  throw last;
+}
+
 export async function waText(to, text, fetchFn) {
   return graph({ to: digits(to), type: 'text', text: { body: text.slice(0, 4000) } }, fetchFn);
 }
@@ -56,14 +73,11 @@ export async function waSendSuggestion(sg, lotteryName, fetchFn) {
     }, fetchFn);
   } catch (e) {
     if (e.code !== 131047) throw e; // fuera de la ventana de 24 h → plantilla
-    return graph({
-      to: digits(st.to), type: 'template',
-      template: { name: st.template, language: { code: st.lang }, components: [
-        { type: 'body', parameters: [{ type: 'text', text: lotteryName }, { type: 'text', text: nums }, { type: 'text', text: describe(sg) }] },
-        { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: `ap:${sg.id}` }] },
-        { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: `rj:${sg.id}` }] },
-      ] },
-    }, fetchFn);
+    return sendTemplate({ to: digits(st.to), name: st.template, lang: st.lang, components: [
+      { type: 'body', parameters: [{ type: 'text', text: lotteryName }, { type: 'text', text: nums }, { type: 'text', text: describe(sg) }] },
+      { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: `ap:${sg.id}` }] },
+      { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: `rj:${sg.id}` }] },
+    ] }, fetchFn);
   }
 }
 
