@@ -19,7 +19,8 @@ const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta', 
 const showNumber = (n) => n.match(/../g).join('-');
 
 // Dirección del servidor fija dentro de la app: nadie la puede cambiar desde el teléfono.
-const SERVER_URL = 'https://dobet-api.onrender.com';
+const SERVER_URL = 'https://api.dobetx.com';
+const SERVER_URL_BACKUP = 'https://dobet-api.onrender.com'; // respaldo mientras el dominio propio esté nuevo
 
 const S = {
   cfg: { serverUrl: SERVER_URL, lastUser: '', printer: { type: '', address: '', name: '' } },
@@ -245,7 +246,7 @@ async function downloadGo(btn) {
   if (!code) { err.textContent = 'Escriba el código'; err.classList.remove('hidden'); return; }
   busy(btn, true, 'Verificando…');
   try {
-    configureApi({ url: SERVER_URL });
+    configureApi({ url: SERVER_URL, fallback: SERVER_URL_BACKUP });
     const { url, version } = await post('/api/pos/app/update', { code }, { auth: false });
     closeModal();
     toast(version ? `Descargando la versión ${version}…` : 'Descargando la versión disponible…', 'ok');
@@ -297,7 +298,7 @@ async function doLogin(btn) {
     const pass = $('#lg-pass').value;
     if (!user || !pass) throw new Error('Ingrese usuario y clave');
     busy(btn, true, 'Entrando…');
-    configureApi({ url: SERVER_URL, tok: '' });
+    configureApi({ url: SERVER_URL, fallback: SERVER_URL_BACKUP, tok: '' });
     const res = await post('/api/pos/login', { cashier: user, password: pass, deviceId: S.deviceId }, { auth: false });
     S.cfg.lastUser = user;
     await saveCfg();
