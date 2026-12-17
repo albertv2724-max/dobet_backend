@@ -1,0 +1,42 @@
+# Entorno de PRUEBAS de Render, separado de producción: su propia API y su propia base de datos.
+# Es opcional: Render solo lo crea si usted lo conecta como un Blueprint aparte (New > Blueprint > archivo render.pruebas.yaml).
+# Nada de aquí toca dobet-api ni dobet-db.
+services:
+  - type: web
+    runtime: node
+    name: dobet-api-pruebas
+    region: virginia
+    plan: starter             # el plan más barato de servicio de pago; se puede suspender cuando no se use
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm run start:render
+    healthCheckPath: /api/health
+    envVars:
+      - key: DOBET_ENV
+        value: pruebas
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dobet-db-pruebas
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true   # distinta a la de producción: los tokens de uno no sirven en el otro
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: REQUIRE_PROFILES
+        value: "off"          # en pruebas se puede vender sin armar Pagos y Límites
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: NODE_VERSION
+        value: "22"
+      # NO ponga aquí WHATSAPP_*, ANTHROPIC_API_KEY ni claves de producción: así las pruebas no mandan mensajes reales ni gastan saldo.
+
+databases:
+  - name: dobet-db-pruebas
+    region: virginia
+    plan: basic-256mb
+    diskSizeGB: 1
+    ipAllowList: []

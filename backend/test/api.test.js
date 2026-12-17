@@ -11,6 +11,12 @@ if (!url) {
   console.log('Defina TEST_DATABASE_URL (base desechable) para ejecutar esta prueba.');
   process.exit(0);
 }
+// Seguro contra accidentes: esta prueba BORRA la base. Solo corre contra una base cuyo nombre incluya "test" o "prueba".
+const dbName = (() => { try { return new URL(url).pathname.slice(1); } catch { return ''; } })();
+if (!/test|prueba/i.test(dbName)) {
+  console.error(`TEST_DATABASE_URL apunta a "${dbName}": no parece una base de pruebas. No se ejecuta nada.`);
+  process.exit(1);
+}
 process.env.DATABASE_URL = url;
 process.env.JWT_SECRET = 'x'.repeat(48);
 process.env.COLLECTOR_API = 'on';
