@@ -420,10 +420,13 @@ async function validatePlays(c, t, plays, lock) {
   return { byId, total, date };
 }
 
+// Jugadas por ticket (cada número en cada lotería cuenta una). Antes 60: se queda corto cuando el cliente juega varias loterías.
+const MAX_PLAYS = Number(process.env.MAX_PLAYS_PER_TICKET) || 400;
+
 /** El POS pregunta al anotar una jugada: ¿la lotería está abierta y queda tope para ese número? */
 r.post('/tickets/check', requireTerminal, h(async (req, res) => {
   const list = (req.body || {}).plays;
-  if (!Array.isArray(list) || list.length < 1 || list.length > 60) throw bad('El ticket debe tener entre 1 y 60 jugadas');
+  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_PLAYS) throw bad(`El ticket debe tener entre 1 y ${MAX_PLAYS} jugadas`);
   const plays = parsePlays(list);
   await tx((c) => validatePlays(c, req.terminal, plays, false));
   res.json({ ok: true });
@@ -433,8 +436,8 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
   const t = req.terminal;
   const body = req.body || {};
   const clientRef = body.clientRef ? str(body.clientRef, 'clientRef', { max: 64 }) : null;
-  if (!Array.isArray(body.plays) || body.plays.length < 1 || body.plays.length > 60) {
-    throw bad('El ticket debe tener entre 1 y 60 jugadas');
+  if (!Array.isArray(body.plays) || body.plays.length < 1 || body.plays.length > MAX_PLAYS) {
+    throw bad(`El ticket debe tener entre 1 y ${MAX_PLAYS} jugadas`);
   }
 
   const plays = parsePlays(body.plays);

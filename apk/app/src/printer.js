@@ -104,16 +104,38 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
     if (!sets.has(k)) sets.set(k, { lots, plays: [] });
     sets.get(k).plays.push(p);
   }
-  for (const { lots, plays } of sets.values()) {
-    out.push(line(lots.map(abbrOf).join(' - '), { bold: true }));
-    for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
-  }
-  for (const { name, plays } of sp.values()) {
-    out.push(line(name, { bold: true }));
-    for (const p of plays) out.push(line(cols(`${TYPE_LABEL[p.type]} ${showNumber(p.number)}`, money(p.amount), w)));
-  }
+  // Cada bloque: LOTERIAS (una por renglón) y debajo sus jugadas por tipo, cada tipo con su título centrado.
+  const title = (t) => {
+    const x = ` ${t} `; const left = Math.floor((w - x.length) / 2);
+    return '-'.repeat(Math.max(0, left)) + x + '-'.repeat(Math.max(0, w - left - x.length));
+  };
+  const peso = (n) => `$ ${money(n)}`;
+  const TYPE_TITLE = { quiniela: 'QUINIELAS', pale: 'PALES', tripleta: 'TRIPLETAS', super_pale: 'SUPER PALE' };
+  // Un solo bloque LOTERIAS arriba: las loterías normales y, definidas con "SP - LK + LE", las parejas del Super Pale.
+  const spList = [...sp.values()];
+  const block = (names, plays, withSp) => {
+    out.push(line(title('LOTERIAS'), { bold: true }));
+    for (const n of names) out.push(line(n, { bold: true }));
+    if (withSp) for (const x of spList) out.push(line(`SP - ${x.name}`, { bold: true }));
+    for (const type of ['quiniela', 'pale', 'tripleta']) {
+      const ps = plays.filter((p) => p.type === type);
+      if (!ps.length) continue;
+      out.push(line(title(TYPE_TITLE[type]), { bold: true }));
+      for (const p of ps) out.push(line(cols(showNumber(p.number), peso(p.amount), w)));
+    }
+    if (withSp && spList.length) {
+      out.push(line(title(TYPE_TITLE.super_pale), { bold: true }));
+      for (const x of spList) {
+        if (spList.length > 1) out.push(line(`SP - ${x.name}`)); // varias parejas: cada jugada va bajo su pareja
+        for (const p of x.plays) out.push(line(cols(showNumber(p.number), peso(p.amount), w)));
+      }
+    }
+  };
+  const groups = [...sets.values()];
+  if (!groups.length) groups.push({ lots: [], plays: [] }); // ticket solo de Super Pale
+  groups.forEach(({ lots, plays }, i) => block(lots.map(abbrOf), plays, i === 0));
   out.push(line(rule(w)));
-  out.push(line(cols('TOTAL RD$', money(ticket.total), w), { bold: true, big: true }));
+  out.push(line(cols('MONTO TOTAL', peso(ticket.total), w), { bold: true, big: true }));
   if (!ticket.ticketNo) {
     out.push({ barcode: ticket.serial });
   }

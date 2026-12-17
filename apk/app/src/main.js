@@ -19,6 +19,7 @@ const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta', 
 const showNumber = (n) => n.match(/../g).join('-');
 
 // Dirección del servidor fija dentro de la app: nadie la puede cambiar desde el teléfono.
+const MAX_PLAYS = 400; // jugadas por ticket (debe coincidir con el servidor)
 const SERVER_URL = 'https://api.dobetx.com';
 const SERVER_URL_BACKUP = 'https://dobet-api.onrender.com'; // respaldo mientras el dominio propio esté nuevo
 
@@ -564,7 +565,7 @@ function validPlay(number, amount) {
 function pushPlays(list) {
   if (S.sp) {
     if (list.some(({ number }) => number.length !== 4)) { toast('Super Palé: solo palés (4 dígitos). Quite el SP para vender quinielas o tripletas', 'bad'); return false; }
-    if (S.cart.length + list.length > 60) { toast('Máximo 60 jugadas por ticket', 'bad'); return false; }
+    if (S.cart.length + list.length > MAX_PLAYS) { toast(`Máximo ${MAX_PLAYS} jugadas por ticket`, 'bad'); return false; }
     const [lotteryId, lottery2Id] = S.sp;
     const added = list.map(({ number, amount }) => ({ lotteryId, lottery2Id, number, type: 'super_pale', amount }));
     S.cart.push(...added);
@@ -574,7 +575,7 @@ function pushPlays(list) {
   }
   const lots = [...S.sel];
   if (!lots.length) { toast('Seleccione al menos una lotería (botón L)', 'bad'); return false; }
-  if (S.cart.length + list.length * lots.length > 60) { toast('Máximo 60 jugadas por ticket', 'bad'); return false; }
+  if (S.cart.length + list.length * lots.length > MAX_PLAYS) { toast(`Máximo ${MAX_PLAYS} jugadas por ticket`, 'bad'); return false; }
   const added = [];
   const skip = new Set();
   for (const { number, amount } of list) {
@@ -623,7 +624,7 @@ function copyToLottery(id) {
   }
   if (skip) onlyNotice(new Set([id]));
   if (!added.length) return;
-  if (S.cart.length + added.length > 60) return toast('Máximo 60 jugadas por ticket: no se copiaron a esta lotería', 'bad');
+  if (S.cart.length + added.length > MAX_PLAYS) return toast(`Máximo ${MAX_PLAYS} jugadas por ticket: no se copiaron a esta lotería`, 'bad');
   S.cart.push(...added);
   S.clientRef = null;
   checkAdded(added);
@@ -843,7 +844,7 @@ async function copyTicket(serial) {
     const plays = (ticket.plays || []).filter((p) => openIds.has(p.lotteryId) && (!p.lottery2Id || openIds.has(p.lottery2Id)));
     const skipped = (ticket.plays || []).length - plays.length;
     if (!plays.length) { closeModal(); return toast('Las loterías de ese ticket ya cerraron', 'bad'); }
-    if (S.cart.length + plays.length > 60) return toast('Máximo 60 jugadas por ticket', 'bad');
+    if (S.cart.length + plays.length > MAX_PLAYS) return toast(`Máximo ${MAX_PLAYS} jugadas por ticket`, 'bad');
     for (const p of plays) {
       S.cart.push(p.type === 'super_pale'
         ? { lotteryId: p.lotteryId, lottery2Id: p.lottery2Id, number: p.number, type: 'super_pale', amount: Number(p.amount) }

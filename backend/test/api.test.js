@@ -1817,3 +1817,16 @@ test('IP real con Cloudflare: solo se acepta CF-Connecting-IP si la conexión vi
   realIpMiddleware(req, {}, () => {});
   assert.equal(req.ip, '190.80.1.2');
 });
+
+test('ticket grande: más de 60 jugadas (cada número en varias loterías) y tope de 400', async () => {
+  const plays = [];
+  for (const lotteryId of ['abierta', 'otra']) for (let n = 0; n < 100; n++) plays.push({ lotteryId, number: String(n).padStart(2, '0'), amount: 1 });
+  const t0 = Date.now();
+  const ok = await api('POST', '/api/pos/tickets', { token: S.pos, body: { clientRef: 'ref-grande', plays } });
+  assert.equal(ok.status, 201);
+  assert.equal(Number(ok.ticket.total), 200);
+  assert.ok(Date.now() - t0 < 5000, 'un ticket de 200 jugadas debe venderse en menos de 5 s');
+  const demasiado = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [...plays, ...plays, { ...plays[0] }] } });
+  assert.equal(demasiado.status, 400);
+  assert.match(demasiado.error, /entre 1 y 400/);
+});
