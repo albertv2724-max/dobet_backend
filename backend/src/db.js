@@ -9,7 +9,7 @@ export const TZ = 'America/Santo_Domingo';
 
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
-  max: 10,
+  max: Math.min(Math.max(Number(process.env.PG_POOL_MAX) || 10, 2), 80), // conexiones a la base (por defecto 10; con mucho tráfico subirlo, sin pasar el límite del plan de la base)
   ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
 });
 
