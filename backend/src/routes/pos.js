@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { loginUserLimiter } from '../limits.js';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireTerminal, guardedLogin } from '../auth.js';
 import { sendRecharge } from '../recharge-provider.js';
@@ -21,7 +22,7 @@ const loginLimiter = rateLimit({
 });
 
 // ---------------------------------------------------------------- login
-r.post('/login', loginLimiter, h(async (req, res) => {
+r.post('/login', loginLimiter, loginUserLimiter, h(async (req, res) => {
   const cashier = str(req.body.cashier, 'usuario', { max: 60 }).toLowerCase();
   const password = str(req.body.password, 'clave', { max: 100 });
   const deviceId = str(req.body.deviceId, 'dispositivo', { min: 6, max: 100 });

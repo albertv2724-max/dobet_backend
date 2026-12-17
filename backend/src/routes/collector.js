@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { loginUserLimiter } from '../limits.js';
 import { q, businessDate, audit } from '../db.js';
 import { sign, requireCollector, guardedLogin } from '../auth.js';
 import { h, bad, forbidden, str, num, verify } from '../util.js';
@@ -14,7 +15,7 @@ const loginLimiter = rateLimit({
   message: { error: 'Demasiados intentos. Espere unos minutos.' },
 });
 
-r.post('/login', loginLimiter, h(async (req, res) => {
+r.post('/login', loginLimiter, loginUserLimiter, h(async (req, res) => {
   const username = str(req.body.username, 'usuario', { max: 60 }).toLowerCase();
   const pin = str(req.body.pin, 'PIN', { max: 40 });
   const row = (await q(
