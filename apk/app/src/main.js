@@ -562,12 +562,21 @@ function validPlay(number, amount) {
   if (max > 0 && amount > max) return `El monto máximo por jugada es ${money(max)}`;
   return null;
 }
+// No se aceptan jugadas repetidas: el mismo número no puede ir dos veces en la misma lotería (ni el mismo Super Palé).
+const playKey = (p) => `${p.lotteryId}|${p.lottery2Id || ''}|${p.number}`;
+function repeated(candidates, ignore = null) {
+  const have = new Set(S.cart.filter((c) => c !== ignore && !(ignore && ignore.includes && ignore.includes(c))).map(playKey));
+  for (const c of candidates) { if (have.has(playKey(c))) return c; have.add(playKey(c)); }
+  return null;
+}
 function pushPlays(list) {
   if (S.sp) {
     if (list.some(({ number }) => number.length !== 4)) { toast('Super Palé: solo palés (4 dígitos). Quite el SP para vender quinielas o tripletas', 'bad'); return false; }
     if (S.cart.length + list.length > MAX_PLAYS) { toast(`Máximo ${MAX_PLAYS} jugadas por ticket`, 'bad'); return false; }
     const [lotteryId, lottery2Id] = S.sp;
     const added = list.map(({ number, amount }) => ({ lotteryId, lottery2Id, number, type: 'super_pale', amount }));
+    const dupSp = repeated(added);
+    if (dupSp) { toast(`El ${showNumber(dupSp.number)} ya está en el ticket`, 'bad'); return false; }
     S.cart.push(...added);
     S.clientRef = null;
     checkAdded(added);
@@ -586,6 +595,8 @@ function pushPlays(list) {
   }
   onlyNotice(skip);
   if (!added.length) return false;
+  const dup = repeated(added);
+  if (dup) { toast(`El ${showNumber(dup.number)} ya está en el ticket`, 'bad'); return false; }
   S.cart.push(...added);
   S.clientRef = null;
   checkAdded(added);
@@ -774,6 +785,10 @@ function editConfirm() {
   if (p.type === 'super_pale' && number.length !== 4) return toast('El Super Palé lleva 4 dígitos (un palé)', 'bad');
   const err = validPlay(number, amount);
   if (err) return toast(err, 'bad');
+  if (number !== p.number) {
+    const clash = repeated(KP.edit.plays.map((x) => ({ ...x, number })), KP.edit.plays);
+    if (clash) return toast(`El ${showNumber(number)} ya está en el ticket`, 'bad');
+  }
   for (const x of KP.edit.plays) Object.assign(x, { number, amount, type: x.type === 'super_pale' ? 'super_pale' : TYPE_BY_LEN[number.length] });
   S.clientRef = null; KP.edit = null;
   kpRender();
@@ -847,14 +862,18 @@ async function copyTicket(serial) {
     const skipped = (ticket.plays || []).length - plays.length;
     if (!plays.length) { closeModal(); return toast('Las loterías de ese ticket ya cerraron', 'bad'); }
     if (S.cart.length + plays.length > MAX_PLAYS) return toast(`Máximo ${MAX_PLAYS} jugadas por ticket`, 'bad');
+    const have = new Set(S.cart.map(playKey));
+    let added = 0;
     for (const p of plays) {
-      S.cart.push(p.type === 'super_pale'
+      const item = p.type === 'super_pale'
         ? { lotteryId: p.lotteryId, lottery2Id: p.lottery2Id, number: p.number, type: 'super_pale', amount: Number(p.amount) }
-        : { lotteryId: p.lotteryId, number: p.number, type: TYPE_BY_LEN[p.number.length], amount: Number(p.amount) });
+        : { lotteryId: p.lotteryId, number: p.number, type: TYPE_BY_LEN[p.number.length], amount: Number(p.amount) };
+      if (have.has(playKey(item))) continue; // repetida: no se copia
+      have.add(playKey(item)); S.cart.push(item); added++;
     }
     S.clientRef = null;
     closeModal();
-    toast(`${plays.length} jugada(s) copiadas${skipped ? ` · ${skipped} de loterías cerradas no se copiaron` : ''}`, 'ok');
+    toast(`${added} jugada(s) copiadas${skipped ? ` · ${skipped} de loterías cerradas no se copiaron` : ''}${plays.length - added > 0 ? ` · ${plays.length - added} repetidas no se copiaron` : ''}`, 'ok');
     kpRender();
   } catch (e) { toast(e.message, 'bad'); }
 }
