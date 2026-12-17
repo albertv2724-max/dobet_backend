@@ -72,7 +72,7 @@ const ROUTE_FEATS = {
 const WRITE_FEATS = { groups: ['grupo-banca'], bancas: ['bancas'] };
 r.use(h(async (req, _res, next) => {
   if (req.admin.is_super) return next();
-  const seg = req.path.split('/')[1] || '';
+  const seg = (req.path.split('/')[1] || '').toLowerCase(); // Express no distingue mayúsculas: /Terminals llega a la misma ruta
   const feats = ROUTE_FEATS[seg] || (req.method !== 'GET' && WRITE_FEATS[seg]);
   if (!feats) return next();
   const off = (await q('select features_off from consortiums where id = $1', [req.cid])).rows[0]?.features_off || [];

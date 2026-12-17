@@ -1727,6 +1727,9 @@ test('auditoría: cambiar la clave de la terminal cierra su sesión; opciones ap
   assert.equal((await api('GET', '/api/admin/routes', { token: S.adminB })).status, 403);
   assert.equal((await api('GET', '/api/admin/supervisors', { token: S.adminB })).status, 403);
   assert.equal((await api('GET', '/api/admin/lotteries', { token: S.adminB })).status, 200);
+  // escribir la ruta con otras mayúsculas (Express no distingue) tampoco salta la puerta
+  assert.equal((await api('GET', '/api/admin/Routes', { token: S.adminB })).status, 403);
+  assert.equal((await api('GET', '/api/admin/SUPERVISORS', { token: S.adminB })).status, 403);
   assert.equal((await api('GET', '/api/admin/routes', { token: S.admin })).status, 200); // el superadmin siempre
   await api('PUT', `/api/admin/consortiums/${kB}`, { token: S.admin, body: { featuresOff: [] } });
   assert.equal((await api('GET', '/api/admin/routes', { token: S.adminB })).status, 200);
