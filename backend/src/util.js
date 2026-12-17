@@ -36,6 +36,7 @@ export function str(v, name, { min = 1, max = 200, required = true } = {}) {
     if (required) throw bad(`Falta el campo: ${name}`);
     return null;
   }
+  if (typeof v === 'object') throw bad(`Campo inválido: ${name}`); // ni listas ni objetos donde va un texto
   const s = String(v).trim();
   if (s.length < min || s.length > max) throw bad(`Campo inválido: ${name}`);
   return s;
@@ -87,4 +88,34 @@ export function pingStatus(lastPing, now = Date.now()) {
   if (mins < 15) return { color: 'verde', minutes: mins };
   if (mins === 15) return { color: 'naranja', minutes: mins };
   return { color: 'rojo', minutes: mins };
+}
+
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** Revisa una estructura JSON: profundidad, largo de textos, caracteres nulos y llaves peligrosas. */
+function checkTree(v, depth = 0) {
+  if (depth > 8) throw bad('Datos demasiado anidados');
+  if (typeof v === 'string') {
+    if (v.length > 10000) throw bad('Texto demasiado largo');
+    if (v.includes('\u0000')) throw bad('Caracteres no permitidos');
+  } else if (Array.isArray(v)) {
+    if (v.length > 2000) throw bad('Lista demasiado grande');
+    for (const x of v) checkTree(x, depth + 1);
+  } else if (v && typeof v === 'object') {
+    for (const k of Object.keys(v)) {
+      if (BAD_KEYS.has(k) || k.includes('\u0000')) throw bad('Datos no permitidos');
+      checkTree(v[k], depth + 1);
+    }
+  }
+}
+
+/** Middleware: valida la forma de todo lo que manda el usuario (cuerpo y parámetros de la URL) antes de llegar a las rutas. */
+export function guardInput(req, _res, next) {
+  try {
+    if (req.body !== undefined && req.body !== null) {
+      if (typeof req.body !== 'object' || Array.isArray(req.body)) throw bad('El cuerpo debe ser un objeto JSON');
+      checkTree(req.body);
+    }
+    checkTree(req.query);
+    next();
+  } catch (e) { next(e); }
 }

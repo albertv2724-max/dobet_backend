@@ -5,7 +5,7 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { q } from './db.js';
-import { HttpError } from './util.js';
+import { HttpError, guardInput } from './util.js';
 import posRoutes from './routes/pos.js';
 import collectorRoutes from './routes/collector.js';
 import adminRoutes from './routes/admin.js';
@@ -34,6 +34,7 @@ export function buildApp() {
   // WhatsApp necesita el cuerpo sin procesar para comprobar la firma de Meta
   app.use('/api/whatsapp', express.raw({ type: '*/*', limit: '200kb' }), whatsappRouter());
   app.use(express.json({ limit: '100kb' }));
+  app.use(guardInput); // forma y límites de todo lo que escribe el usuario
 
   app.get('/api/health', async (_req, res) => {
     try {
