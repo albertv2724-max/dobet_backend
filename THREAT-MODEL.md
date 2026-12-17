@@ -10,7 +10,7 @@ Node.js/Express (`backend/src/**`) con PostgreSQL en Render, el panel web estát
 mismo servidor, y la app POS Android (Capacitor, `apk/app/src/**`, compilada a `apk/app/www/app.js`). Un solo servidor
 sirve a varios consorcios (multi-tenant); el superadministrador es el dueño de la plataforma. Las pruebas (`backend/test/**`),
 la carpeta `src/` y `panel/` de la raíz (copia vieja, no se publica (assumed)) y los scripts de compilación no se publican.
-El servidor está expuesto a internet en `dobet-api.onrender.com`, detrás del proxy de Render (assumed: sin otro proxy).
+El servidor está expuesto a internet en `api.dobetx.com` (también `dobet-api.onrender.com`), detrás del proxy de Render (assumed: sin otro proxy).
 
 ## Principals
 - P1 Persona anónima de internet: cualquiera que llega a la API, al panel o al webhook. Controls: toda petición HTTP sin token. Trusted for: nothing.

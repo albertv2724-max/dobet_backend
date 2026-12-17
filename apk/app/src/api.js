@@ -28,11 +28,13 @@ export class ApiError extends Error {
 }
 
 let baseUrl = '';
+let fallbackUrl = ''; // dirección de respaldo: si la principal no se alcanza, se prueba esta
 let token = '';
 let onAuthLost = () => {};
 
-export function configureApi({ url, tok, authLost }) {
+export function configureApi({ url, fallback, tok, authLost }) {
   if (url !== undefined) baseUrl = url.replace(/\/+$/, '');
+  if (fallback !== undefined) fallbackUrl = fallback.replace(/\/+$/, '');
   if (tok !== undefined) token = tok;
   if (authLost) onAuthLost = authLost;
 }
@@ -45,7 +47,21 @@ export function normalizeUrl(input) {
   return url;
 }
 
-export async function call(method, path, body, { auth = true, timeout = 15000 } = {}) {
+export async function call(method, path, body, opts = {}) {
+  try {
+    return await callOnce(method, path, body, opts);
+  } catch (e) {
+    // Sin conexión con la dirección principal (ej. el dominio aún no resuelve): probar la de respaldo y quedarse con la que sirva
+    if (e instanceof ApiError && e.status === 0 && !e.timeout && fallbackUrl && fallbackUrl !== baseUrl) {
+      const prev = baseUrl; const alt = fallbackUrl;
+      baseUrl = alt; fallbackUrl = prev;
+      try { return await callOnce(method, path, body, opts); } catch (e2) { baseUrl = prev; fallbackUrl = alt; throw e2; }
+    }
+    throw e;
+  }
+}
+
+async function callOnce(method, path, body, { auth = true, timeout = 15000 } = {}) {
   // AbortController no existe en el navegador viejo de las POS (Android 7): ahí el límite de tiempo va con Promise.race
   // eslint-disable-next-line compat/compat -- solo se usa si existe
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
