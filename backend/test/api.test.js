@@ -1802,3 +1802,18 @@ test('límites: por usuario+dirección en el acceso y en la API; CORS solo para 
   const mal = await fetch(`${base}/api/health`, { headers: { Origin: 'https://sitio-malo.com' } });
   assert.equal(mal.headers.get('access-control-allow-origin'), null);
 });
+
+test('IP real con Cloudflare: solo se acepta CF-Connecting-IP si la conexión viene de Cloudflare', async () => {
+  const { realIp, isCloudflareIp, realIpMiddleware } = await import('../src/realip.js');
+  assert.equal(isCloudflareIp('104.16.1.1'), true);
+  assert.equal(isCloudflareIp('::ffff:172.64.0.5'), true);
+  assert.equal(isCloudflareIp('2606:4700::1'), true);
+  assert.equal(isCloudflareIp('8.8.8.8'), false);
+  assert.equal(realIp('104.16.1.1', '190.80.1.2'), '190.80.1.2'); // de Cloudflare: se cree el encabezado
+  assert.equal(realIp('8.8.8.8', '1.2.3.4'), '8.8.8.8');          // de otro lado (ej. dirección directa): se ignora
+  assert.equal(realIp('104.16.1.1', 'no-es-ip'), '104.16.1.1');    // valor inválido: se ignora
+  assert.equal(realIp('104.16.1.1', undefined), '104.16.1.1');
+  const req = { ip: '104.16.1.1', headers: { 'cf-connecting-ip': '190.80.1.2' } };
+  realIpMiddleware(req, {}, () => {});
+  assert.equal(req.ip, '190.80.1.2');
+});
