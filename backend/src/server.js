@@ -7,6 +7,7 @@ import cors from 'cors';
 import { q } from './db.js';
 import { HttpError, guardInput } from './util.js';
 import { ipLimiter, userLimiter } from './limits.js';
+import { realIpMiddleware } from './realip.js';
 import posRoutes from './routes/pos.js';
 import collectorRoutes from './routes/collector.js';
 import adminRoutes from './routes/admin.js';
@@ -20,6 +21,7 @@ export function buildApp() {
   // intentos (login) se comparten entre todos. TRUST_PROXY=0 lo apaga.
   if (process.env.TRUST_PROXY === '1' || (process.env.RENDER && process.env.TRUST_PROXY !== '0')) app.set('trust proxy', 1);
 
+  app.use(realIpMiddleware); // IP real del usuario si el tráfico viene de Cloudflare
   app.use(helmet());
 
   // CORS: solo estos orígenes pueden llamar a la API desde un navegador o la app.
