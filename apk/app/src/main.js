@@ -608,27 +608,7 @@ async function checkAdded(added) {
   }
 }
 
-// Las jugadas van para todas las loterías marcadas: si después se marca otra, se le ponen
-// las mismas jugadas; si se desmarca (y queda otra marcada), se le quitan.
-function copyToLottery(id) {
-  let skip = false;
-  const seen = new Set(S.cart.filter((p) => p.lotteryId === id && !p.lottery2Id).map((p) => `${p.number}|${p.amount}`));
-  const added = [];
-  for (const p of S.cart) {
-    if (p.lottery2Id || p.lotteryId === id) continue;
-    const k = `${p.number}|${p.amount}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    if (!accepts(id, p.type)) { skip = true; continue; }
-    added.push({ lotteryId: id, number: p.number, type: p.type, amount: p.amount });
-  }
-  if (skip) onlyNotice(new Set([id]));
-  if (!added.length) return;
-  if (S.cart.length + added.length > MAX_PLAYS) return toast(`Máximo ${MAX_PLAYS} jugadas por ticket: no se copiaron a esta lotería`, 'bad');
-  S.cart.push(...added);
-  S.clientRef = null;
-  checkAdded(added);
-}
+// Cada jugada va solo a las loterías marcadas en el momento de anotarla: marcar o desmarcar después no copia ni borra jugadas.
 // Lotería de producto único (ej. solo palé): no se le ponen otras jugadas
 const ONLY_NAME = { quiniela: 'quiniela', pale: 'palé', tripleta: 'tripleta' };
 function accepts(lotteryId, type) {
@@ -639,15 +619,10 @@ function onlyNotice(ids) {
   const l = S.boot.lotteries.find((x) => ids.has(x.id));
   if (l) toast(`${l.name} solo acepta ${ONLY_NAME[l.onlyType] || l.onlyType}`, 'bad');
 }
-function dropLottery(id) {
-  if (!S.sel.size) return;
-  S.cart = S.cart.filter((p) => p.lottery2Id || p.lotteryId !== id);
-  S.clientRef = null;
-}
 function chipToggle(id) {
   const l = S.boot.lotteries.find((x) => x.id === id);
   if (l && !isOpen(l)) return toast(`Lotería cerrada: ${l.name}`, 'bad');
-  if (S.sel.has(id)) { S.sel.delete(id); dropLottery(id); } else { S.sel.add(id); copyToLottery(id); }
+  if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
   S.chipSig = ''; updateChips(); kpRender();
 }
 
@@ -1482,7 +1457,7 @@ const actions = {
   reload: () => renderTab(),
   chip: (el) => chipToggle(el.dataset.id),
   'sel-all': () => {
-    S.boot.lotteries.filter(isOpen).forEach((l) => { if (!S.sel.has(l.id)) { S.sel.add(l.id); copyToLottery(l.id); } });
+    S.boot.lotteries.filter(isOpen).forEach((l) => { S.sel.add(l.id); });
     S.chipSig = ''; updateChips(); kpRender();
   },
   'sel-none': () => { S.sel.clear(); S.chipSig = ''; updateChips(); },
