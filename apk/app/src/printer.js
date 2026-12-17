@@ -94,9 +94,13 @@ export function ticketReceipt(ticket, boot, w, { copy = false } = {}) {
       sp.get(k).plays.push(p);
       continue;
     }
-    const k = `${p.type}|${p.number}|${Number(p.amount)}`;
+    // Si la misma jugada se anotó dos veces en la misma lotería, la repetida sale en su propio renglón (antes se perdía del papel y el total no cuadraba).
+    const base = `${p.type}|${p.number}|${Number(p.amount)}`;
+    let n = 0;
+    while (same.has(`${base}#${n}`) && same.get(`${base}#${n}`).lots.includes(p.lotteryId)) n++;
+    const k = `${base}#${n}`;
     if (!same.has(k)) same.set(k, { p, lots: [] });
-    if (!same.get(k).lots.includes(p.lotteryId)) same.get(k).lots.push(p.lotteryId);
+    same.get(k).lots.push(p.lotteryId);
   }
   const sets = new Map(); // conjunto de loterías → jugadas
   for (const { p, lots } of same.values()) {

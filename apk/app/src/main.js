@@ -949,6 +949,61 @@ function statusTag(t) {
   return '<span class="tag">Vigente</span>';
 }
 
+// Detalle del ticket con el mismo orden del papel: un bloque por conjunto de loterías, sus jugadas por tipo y el Super Palé en el primer bloque.
+// La jugada repetida en la misma lotería va en su propio renglón.
+const BLOCK_TITLE = { quiniela: 'QUINIELAS', pale: 'PALES', tripleta: 'TRIPLETAS' };
+function ticketBody(plays) {
+  const rows = new Map(); // tipo|número|monto#n → { p, lots: [{ id, name, prize, settled }] }
+  const sp = new Map();
+  for (const p of plays) {
+    if (p.lottery2Id) {
+      if (!sp.has(p.lottery)) sp.set(p.lottery, []);
+      sp.get(p.lottery).push(p);
+      continue;
+    }
+    const base = `${p.type}|${p.number}|${Number(p.amount)}`;
+    let n = 0;
+    while (rows.has(`${base}#${n}`) && rows.get(`${base}#${n}`).lots.some((x) => x.id === p.lotteryId)) n++;
+    const k = `${base}#${n}`;
+    if (!rows.has(k)) rows.set(k, { p, lots: [] });
+    rows.get(k).lots.push({ id: p.lotteryId, name: p.lottery, prize: Number(p.prize) || 0, settled: !!p.settled });
+  }
+  const sets = new Map();
+  for (const r of rows.values()) {
+    const key = r.lots.map((x) => x.id).join(',');
+    if (!sets.has(key)) sets.set(key, { lots: r.lots, rows: [] });
+    sets.get(key).rows.push(r);
+  }
+  const groups = [...sets.values()];
+  if (!groups.length) groups.push({ lots: [], rows: [] }); // ticket solo de Super Palé
+  const prizeCell = (settled, prize, lots) => {
+    if (!settled) return '<span class="muted">pend.</span>';
+    if (!(prize > 0)) return '—';
+    const wins = lots.filter((x) => x.prize > 0);
+    const detail = lots.length > 1 ? wins.map((x) => `<div class="muted pz-lot">${esc(x.name)} ${money(x.prize)}</div>`).join('') : '';
+    return `<b style="color:var(--green)">${money(prize)}</b>${detail}`;
+  };
+  const line = (num, amount, cell) => `<div class="tk-row"><span class="mono tk-num">${esc(showNumber(num))}</span><span class="tk-amt">${money(amount)}</span><span class="tk-pz">${cell}</span></div>`;
+  return groups.map((g, i) => {
+    let h = `<div class="tk-title">LOTERIAS</div>${g.lots.map((x) => `<div class="tk-lot">${esc(x.name)}</div>`).join('')}`;
+    if (i === 0) for (const name of sp.keys()) h += `<div class="tk-lot">SP - ${esc(name)}</div>`;
+    for (const type of ['quiniela', 'pale', 'tripleta']) {
+      const rs = g.rows.filter((r) => r.p.type === type);
+      if (!rs.length) continue;
+      h += `<div class="tk-title">${BLOCK_TITLE[type]}</div><div class="tk-head"><span>Jugada</span><span>Monto</span><span>Premio</span></div>`;
+      h += rs.map((r) => line(r.p.number, r.p.amount, prizeCell(r.lots.every((x) => x.settled), r.lots.reduce((a, x) => a + x.prize, 0), r.lots))).join('');
+    }
+    if (i === 0 && sp.size) {
+      h += '<div class="tk-title">SUPER PALE</div><div class="tk-head"><span>Jugada</span><span>Monto</span><span>Premio</span></div>';
+      for (const [name, ps] of sp) {
+        if (sp.size > 1) h += `<div class="tk-lot">SP - ${esc(name)}</div>`;
+        h += ps.map((p) => line(p.number, p.amount, prizeCell(!!p.settled, Number(p.prize) || 0, [{ name, prize: Number(p.prize) || 0 }]))).join('');
+      }
+    }
+    return h;
+  }).join('');
+}
+
 // Detalle del ticket. Desde la lista solo se reimprime; pagar y anular se hacen desde el Menú con Ticket + Serial.
 async function showTicket(serial, found = null) {
   let t = found;
@@ -967,10 +1022,7 @@ async function showTicket(serial, found = null) {
   openModal(`
     <h2 class="mono" style="font-size:${t.ticketNo ? 20 : 15}px">${t.ticketNo ? `Ticket ${esc(t.ticketNo)}` : esc(t.serial)}</h2>
     <div class="muted" style="margin-bottom:8px">${esc(t.printedAt)} · ${statusTag(t)}</div>
-    <table class="t"><thead><tr><th>Lotería</th><th>Jugada</th><th class="right">Monto</th><th class="right">Premio</th></tr></thead><tbody>
-    ${t.plays.map((p) => `<tr><td>${esc(p.lottery)}</td><td class="mono">${esc(showNumber(p.number))}<br><span class="muted" style="font-size:11px">${TYPE_LABEL[p.type]}</span></td>
-      <td class="right">${money(p.amount)}</td><td class="right">${p.settled ? (p.prize > 0 ? `<b style="color:var(--green)">${money(p.prize)}</b>` : '—') : '<span class="muted">pend.</span>'}</td></tr>`).join('')}
-    </tbody></table>
+    ${ticketBody(t.plays)}
     <div class="total"><span>Total jugado</span><span>${money(t.total)}</span></div>
     ${t.prizeTotal > 0 ? `<div class="total" style="color:var(--green)"><span>Premio</span><span>${money(t.prizeTotal)}</span></div>` : ''}
     ${why ? `<div class="note">${esc(why)}</div>` : ''}
