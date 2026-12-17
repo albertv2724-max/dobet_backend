@@ -222,3 +222,15 @@ table.t td { padding: 9px 4px; border-bottom: 1px solid #eef1f7; vertical-align:
 .sp-band { width: 100%; text-align: left; background: #CE1126; color: #fff; border: 0; border-radius: 10px;
   padding: 9px 12px; font-size: 15px; font-weight: 700; }
 .sp-band b { background: #fff; color: #CE1126; border-radius: 6px; padding: 1px 6px; margin-right: 6px; font-size: 13px; }
+
+/* Detalle del ticket: mismo orden que el papel */
+.tk-title { margin: 10px 0 4px; padding: 6px 0; text-align: center; font-weight: 800; font-size: 13px; letter-spacing: 1px; color: var(--blue); background: #e8eefb; border-radius: 6px; }
+.tk-lot { font-weight: 800; font-size: 15px; padding: 3px 6px; }
+.tk-head, .tk-row { display: flex; align-items: flex-start; padding: 7px 6px; }
+.tk-head { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+.tk-row { border-bottom: 1px solid #eef1f7; }
+.tk-head span:nth-child(1), .tk-num { flex: 1 1 auto; }
+.tk-head span:nth-child(2), .tk-amt { flex: 0 0 70px; text-align: right; }
+.tk-head span:nth-child(3), .tk-pz { flex: 0 0 96px; text-align: right; }
+.tk-num { font-size: 18px; font-weight: 700; }
+.pz-lot { font-size: 11px; }
