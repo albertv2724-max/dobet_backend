@@ -1833,6 +1833,14 @@ test('ticket grande: más de 60 jugadas (cada número en varias loterías) y top
   assert.match(demasiado.error, /entre 1 y 5000/);
 });
 
+test('jugadas repetidas: el mismo número en la misma lotería no se acepta (en otra lotería sí)', async () => {
+  const rep = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '31', amount: 1 }, { lotteryId: 'abierta', number: '31', amount: 1 }] } });
+  assert.equal(rep.status, 400);
+  assert.match(rep.error, /repetida/i);
+  const dos = await api('POST', '/api/pos/tickets/check', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '31', amount: 1 }, { lotteryId: 'otra', number: '31', amount: 1 }] } });
+  assert.equal(dos.status, 200);
+});
+
 test('WhatsApp: la plantilla se encuentra aunque en Meta se creara como "Spanish (SPA)" (es_ES) y no como "es"', async () => {
   const { sendTemplate } = await import('../src/whatsapp.js');
   process.env.WHATSAPP_TOKEN = 't'; process.env.WHATSAPP_PHONE_ID = '1';

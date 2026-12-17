@@ -341,6 +341,7 @@ async function requireProfiles(c, t) {
 
 /** Convierte y valida las jugadas que manda el POS. */
 function parsePlays(list) {
+  const seen = new Set();
   return list.map((p) => {
     const sp = p.type === 'super_pale';
     const number = digits(p.number, 'número', sp ? [4] : [2, 4, 6]);
@@ -358,6 +359,10 @@ function parsePlays(list) {
       out.lottery2Id = str(p.lottery2Id, 'segunda lotería', { max: 40 });
       if (out.lottery2Id === out.lotteryId) throw bad('El Super Palé necesita dos loterías distintas');
     }
+    // No se aceptan jugadas repetidas: el mismo número en la misma lotería (o el mismo Super Palé) solo una vez por ticket
+    const key = `${out.lotteryId}|${out.lottery2Id || ''}|${out.number}`;
+    if (seen.has(key)) throw bad(`Jugada repetida: ${out.number}`);
+    seen.add(key);
     return out;
   });
 }
