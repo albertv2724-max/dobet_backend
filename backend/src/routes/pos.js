@@ -121,6 +121,7 @@ r.get('/bootstrap', requireTerminal, h(async (req, res) => {
       id: t.id, name: t.name, terminalNo: t.terminal_no, cashier: t.cashier,
       printerType: t.printer_type,
       perms: { void: t.perms?.void !== false, pay: t.perms?.pay !== false },
+      allowDup: allowsDup(t),
     },
     banca: {
       code: t.banca_code, name: t.banca_name, header1: t.header1, header2: t.header2,
@@ -340,7 +341,9 @@ async function requireProfiles(c, t) {
 }
 
 /** Convierte y valida las jugadas que manda el POS. */
-function parsePlays(list) {
+// Parámetros de la terminal → "Permitir Jugadas Duplicadas": solo con "Si" se acepta el mismo número dos veces en la misma lotería.
+const allowsDup = (t) => t?.config?.jugDup === 'Si';
+function parsePlays(list, allowDup = false) {
   const seen = new Set();
   return list.map((p) => {
     const sp = p.type === 'super_pale';
@@ -361,8 +364,10 @@ function parsePlays(list) {
     }
     // No se aceptan jugadas repetidas: el mismo número en la misma lotería (o el mismo Super Palé) solo una vez por ticket
     const key = `${out.lotteryId}|${out.lottery2Id || ''}|${out.number}`;
-    if (seen.has(key)) throw bad(`Jugada repetida: ${out.number}`);
-    seen.add(key);
+    if (!allowDup) {
+      if (seen.has(key)) throw bad(`Jugada repetida: ${out.number}`);
+      seen.add(key);
+    }
     return out;
   });
 }
@@ -432,7 +437,7 @@ const MAX_PLAYS = Number(process.env.MAX_PLAYS_PER_TICKET) || 5000;
 r.post('/tickets/check', requireTerminal, h(async (req, res) => {
   const list = (req.body || {}).plays;
   if (!Array.isArray(list) || list.length < 1 || list.length > MAX_PLAYS) throw bad(`El ticket debe tener entre 1 y ${MAX_PLAYS} jugadas`);
-  const plays = parsePlays(list);
+  const plays = parsePlays(list, allowsDup(req.terminal));
   await tx((c) => validatePlays(c, req.terminal, plays, false));
   res.json({ ok: true });
 }));
@@ -445,7 +450,7 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
     throw bad(`El ticket debe tener entre 1 y ${MAX_PLAYS} jugadas`);
   }
 
-  const plays = parsePlays(body.plays);
+  const plays = parsePlays(body.plays, allowsDup(req.terminal));
 
   // Número de ticket (desde 1000, uno solo para el consorcio). Se pide ANTES de la transacción y se confirma al instante:
   // así la fila del contador no queda bloqueada durante toda la venta y las bancas del consorcio venden en paralelo.
