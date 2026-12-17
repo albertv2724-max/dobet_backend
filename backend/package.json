@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "migrate": "node src/scripts/migrate.js",
     "seed": "node src/scripts/seed.js",
+    "seed:demo": "node src/scripts/seed-demo.js",
     "test": "node --test test/*.test.js",
     "start:render": "node src/scripts/migrate.js && node src/scripts/seed.js && node src/server.js"
   },

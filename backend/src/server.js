@@ -39,7 +39,7 @@ export function buildApp() {
   app.get('/api/health', async (_req, res) => {
     try {
       await q('select 1');
-      res.json({ ok: true, time: new Date().toISOString() });
+      res.json({ ok: true, env: process.env.DOBET_ENV || 'produccion', time: new Date().toISOString() });
     } catch {
       res.status(503).json({ ok: false });
     }
