@@ -1818,7 +1818,7 @@ test('IP real con Cloudflare: solo se acepta CF-Connecting-IP si la conexión vi
   assert.equal(req.ip, '190.80.1.2');
 });
 
-test('ticket grande: más de 60 jugadas (cada número en varias loterías) y tope de 400', async () => {
+test('ticket grande: más de 60 jugadas (cada número en varias loterías) y tope de 5000', async () => {
   const plays = [];
   for (const lotteryId of ['abierta', 'otra']) for (let n = 0; n < 100; n++) plays.push({ lotteryId, number: String(n).padStart(2, '0'), amount: 1 });
   const t0 = Date.now();
@@ -1826,9 +1826,11 @@ test('ticket grande: más de 60 jugadas (cada número en varias loterías) y top
   assert.equal(ok.status, 201);
   assert.equal(Number(ok.ticket.total), 200);
   assert.ok(Date.now() - t0 < 5000, 'un ticket de 200 jugadas debe venderse en menos de 5 s');
-  const demasiado = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: [...plays, ...plays, { ...plays[0] }] } });
+  // más de 100 kb de cuerpo (combinaciones GP/GT) llega hasta la validación y no se corta antes con 413
+  const enorme = []; while (enorme.length < 5001) enorme.push(plays[enorme.length % plays.length]);
+  const demasiado = await api('POST', '/api/pos/tickets', { token: S.pos, body: { plays: enorme } });
   assert.equal(demasiado.status, 400);
-  assert.match(demasiado.error, /entre 1 y 400/);
+  assert.match(demasiado.error, /entre 1 y 5000/);
 });
 
 test('WhatsApp: la plantilla se encuentra aunque en Meta se creara como "Spanish (SPA)" (es_ES) y no como "es"', async () => {

@@ -43,6 +43,8 @@ export function buildApp() {
   }));
   // WhatsApp necesita el cuerpo sin procesar para comprobar la firma de Meta
   app.use('/api/whatsapp', express.raw({ type: '*/*', limit: '200kb' }), whatsappRouter());
+  // Un ticket con miles de combinaciones (GP/GT) pesa más de 100 kb: solo la venta y su consulta aceptan más.
+  app.use(['/api/pos/tickets', '/api/pos/tickets/check'], express.json({ limit: '2mb' }));
   app.use(express.json({ limit: '100kb' }));
   app.use('/api/pos', ipLimiter, userLimiter);
   app.use('/api/collector', ipLimiter, userLimiter);

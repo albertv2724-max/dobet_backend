@@ -420,8 +420,8 @@ async function validatePlays(c, t, plays, lock) {
   return { byId, total, date };
 }
 
-// Jugadas por ticket (cada número en cada lotería cuenta una). Antes 60: se queda corto cuando el cliente juega varias loterías.
-const MAX_PLAYS = Number(process.env.MAX_PLAYS_PER_TICKET) || 400;
+// Jugadas por ticket (cada número en cada lotería cuenta una). Antes 60, luego 400: las combinaciones GP/GT de muchas quinielas necesitan miles.
+const MAX_PLAYS = Number(process.env.MAX_PLAYS_PER_TICKET) || 5000;
 
 /** El POS pregunta al anotar una jugada: ¿la lotería está abierta y queda tope para ese número? */
 r.post('/tickets/check', requireTerminal, h(async (req, res) => {

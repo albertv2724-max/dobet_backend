@@ -19,7 +19,7 @@ const TYPE_LABEL = { quiniela: 'Quiniela', pale: 'Palé', tripleta: 'Tripleta', 
 const showNumber = (n) => n.match(/../g).join('-');
 
 // Dirección del servidor fija dentro de la app: nadie la puede cambiar desde el teléfono.
-const MAX_PLAYS = 400; // jugadas por ticket (debe coincidir con el servidor)
+const MAX_PLAYS = 5000; // jugadas por ticket (debe coincidir con el servidor)
 const SERVER_URL = 'https://api.dobetx.com';
 const SERVER_URL_BACKUP = 'https://dobet-api.onrender.com'; // respaldo mientras el dominio propio esté nuevo
 
