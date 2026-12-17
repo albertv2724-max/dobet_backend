@@ -2,7 +2,7 @@
 // El código (6 números) vale 5 minutos y 5 intentos. Se guarda solo su huella (sha256), nunca el código.
 import crypto from 'node:crypto';
 import { q } from './db.js';
-import { waConfigured } from './whatsapp.js';
+import { waConfigured, sendTemplate } from './whatsapp.js';
 import { HttpError } from './util.js';
 
 const TTL_MIN = 5;
@@ -34,13 +34,10 @@ export const sender = {
       return await graph({ to, type: 'text', text: { body: `🔐 DObet: su código para entrar al panel es *${code}*. Vence en ${TTL_MIN} minutos. No lo comparta con nadie.` } });
     } catch (e) {
       if (e.code !== 131047) throw e;
-      return graph({
-        to, type: 'template',
-        template: { name: process.env.WHATSAPP_OTP_TEMPLATE || 'dobet_codigo', language: { code: 'es' }, components: [
-          { type: 'body', parameters: [{ type: 'text', text: code }] },
-          { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] },
-        ] },
-      });
+      return sendTemplate({ to, name: process.env.WHATSAPP_OTP_TEMPLATE || 'dobet_codigo', lang: 'es', components: [
+        { type: 'body', parameters: [{ type: 'text', text: code }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] },
+      ] });
     }
   },
 };

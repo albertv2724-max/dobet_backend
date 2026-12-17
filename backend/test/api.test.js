@@ -1830,3 +1830,23 @@ test('ticket grande: más de 60 jugadas (cada número en varias loterías) y top
   assert.equal(demasiado.status, 400);
   assert.match(demasiado.error, /entre 1 y 400/);
 });
+
+test('WhatsApp: la plantilla se encuentra aunque en Meta se creara como "Spanish (SPA)" (es_ES) y no como "es"', async () => {
+  const { sendTemplate } = await import('../src/whatsapp.js');
+  process.env.WHATSAPP_TOKEN = 't'; process.env.WHATSAPP_PHONE_ID = '1';
+  const tried = [];
+  const fakeFetch = async (_url, opts) => {
+    const code = JSON.parse(opts.body).template.language.code; tried.push(code);
+    return code === 'es_ES'
+      ? { ok: true, json: async () => ({ messages: [{ id: 'wamid.1' }] }) }
+      : { ok: false, status: 400, json: async () => ({ error: { code: 132001, message: 'Template name does not exist in the translation' } }) };
+  };
+  const r = await sendTemplate({ to: '18290000000', name: 'dobet_resultado', lang: 'es', components: [] }, fakeFetch);
+  assert.equal(r.messages[0].id, 'wamid.1');
+  assert.deepEqual(tried, ['es', 'es_ES']);
+  // otro error (ej. fuera de ventana, token) no se reintenta con otros idiomas
+  const n = []; const bad = async (_u, o) => { n.push(1); return { ok: false, status: 401, json: async () => ({ error: { code: 190, message: 'token' } }) }; };
+  await assert.rejects(() => sendTemplate({ to: '1', name: 'x', components: [] }, bad));
+  assert.equal(n.length, 1);
+  delete process.env.WHATSAPP_TOKEN; delete process.env.WHATSAPP_PHONE_ID;
+});
