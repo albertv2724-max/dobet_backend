@@ -101,29 +101,43 @@ export function requireSuper(req, _res, next) {
   return next();
 }
 
-const MAX_FAILS = 8;
+const MAX_FAILS = 8;          // intentos fallidos desde la MISMA dirección antes de bloquear esa dirección
+const MAX_FAILS_ANY = 40;     // tope general de la cuenta (ataque repartido entre muchas direcciones)
 const LOCK_MINUTES = 15;
+const ipFails = new Map();    // "tabla:id:ip" -> { n, until }
+export const clearLoginLocks = () => ipFails.clear(); // solo para pruebas
 
 /**
  * Verifica credenciales con bloqueo temporal tras varios intentos fallidos.
+ * El bloqueo es por (cuenta, dirección): así un desconocido no puede dejar fuera al dueño de la cuenta
+ * escribiendo claves malas. Un tope más alto por cuenta frena los ataques repartidos.
  * `table` es una constante interna (nunca viene del usuario).
  */
-export async function guardedLogin(table, row, checkFn) {
-  if (row && row.locked_until && new Date(row.locked_until) > new Date()) {
+export async function guardedLogin(table, row, checkFn, ip = '') {
+  const now = Date.now();
+  const key = row ? `${table}:${row.id}:${ip}` : '';
+  if (ipFails.size > 5000) for (const [k, v] of ipFails) if (v.until < now && v.n < MAX_FAILS) ipFails.delete(k);
+  const mine = key ? ipFails.get(key) : null;
+  if ((mine && mine.until > now) || (row && row.locked_until && new Date(row.locked_until) > new Date())) {
     throw forbidden('Demasiados intentos. Espere unos minutos e intente de nuevo.');
   }
   const ok = row ? await checkFn() : false;
   if (!ok) {
     if (row) {
+      const f = mine && mine.until > now - LOCK_MINUTES * 60000 ? mine : { n: 0, until: 0 };
+      f.n += 1;
+      if (f.n >= MAX_FAILS) { f.until = now + LOCK_MINUTES * 60000; f.n = 0; } else f.until = now - 1;
+      ipFails.set(key, f);
       await q(
         `update ${table} set failed_attempts = failed_attempts + 1,
                 locked_until = case when failed_attempts + 1 >= $2
                                     then now() + make_interval(mins => $3) else locked_until end
           where id = $1`,
-        [row.id, MAX_FAILS, LOCK_MINUTES],
+        [row.id, MAX_FAILS_ANY, LOCK_MINUTES],
       );
     }
     throw unauthorized('Credenciales incorrectas');
   }
+  if (key) ipFails.delete(key);
   await q(`update ${table} set failed_attempts = 0, locked_until = null where id = $1`, [row.id]);
 }

@@ -21,6 +21,7 @@ process.env.POS_LOGIN_LIMIT = '500';
 const { pool, q } = await import('../src/db.js');
 const { buildApp } = await import('../src/server.js');
 const { hash } = await import('../src/util.js');
+const { clearLoginLocks } = await import('../src/auth.js');
 
 let server; let base;
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -246,6 +247,8 @@ test('bloqueo tras intentos fallidos', async () => {
   const bueno = await api('POST', '/api/pos/login', { body: { cashier: S.cashier, password: S.pass, deviceId: 'device-CCCCCC' } });
   assert.equal(bueno.status, 403); // sigue bloqueada aunque la clave sea correcta
   await q('update terminals set failed_attempts = 0, locked_until = null');
+  // otra dirección distinta no queda bloqueada por los fallos de la primera (no se puede dejar fuera al dueño)
+  clearLoginLocks();
 });
 
 test('cobrador: login, bancas de su ruta y movimientos', async () => {
@@ -1727,6 +1730,9 @@ test('auditoría: cambiar la clave de la terminal cierra su sesión; opciones ap
   assert.equal((await api('GET', '/api/admin/routes', { token: S.adminB })).status, 403);
   assert.equal((await api('GET', '/api/admin/supervisors', { token: S.adminB })).status, 403);
   assert.equal((await api('GET', '/api/admin/lotteries', { token: S.adminB })).status, 200);
+  // escribir la ruta con otras mayúsculas (Express no distingue) tampoco salta la puerta
+  assert.equal((await api('GET', '/api/admin/Routes', { token: S.adminB })).status, 403);
+  assert.equal((await api('GET', '/api/admin/SUPERVISORS', { token: S.adminB })).status, 403);
   assert.equal((await api('GET', '/api/admin/routes', { token: S.admin })).status, 200); // el superadmin siempre
   await api('PUT', `/api/admin/consortiums/${kB}`, { token: S.admin, body: { featuresOff: [] } });
   assert.equal((await api('GET', '/api/admin/routes', { token: S.adminB })).status, 200);

@@ -35,7 +35,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
        from admin_users a join consortiums k on k.id = a.consortium_id where lower(a.username) = $1`,
     [username],
   )).rows[0];
-  await guardedLogin('admin_users', row, () => verify(password, row.password_hash));
+  await guardedLogin('admin_users', row, () => verify(password, row.password_hash), req.ip);
   if (!row.consortium_active && !row.is_super) throw forbidden('Consorcio desactivado');
   // doble verificación del superadmin: el token solo sale después del código de WhatsApp
   if (row.is_super && row.twofa_enabled && row.twofa_phone && !twofaOff()) {
@@ -72,7 +72,7 @@ const ROUTE_FEATS = {
 const WRITE_FEATS = { groups: ['grupo-banca'], bancas: ['bancas'] };
 r.use(h(async (req, _res, next) => {
   if (req.admin.is_super) return next();
-  const seg = req.path.split('/')[1] || '';
+  const seg = (req.path.split('/')[1] || '').toLowerCase(); // Express no distingue mayúsculas: /Terminals llega a la misma ruta
   const feats = ROUTE_FEATS[seg] || (req.method !== 'GET' && WRITE_FEATS[seg]);
   if (!feats) return next();
   const off = (await q('select features_off from consortiums where id = $1', [req.cid])).rows[0]?.features_off || [];

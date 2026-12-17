@@ -22,7 +22,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
        from collectors c join consortiums k on k.id = c.consortium_id where lower(c.username) = $1`,
     [username],
   )).rows[0];
-  await guardedLogin('collectors', row, () => verify(pin, row.pin_hash));
+  await guardedLogin('collectors', row, () => verify(pin, row.pin_hash), req.ip);
   if (!row.active || !row.consortium_active) throw forbidden('Cobrador desactivado');
   if ((row.features_off || []).includes('cobrador')) throw forbidden('Cobrador desactivado por la oficina');
   res.json({ token: sign({ typ: 'collector', sub: row.id }, '12h'), name: row.name });
