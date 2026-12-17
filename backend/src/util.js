@@ -98,7 +98,7 @@ function checkTree(v, depth = 0) {
     if (v.length > 10000) throw bad('Texto demasiado largo');
     if (v.includes('\u0000')) throw bad('Caracteres no permitidos');
   } else if (Array.isArray(v)) {
-    if (v.length > 2000) throw bad('Lista demasiado grande');
+    if (v.length > 6000) throw bad('Lista demasiado grande'); // el ticket admite hasta 5000 jugadas
     for (const x of v) checkTree(x, depth + 1);
   } else if (v && typeof v === 'object') {
     for (const k of Object.keys(v)) {
