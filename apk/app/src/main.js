@@ -726,7 +726,9 @@ function genStart(type) {
   const k = type === 'pale' ? 2 : 3;
   if (nums.length < k) return toast(`Para ${type === 'pale' ? 'GP' : 'GT'} necesita al menos ${k} quinielas en el ticket`, 'bad');
   const list = combos(nums, k);
-  if (list.length > 30) return toast('Demasiadas combinaciones: deje menos quinielas en el ticket', 'bad');
+  // El tope es el del ticket (MAX_PLAYS jugadas contando cada lotería seleccionada), no un número fijo de combinaciones.
+  const fit = Math.floor((MAX_PLAYS - S.cart.length) / Math.max(1, S.sel.size));
+  if (list.length > fit) return toast(`${list.length} combinaciones no caben en el ticket (caben ${Math.max(0, fit)}): deje menos quinielas`, 'bad');
   KP.mode = 'gen'; KP.edit = null; KP.gen = { type, combos: list, amt: '' };
   kpRender();
 }
