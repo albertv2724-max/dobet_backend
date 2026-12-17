@@ -5003,7 +5003,8 @@
             };
             const el = document.createElement('div');
             el.className = `pointer-events-auto max-w-md px-4 py-2.5 rounded-lg shadow-xl border text-xs font-bold flex items-center gap-2 transition-opacity duration-300 ${styles[type]}`;
-            el.innerHTML = `<i class="fa-solid fa-circle-info shrink-0"></i><span>${msg}</span>`;
+            el.innerHTML = '<i class="fa-solid fa-circle-info shrink-0"></i><span></span>';
+            el.lastChild.textContent = msg; // texto, nunca HTML: el mensaje puede traer datos del servidor
             box.appendChild(el);
             setTimeout(() => {
                 el.style.opacity = '0';

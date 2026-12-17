@@ -922,7 +922,7 @@
       body.innerHTML = payouts.length ? payouts.map((p) => `<tr>
         <td class="p-2.5"><b class="text-[#0038A8]">${esc(p.name)}</b><span class="block text-[11px] text-slate-500">${assigned(p)}</span></td>
         <td class="p-2.5 text-center">${btnEdit('openPayoutForm', p.id)}</td>
-        <td class="p-2.5 text-center"><button type="button" onclick="assignPayout(${p.id}, '${esc(p.name).replace(/'/g, '&#39;')}')" class="px-2.5 py-1 rounded bg-[#0038A8] text-white font-bold"><i class="fa-solid fa-share"></i> Asignar</button></td>
+        <td class="p-2.5 text-center"><button type="button" data-name="${esc(p.name)}" onclick="assignPayout(${p.id}, this.dataset.name)" class="px-2.5 py-1 rounded bg-[#0038A8] text-white font-bold"><i class="fa-solid fa-share"></i> Asignar</button></td>
         <td class="p-2.5 text-center">${btnDel('deletePayout', p.id)}</td></tr>`).join('')
         : '<tr><td colspan="4" class="p-4 text-center text-slate-500">Todavía no hay registros. Toque "Crear Nuevo Registro".</td></tr>';
     } catch (err) { body.innerHTML = `<tr><td colspan="4" class="p-4 text-center text-[#CE1126]">${esc(err.message)}</td></tr>`; }
@@ -1773,7 +1773,7 @@
       out.lotteries.forEach((x) => {
         const c = $(`ar-test-${x.id}`); if (!c) return;
         c.innerHTML = x.found
-          ? `<span class="font-mono font-bold ${x.found.agree === false ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${x.found.nums.join(' - ')}</span>${x.found.agree === true ? ' · 2 fuentes' : x.found.agree === false ? ` · no coinciden (${esc(x.found.note || '')})` : ''}`
+          ? `<span class="font-mono font-bold ${x.found.agree === false ? 'text-[#CE1126]' : 'text-[#0038A8]'}">${esc(x.found.nums.join(' - '))}</span>${x.found.agree === true ? ' · 2 fuentes' : x.found.agree === false ? ` · no coinciden (${esc(x.found.note || '')})` : ''}`
           : `<span class="text-[#CE1126]">${esc(x.message || x.status || 'Sin resultado')}</span>`;
       });
     } catch (err) { toast(err.message, 'error'); }
@@ -2144,7 +2144,7 @@
     if (val('rc-status')) qs.set('status', val('rc-status'));
     let list;
     try { list = (await api(`/recharges?${qs}`)).recharges; } catch (err) { return toast(err.message, 'error'); }
-    const tag = (x) => `<span class="px-2 py-0.5 text-[10px] font-bold ${x.status === 'done' ? 'bg-[#0038A8] text-white' : x.status === 'pending' ? 'bg-[#e6ecf8] text-[#0038A8]' : 'bg-[#fbe7e9] text-[#CE1126]'}">${x.statusLabel}</span>`;
+    const tag = (x) => `<span class="px-2 py-0.5 text-[10px] font-bold ${x.status === 'done' ? 'bg-[#0038A8] text-white' : x.status === 'pending' ? 'bg-[#e6ecf8] text-[#0038A8]' : 'bg-[#fbe7e9] text-[#CE1126]'}">${esc(x.statusLabel)}</span>`;
     const btns = (x) => (x.status === 'pending'
       ? `<button type="button" onclick="rcSet(${x.id},'done')" class="px-2 py-1 bg-[#0038A8] text-white font-semibold">Aplicada</button>
          <button type="button" onclick="rcSet(${x.id},'failed')" class="px-2 py-1 border border-[#CE1126] text-[#CE1126] font-semibold">Fallida</button>`
@@ -2211,7 +2211,7 @@
     try { await accFetch(); } catch (err) { return toast(err.message, 'error'); }
     $('acc-tbody').innerHTML = accList.map((x, i) => `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">
         <td class="py-2.5 px-2.5 font-mono">${esc(x.code)}</td><td class="py-2.5 px-2.5">${esc(x.name)}</td>
-        <td class="py-2.5 px-2.5">${ACC_TYPE[x.type] || x.type}</td>
+        <td class="py-2.5 px-2.5">${esc(ACC_TYPE[x.type] || x.type)}</td>
         <td class="py-2.5 px-2.5 text-center"><input type="checkbox" disabled ${x.active ? 'checked' : ''} class="accent-[#0038A8]"></td>
         <td class="py-2.5 px-2.5 text-center"><button type="button" onclick="accEdit(${x.id})" title="Editar" class="text-[#0038A8] text-lg"><i class="fa-solid fa-circle-check"></i></button></td>
       </tr>`).join('');
@@ -2243,7 +2243,7 @@
   async function respLoad() {
     try { respList = (await api('/responsables')).responsables; } catch (err) { return toast(err.message, 'error'); }
     $('resp-tbody').innerHTML = respList.map((x, i) => `<tr class="${i % 2 ? 'bg-slate-50' : 'bg-white'} border-t border-slate-200">
-        <td class="py-2.5 px-2.5 uppercase">${esc(x.name)} <span class="text-[10px] text-slate-500 normal-case">(${RESP_KIND[x.kind] || x.kind})</span></td>
+        <td class="py-2.5 px-2.5 uppercase">${esc(x.name)} <span class="text-[10px] text-slate-500 normal-case">(${esc(RESP_KIND[x.kind] || x.kind)})</span></td>
         <td class="py-2.5 px-2.5 font-mono">${esc(x.token)}</td>
         <td class="py-2.5 px-2.5 text-center"><input type="checkbox" disabled ${x.active ? 'checked' : ''} class="accent-[#0038A8]"></td>
         <td class="py-2.5 px-2.5 text-center"><button type="button" onclick="respOpen('${x.ref}')" title="Editar" class="text-[#0038A8] text-lg"><i class="fa-solid fa-circle-check"></i></button></td>
