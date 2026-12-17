@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import { q } from './db.js';
 import { HttpError, guardInput } from './util.js';
+import { ipLimiter, userLimiter } from './limits.js';
 import posRoutes from './routes/pos.js';
 import collectorRoutes from './routes/collector.js';
 import adminRoutes from './routes/admin.js';
@@ -21,19 +22,29 @@ export function buildApp() {
 
   app.use(helmet());
 
-  // La app Android (Capacitor) llega desde https://localhost; el panel web desde CORS_ORIGINS.
+  // CORS: solo estos orígenes pueden llamar a la API desde un navegador o la app.
+  //  - La app Android (Capacitor, androidScheme https) llega desde https://localhost.
+  //  - El panel (/panel) lo sirve esta misma API: es el mismo origen y no necesita CORS.
+  //  - Otros sitios: CORS_ORIGINS (lista separada por comas). En producción no se aceptan los orígenes de desarrollo.
+  const prod = !!process.env.RENDER || process.env.NODE_ENV === 'production';
   const allowed = new Set([
-    'https://localhost', 'capacitor://localhost', 'http://localhost',
-    ...(process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    'https://localhost',
+    ...(prod ? [] : ['http://localhost', 'capacitor://localhost']),
+    ...(process.env.CORS_ORIGINS || '').split(',').map((x) => x.trim().replace(/\/$/, '')).filter(Boolean),
   ]);
   app.use(cors({
-    origin: (origin, cb) => cb(null, !origin || allowed.has(origin)),
+    origin: (origin, cb) => cb(null, !origin || allowed.has(origin)), // sin origen = app nativa, curl o mismo sitio
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: false, // la sesión viaja en el encabezado Authorization, nunca en cookies
     maxAge: 600,
   }));
   // WhatsApp necesita el cuerpo sin procesar para comprobar la firma de Meta
   app.use('/api/whatsapp', express.raw({ type: '*/*', limit: '200kb' }), whatsappRouter());
   app.use(express.json({ limit: '100kb' }));
+  app.use('/api/pos', ipLimiter, userLimiter);
+  app.use('/api/collector', ipLimiter, userLimiter);
+  app.use('/api/admin', ipLimiter, userLimiter);
   app.use(guardInput); // forma y límites de todo lo que escribe el usuario
 
   app.get('/api/health', async (_req, res) => {

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { loginUserLimiter } from '../limits.js';
 import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
@@ -27,7 +28,7 @@ const loginLimiter = rateLimit({
   message: { error: 'Demasiados intentos. Espere unos minutos.' },
 });
 
-r.post('/login', loginLimiter, h(async (req, res) => {
+r.post('/login', loginLimiter, loginUserLimiter, h(async (req, res) => {
   const username = str(req.body.username, 'usuario', { max: 60 }).toLowerCase();
   const password = str(req.body.password, 'clave', { max: 100 });
   const row = (await q(
@@ -50,7 +51,7 @@ r.post('/login', loginLimiter, h(async (req, res) => {
 }));
 
 // segundo paso: el código que llegó por WhatsApp
-r.post('/login/verify', loginLimiter, h(async (req, res) => {
+r.post('/login/verify', loginLimiter, loginUserLimiter, h(async (req, res) => {
   const row = await checkCode(req.body.challenge, req.body.code, 'login');
   await audit(`admin:${row.admin_id}`, 'admin.login.2fa', {}, undefined, null);
   res.json({ token: sign({ typ: 'admin', sub: row.admin_id }, '8h') });

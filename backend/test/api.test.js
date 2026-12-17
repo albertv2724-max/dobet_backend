@@ -17,6 +17,9 @@ process.env.COLLECTOR_API = 'on';
 process.env.REQUIRE_PROFILES = 'off'; // las pruebas viejas venden sin Pagos/Límites; hay una prueba aparte que lo exige
 process.env.ADMIN_LOGIN_LIMIT = '500';
 process.env.POS_LOGIN_LIMIT = '500';
+process.env.LOGIN_USER_LIMIT = '5000';
+process.env.API_USER_LIMIT = '100000';
+process.env.API_IP_LIMIT = '100000';
 
 const { pool, q } = await import('../src/db.js');
 const { buildApp } = await import('../src/server.js');
@@ -1773,4 +1776,23 @@ test('validación de entradas: caracteres nulos, listas donde va texto, cuerpos 
   assert.equal(q1.status, 400);
   const largo = await api('POST', '/api/admin/login', { body: { username: 'a'.repeat(11000), password: 'x' } });
   assert.equal(largo.status, 400);
+});
+
+test('límites: por usuario+dirección en el acceso y en la API; CORS solo para orígenes permitidos', async () => {
+  const old = { ...process.env };
+  process.env.LOGIN_USER_LIMIT = '3';
+  for (let i = 0; i < 3; i++) await api('POST', '/api/admin/login', { body: { username: 'nadie-limite', password: 'x' } });
+  assert.equal((await api('POST', '/api/admin/login', { body: { username: 'nadie-limite', password: 'x' } })).status, 429);
+  // otro usuario desde la misma dirección no queda limitado
+  assert.notEqual((await api('POST', '/api/admin/login', { body: { username: 'otro-usuario', password: 'x' } })).status, 429);
+  process.env.LOGIN_USER_LIMIT = old.LOGIN_USER_LIMIT;
+  process.env.API_USER_LIMIT = '2';
+  const t = S.admin; let st = 0;
+  for (let i = 0; i < 4; i++) st = (await api('GET', '/api/admin/me', { token: t })).status;
+  assert.equal(st, 429);
+  process.env.API_USER_LIMIT = old.API_USER_LIMIT;
+  const ok = await fetch(`${base}/api/health`, { headers: { Origin: 'https://localhost' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://localhost');
+  const mal = await fetch(`${base}/api/health`, { headers: { Origin: 'https://sitio-malo.com' } });
+  assert.equal(mal.headers.get('access-control-allow-origin'), null);
 });
