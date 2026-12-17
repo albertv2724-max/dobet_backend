@@ -442,6 +442,15 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
 
   const plays = parsePlays(body.plays);
 
+  // Número de ticket (desde 1000, uno solo para el consorcio). Se pide ANTES de la transacción y se confirma al instante:
+  // así la fila del contador no queda bloqueada durante toda la venta y las bancas del consorcio venden en paralelo.
+  // Costo: si la venta se rechaza (lotería cerrada, límite) o es un reintento, ese número queda sin usar (salto).
+  const ticketNo = (await q(
+    `insert into ticket_counters (consortium_id, last_no) values ($1, 1000)
+     on conflict (consortium_id) do update set last_no = ticket_counters.last_no + 1 returning last_no`,
+    [t.consortium_id],
+  )).rows[0].last_no;
+
   const result = await tx(async (c) => {
     if (clientRef) {
       const dup = (await c.query(
@@ -461,12 +470,7 @@ r.post('/tickets', requireTerminal, h(async (req, res) => {
 
     const seq = (await c.query("select nextval('ticket_seq') as n")).rows[0].n;
     const serial = `${t.banca_code}${String(seq).padStart(7, '0')}-${randomDigits(4)}`;
-    // número de ticket (desde 1000, uno solo para el consorcio) y serial secreto para pagar/anular
-    const ticketNo = (await c.query(
-      `insert into ticket_counters (consortium_id, last_no) values ($1, 1000)
-       on conflict (consortium_id) do update set last_no = ticket_counters.last_no + 1 returning last_no`,
-      [t.consortium_id],
-    )).rows[0].last_no;
+    // serial secreto para pagar/anular
     const payCode = newPayCode();
 
     const ins = (await c.query(
