@@ -562,9 +562,10 @@ function validPlay(number, amount) {
   if (max > 0 && amount > max) return `El monto máximo por jugada es ${money(max)}`;
   return null;
 }
-// No se aceptan jugadas repetidas: el mismo número no puede ir dos veces en la misma lotería (ni el mismo Super Palé).
+// Por defecto no se aceptan jugadas repetidas (se permiten con el parámetro de la terminal): el mismo número no puede ir dos veces en la misma lotería (ni el mismo Super Palé).
 const playKey = (p) => `${p.lotteryId}|${p.lottery2Id || ''}|${p.number}`;
 function repeated(candidates, ignore = null) {
+  if (S.boot?.terminal?.allowDup) return null; // Parámetros de la terminal: Permitir Jugadas Duplicadas = Si
   const have = new Set(S.cart.filter((c) => c !== ignore && !(ignore && ignore.includes && ignore.includes(c))).map(playKey));
   for (const c of candidates) { if (have.has(playKey(c))) return c; have.add(playKey(c)); }
   return null;
@@ -868,7 +869,7 @@ async function copyTicket(serial) {
       const item = p.type === 'super_pale'
         ? { lotteryId: p.lotteryId, lottery2Id: p.lottery2Id, number: p.number, type: 'super_pale', amount: Number(p.amount) }
         : { lotteryId: p.lotteryId, number: p.number, type: TYPE_BY_LEN[p.number.length], amount: Number(p.amount) };
-      if (have.has(playKey(item))) continue; // repetida: no se copia
+      if (!S.boot.terminal.allowDup && have.has(playKey(item))) continue; // repetida: no se copia (salvo que la terminal las permita)
       have.add(playKey(item)); S.cart.push(item); added++;
     }
     S.clientRef = null;

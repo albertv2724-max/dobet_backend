@@ -1839,6 +1839,16 @@ test('jugadas repetidas: el mismo número en la misma lotería no se acepta (en 
   assert.match(rep.error, /repetida/i);
   const dos = await api('POST', '/api/pos/tickets/check', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '31', amount: 1 }, { lotteryId: 'otra', number: '31', amount: 1 }] } });
   assert.equal(dos.status, 200);
+  // Parámetros de la terminal → Permitir Jugadas Duplicadas = Si: se aceptan repetidas
+  await q(`update terminals set config = coalesce(config, '{}'::jsonb) || '{"jugDup":"Si"}'::jsonb`);
+  try {
+    const permitido = await api('POST', '/api/pos/tickets/check', { token: S.pos, body: { plays: [{ lotteryId: 'abierta', number: '31', amount: 1 }, { lotteryId: 'abierta', number: '31', amount: 1 }] } });
+    assert.equal(permitido.status, 200);
+    const boot = await api('GET', '/api/pos/bootstrap', { token: S.pos });
+    assert.equal(boot.terminal.allowDup, true);
+  } finally {
+    await q(`update terminals set config = coalesce(config, '{}'::jsonb) - 'jugDup'`);
+  }
 });
 
 test('WhatsApp: la plantilla se encuentra aunque en Meta se creara como "Spanish (SPA)" (es_ES) y no como "es"', async () => {
