@@ -834,7 +834,7 @@ r.post('/auto-results/test', requireSuper, h(async (_req, res) => {
 }));
 /** "Buscar ahora": consulta la API ya mismo (guarda las sugerencias nuevas). */
 r.post('/auto-results/run', requireSuper, h(async (_req, res) => {
-  res.json(await pollEnloteria());
+  res.json(await pollEnloteria({ force: true }));
 }));
 
 // ---------------------------------------------------------------- monitor

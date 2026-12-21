@@ -1843,7 +1843,10 @@ test('API de EnLoteria: sugerencia por nombre, corrección, borrado y puesta al 
   assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07', '11', '22']), st), 'ignored');
   assert.equal(await handleEvent({ ...ev('drawing.published', ['18', '42', '07']), data: { lottery: { name: 'Otra', slug: 'otra' }, drawing: { id: 1, date: today, numbers: ['01', '02', '03'] } } }, st), 'unmatched');
   assert.ok(st.unmatched['Otra']);
-  assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07']), st), 'saved');
+  await pool.query("update lotteries set source_name = null where id = 'en-ang'");
+  assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07']), st), 'unmatched');   // sin nombre y distinto al de la lotería
+  await pool.query("update lotteries set name = 'Anguilla 9AM' where id = 'en-ang'");
+  assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07']), st), 'saved');   // sin \"Nombre para buscar\" usa el nombre de la lotería
   let sg = (await q("select * from result_suggestions where lottery_id = 'en-ang' and method = 'api'")).rows[0];
   assert.deepEqual([sg.b1, sg.b2, sg.b3, sg.status], ['18', '42', '07', 'pending']);
   assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07']), st), 'ignored');  // repetido
