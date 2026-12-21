@@ -138,6 +138,17 @@ export async function pollEnloteria(opts = {}) {
   }
 }
 
+/** "Probar ahora": pide el evento de prueba y dice si la conexión funciona (no guarda nada). */
+export async function testEnloteria(fetchFn = globalThis.fetch) {
+  const token = process.env.ENLOTERIA_TOKEN;
+  if (!token) return { ok: false, message: 'Falta la variable ENLOTERIA_TOKEN en Render' };
+  try {
+    const r = await call('/api/v1/events/recent?test=1', token, null, fetchFn);
+    const e = r.body?.events?.[0];
+    return { ok: true, message: e ? `Conexión correcta. Evento de prueba: ${e.data?.lottery?.name || 'lotería'} ${(e.data?.drawing?.numbers || []).join('-')}` : 'Conexión correcta' };
+  } catch (err) { return { ok: false, message: `No se pudo conectar: ${err.message}` }; }
+}
+
 let timer = null;
 export function startEnloteriaWorker() {
   if (timer || process.env.AUTO_RESULTS === 'off' || !process.env.ENLOTERIA_TOKEN) return;

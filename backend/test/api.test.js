@@ -1029,8 +1029,7 @@ test('recargas: activar, vender en el POS, balance y cierre en la oficina', asyn
   assert.ok(!(await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.adminB })).recharges.some((x) => x.id === rc.recharge.id));
 });
 
-test('pizarra automática: solo IA + manual, sugerencias y aprobación', async () => {
-  const { runReader } = await import('../src/results-reader.js');
+test('pizarra automática: API de EnLoteria + manual, sugerencias y aprobación', async () => {
   const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
 
   // configuración (solo superadministrador)
@@ -1038,9 +1037,9 @@ test('pizarra automática: solo IA + manual, sugerencias y aprobación', async (
   await pool.query(`insert into lotteries (id, name, close_time, sort)
     select v.id, v.name, (case when ((now() at time zone 'America/Santo_Domingo') - interval '20 minutes')::date < (now() at time zone 'America/Santo_Domingo')::date then time '00:00:01' else ((now() at time zone 'America/Santo_Domingo') - interval '20 minutes')::time end), v.sort
       from (values ('auto-nac', 'Nacional', 50), ('auto-ang', 'Angui 9 PM', 51), ('auto-x', 'Sin Fuente', 52)) as v(id, name, sort)`);
-  assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.adminB, body: { settings: { aiEnabled: 'Si' } } })).status, 403);
+  assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.adminB, body: { settings: { apiEnabled: 'Si' } } })).status, 403);
   const cfg = await api('PUT', '/api/admin/auto-results', { token: S.admin, body: {
-    settings: { aiEnabled: 'Si', aiAfterMin: 5, retryMin: 2 },
+    settings: { apiEnabled: 'Si' },
     lotteries: [
       { id: 'auto-nac', auto: 'Si', sourceName: 'Nacional Noche' },
       { id: 'auto-ang', auto: 'Si', sourceName: 'Anguilla 9PM' },
@@ -1049,37 +1048,16 @@ test('pizarra automática: solo IA + manual, sugerencias y aprobación', async (
   } });
   assert.equal(cfg.status, 200);
 
-  // la IA de mentira (sin internet en las pruebas): encuentra 2 de las 3
-  let aiCalls = 0;
-  const found = { Nacional: ['53', '79', '75'], 'Angui 9 PM': ['04', '23', '74'] };
-  const aiFn = async ({ lotteryName }) => { aiCalls++; const n = found[lotteryName]; return n ? { found: true, b1: n[0], b2: n[1], b3: n[2], sourceUrl: 'https://leidsa.com/x', source: 'leidsa.com' } : { found: false, reason: 'no aparece' }; };
-  const only = ['auto-nac', 'auto-ang', 'auto-x'];
-  // sin la clave de la IA no hace nada
-  const sinClave = await runReader({ aiFn, only, notifyFn: async () => {} });
-  assert.equal(aiCalls, 0);
-  assert.ok(sinClave.lotteries.every((x) => /clave/i.test(x.status)));
-  process.env.ANTHROPIC_API_KEY = 'prueba';
-  try {
-    // "Probar ahora" no guarda nada
-    const dry = await runReader({ dryRun: true, aiFn, only });
-    assert.deepEqual(dry.lotteries.find((x) => x.id === 'auto-nac').found.nums, ['53', '79', '75']);
-    assert.equal((await q("select count(*)::int as n from result_suggestions")).rows[0].n, 0);
-    assert.equal(aiCalls, 3);
-
-    // vuelta real: las 3 ya cerraron hace 20 min; la IA encuentra 2 y guarda sugerencias
-    await runReader({ aiFn, only, notifyFn: async () => {} });
-    assert.equal(aiCalls, 6);
-    const sg = (await q("select * from result_suggestions order by lottery_id")).rows;
-    assert.equal(sg.length, 2);
-    assert.equal(sg.find((x) => x.lottery_id === 'auto-ang').b1, '04');
-    assert.ok(sg.every((x) => x.method === 'ia'));
-    // la que no encontró no se repite antes de tiempo, y luego sí reintenta
-    await runReader({ aiFn, only, notifyFn: async () => {} });
-    assert.equal(aiCalls, 6);
-    await q("update result_fetch_log set at = at - interval '1 hour'");
-    await runReader({ aiFn, only, notifyFn: async () => {} });
-    assert.equal(aiCalls, 7);
-  } finally { delete process.env.ANTHROPIC_API_KEY; }
+  // la API de EnLoteria (simulada): trae 2 de las 3
+  const { handleEvent } = await import('../src/enloteria.js');
+  const mk = (name, nums) => ({ id: 'e' + name, type: 'drawing.published', data: { lottery: { id: 1, slug: name.toLowerCase().replace(/ /g, '-'), name }, drawing: { id: 1, date: today, numbers: nums } } });
+  assert.equal(await handleEvent(mk('Nacional Noche', ['53', '79', '75'])), 'saved');
+  assert.equal(await handleEvent(mk('Anguilla 9PM', ['04', '23', '74'])), 'saved');
+  assert.equal(await handleEvent(mk('Loteria Desconocida', ['01', '02', '03'])), 'unmatched');
+  const sg = (await q("select * from result_suggestions order by lottery_id")).rows;
+  assert.equal(sg.length, 2);
+  assert.equal(sg.find((x) => x.lottery_id === 'auto-ang').b1, '04');
+  assert.ok(sg.every((x) => x.method === 'api'));
 
   // cada consorcio ve las sugerencias y las aprueba por su cuenta; aprobar = digitar la pizarra
   const list = (await api('GET', `/api/admin/results/suggestions?date=${today}`, { token: S.admin })).suggestions;
@@ -1095,29 +1073,8 @@ test('pizarra automática: solo IA + manual, sugerencias y aprobación', async (
   assert.ok((await api('GET', `/api/admin/results/suggestions?date=${today}`, { token: S.adminB })).suggestions.some((x) => x.lotteryId === 'auto-ang'));
 
   const view = await api('GET', '/api/admin/auto-results', { token: S.admin });
-  assert.ok(view.log.length >= 3);
+  assert.ok(view.log.length >= 2);
   assert.equal((await api('GET', '/api/admin/auto-results', { token: S.adminB })).status, 403);
-});
-
-test('agente IA: solo acepta resultados con fuente permitida', async () => {
-  const { aiFindResult } = await import('../src/results-ai.js');
-  process.env.ANTHROPIC_API_KEY = 'prueba';
-  const reply = (text) => async (_u, init) => {
-    const body = JSON.parse(init.body);
-    assert.equal(body.tools.length, 2);                       // búsqueda y lectura de páginas
-    assert.ok(body.tools.every((t) => t.allowed_domains.includes('enloteria.com')));
-    return { ok: true, json: async () => ({ content: [{ type: 'text', text }] }) };
-  };
-  try {
-    const ok = await aiFindResult({ lotteryName: 'Real', sourceName: 'Real Día', date: '2026-12-11' },
-      reply('Aquí está: {"found": true, "b1": "7", "b2": "45", "b3": "90", "source_url": "https://www.enloteria.com/resultados-real", "evidence": "11 dic, 2026 07 45 90"}'));
-    assert.deepEqual([ok.found, ok.b1, ok.b2, ok.b3, ok.source], [true, '07', '45', '90', 'enloteria.com']);
-    const otra = await aiFindResult({ lotteryName: 'Real', date: '2026-12-11' },
-      reply('{"found": true, "b1": "01", "b2": "02", "b3": "03", "source_url": "https://pagina-cualquiera.com/x"}'));
-    assert.equal(otra.found, false);                          // página no permitida
-    const nada = await aiFindResult({ lotteryName: 'Real', date: '2026-12-11' }, reply('No lo encontré'));
-    assert.equal(nada.found, false);
-  } finally { delete process.env.ANTHROPIC_API_KEY; }
 });
 
 test('WhatsApp: aviso con botones, plantilla, aprobar/rechazar desde el chat y seguridad del webhook', async () => {
@@ -1857,31 +1814,22 @@ test('WhatsApp: la plantilla se encuentra aunque en Meta se creara como "Spanish
   delete process.env.WHATSAPP_TOKEN; delete process.env.WHATSAPP_PHONE_ID;
 });
 
-test('pizarra automática: páginas de búsqueda (máx. 6, solo dominio) y borrar registro', async () => {
-  const { cleanDomain } = await import('../src/results-reader.js');
-  assert.equal(cleanDomain(' https://www.Loteka.com.do/resultados?x=1 '), 'loteka.com.do');
-  assert.equal(cleanDomain('no es dominio'), '');
-  const put = (aiSources, token = S.admin) => api('PUT', '/api/admin/auto-results', { token, body: { settings: { aiSources } } });
-  assert.equal((await put(['https://www.enloteria.com/x', 'leidsa.com', 'leidsa.com'])).status, 200);
-  let g = await api('GET', '/api/admin/auto-results', { token: S.admin });
-  assert.deepEqual(g.body.settings.aiSources, ['enloteria.com', 'leidsa.com']);
-  assert.equal((await put(['a.com', 'b.com', 'c.com', 'd.com', 'e.com', 'f.com', 'g.com'])).status, 400);
-  assert.equal((await put([])).status, 400);
-  assert.equal((await put(['***'])).status, 400);
-  assert.equal((await put(['a.com'], S.adminB)).status, 403);
-  // la IA recibe solo esas páginas
-  const { runReader } = await import('../src/results-reader.js');
-  let got = null; const prevKey = process.env.ANTHROPIC_API_KEY; process.env.ANTHROPIC_API_KEY = 'test';
-  await q("insert into result_fetch_log (business_date, lottery_id, method, ok, message) values (current_date, null, 'ia', false, 'prueba')");
-  await runReader({ dryRun: true, only: ['auto-nac'], aiFn: async (a) => { got = a.domains; return { found: false, reason: 'x' }; } });
-  if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = prevKey;
-  assert.deepEqual(got, ['enloteria.com', 'leidsa.com']);
-  // borrar registro: solo superadministrador
+test('pizarra automática: borrar registro y probar conexión', async () => {
+  const { testEnloteria } = await import('../src/enloteria.js');
+  assert.equal((await testEnloteria()).ok, false);                 // sin token
+  process.env.ENLOTERIA_TOKEN = 'x';
+  const okFetch = async (url, o) => { assert.match(url, /test=1/); assert.equal(o.headers.authorization, 'Bearer x'); return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ events: [{ data: { lottery: { name: 'Leidsa' }, drawing: { numbers: ['18', '42', '07'] } } }] }) }; };
+  const t = await testEnloteria(okFetch);
+  assert.equal(t.ok, true); assert.match(t.message, /Leidsa/);
+  const bad = async () => ({ status: 401, ok: false, json: async () => ({ error: 'token inválido' }) });
+  assert.equal((await testEnloteria(bad)).ok, false);
+  delete process.env.ENLOTERIA_TOKEN;
+  await q("insert into result_fetch_log (business_date, lottery_id, method, ok, message) values (current_date, null, 'api', false, 'prueba')");
   assert.equal((await api('DELETE', '/api/admin/auto-results/log', { token: S.adminB })).status, 403);
-  const del = await api('DELETE', '/api/admin/auto-results/log', { token: S.admin });
-  assert.equal(del.status, 200);
-  g = await api('GET', '/api/admin/auto-results', { token: S.admin });
+  assert.equal((await api('DELETE', '/api/admin/auto-results/log', { token: S.admin })).status, 200);
+  const g = await api('GET', '/api/admin/auto-results', { token: S.admin });
   assert.equal(g.body.log.length, 0);
+  assert.equal((await api('POST', '/api/admin/auto-results/test', { token: S.adminB })).status, 403);
 });
 
 test('API de EnLoteria: sugerencia por nombre, corrección, borrado y puesta al día', async () => {
