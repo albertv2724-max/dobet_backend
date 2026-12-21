@@ -35,7 +35,11 @@ const { clearLoginLocks } = await import('../src/auth.js');
 let server; let base;
 const dir = dirname(fileURLToPath(import.meta.url));
 
-async function api(method, path, { token, body } = {}) {
+// Las acciones delicadas del panel piden la clave del administrador: las pruebas la agregan solas
+const PASS_BY_TOKEN = new Map();
+const NEED_PASS = /^(POST \/api\/admin\/lotteries|PUT \/api\/admin\/lotteries\/[^/]+|PUT \/api\/admin\/results|POST \/api\/admin\/results\/suggestions\/\d+\/approve(-all)?)$/;
+async function api(method, path, { token, body, noPass } = {}) {
+  if (!noPass && token && PASS_BY_TOKEN.has(token) && NEED_PASS.test(`${method} ${path}`)) body = { ...(body || {}), adminPass: PASS_BY_TOKEN.get(token) };
   const res = await fetch(base + path, {
     method,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -69,6 +73,7 @@ test('admin: login, grupo, ruta y banca con terminal', async () => {
   const login = await api('POST', '/api/admin/login', { body: { username: 'admin', password: 'clave-admin-123' } });
   assert.equal(login.status, 200);
   S.admin = login.token;
+  PASS_BY_TOKEN.set(S.admin, 'clave-admin-123');
 
   const g = await api('POST', '/api/admin/groups', { token: S.admin, body: { name: 'Grupo Test', void_minutes: 25 } });
   assert.equal(g.status, 201);
@@ -321,6 +326,7 @@ test('multi-consorcio: el superadmin crea consorcios y cada uno ve solo lo suyo'
   const loginB = await api('POST', '/api/admin/login', { body: { username: 'adminsur', password: k.admin.initialPassword } });
   assert.equal(loginB.status, 200);
   S.adminB = loginB.token;
+  PASS_BY_TOKEN.set(S.adminB, k.admin.initialPassword);
   S.kB = k.consortium.id;
 
   const me = await api('GET', '/api/admin/me', { token: S.adminB });
@@ -1896,4 +1902,25 @@ test('resultado con un número repetido (74-74-04): se acepta y paga por la mejo
   const sg = (await q("select * from result_suggestions where lottery_id = 'en-rep'")).rows[0];
   assert.deepEqual([sg.b1, sg.b2, sg.b3], ['74', '74', '04']);
   assert.equal((await api('POST', `/api/admin/results/suggestions/${sg.id}/approve`, { token: S.admin })).status, 200);
+});
+
+test('acciones delicadas piden la clave del administrador en cada uso', async () => {
+  const today = S.today || new Date().toISOString().slice(0, 10);
+  const body = { date: today, lotteryId: 'abierta', b1: '25', b2: '48', b3: '90' };
+  const sin = await api('PUT', '/api/admin/results', { token: S.admin, body, noPass: true });
+  assert.equal(sin.status, 403);
+  const mala = await api('PUT', '/api/admin/results', { token: S.admin, body: { ...body, adminPass: 'incorrecta-123' }, noPass: true });
+  assert.equal(mala.status, 403);
+  assert.match(mala.error, /clave del administrador/i);
+  const lot = await api('POST', '/api/admin/lotteries', { token: S.admin, body: { name: 'Sin Clave', closeTime: '10:00' }, noPass: true });
+  assert.equal(lot.status, 403);
+  const ed = await api('PUT', '/api/admin/lotteries/abierta', { token: S.admin, body: { sort: 5 }, noPass: true });
+  assert.equal(ed.status, 403);
+  const ap = await api('POST', '/api/admin/results/suggestions/1/approve', { token: S.admin, noPass: true });
+  assert.equal(ap.status, 403);
+  assert.equal((await api('POST', '/api/admin/lotteries', { token: S.admin, body: { id: 'clave-lot', name: 'Clave Lot', closeTime: '23:59' } })).status, 201);
+  const ok = await api('PUT', '/api/admin/results', { token: S.admin, body: { ...body, lotteryId: 'clave-lot' } });
+  assert.equal(ok.status, 200);
+  // tras una clave mala la sesión sigue abierta (no es un 401)
+  assert.equal((await api('GET', '/api/admin/me', { token: S.admin })).status, 200);
 });

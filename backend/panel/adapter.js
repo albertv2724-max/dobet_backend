@@ -38,6 +38,31 @@
     return data;
   }
 
+
+  /** Ventana que pide la clave del administrador (acciones delicadas). Devuelve la clave o null si cancela. */
+  function askAdminPass(detail) {
+    return new Promise((resolve) => {
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#fff;width:100%;max-width:420px;border-radius:12px;padding:20px;font-family:inherit';
+      const t = document.createElement('div'); t.textContent = 'Confirme con su clave'; t.style.cssText = 'color:#0038A8;font-weight:700;font-size:18px;margin-bottom:8px';
+      const d = document.createElement('div'); d.textContent = detail || ''; d.style.cssText = 'color:#555;font-size:14px;white-space:pre-line;margin-bottom:12px';
+      const lb = document.createElement('label'); lb.textContent = 'Clave del administrador'; lb.style.cssText = 'display:block;font-weight:600;font-size:14px;margin-bottom:4px';
+      const inp = document.createElement('input'); inp.type = 'password'; inp.autocomplete = 'current-password';
+      inp.style.cssText = 'width:100%;height:42px;border:2px solid #b4bccb;padding:0 10px;font-size:16px;box-sizing:border-box';
+      const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:10px;margin-top:16px';
+      const ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Confirmar'; ok.style.cssText = 'flex:1;height:44px;background:#0038A8;color:#fff;font-weight:700;border:0';
+      const no = document.createElement('button'); no.type = 'button'; no.textContent = 'Cancelar'; no.style.cssText = 'flex:1;height:44px;background:#CE1126;color:#fff;font-weight:700;border:0';
+      const done = (v) => { ov.remove(); resolve(v); };
+      ok.onclick = () => (inp.value ? done(inp.value) : inp.focus());
+      no.onclick = () => done(null);
+      inp.onkeydown = (e) => { if (e.key === 'Enter') ok.onclick(); if (e.key === 'Escape') no.onclick(); };
+      row.append(ok, no); box.append(t, d, lb, inp, row); ov.append(box); document.body.appendChild(ov);
+      setTimeout(() => inp.focus(), 50);
+    });
+  }
+
   /** Ejecuta una acción, muestra el error si falla y vuelve a cargar los datos. */
   async function act(fn, okMsg) {
     try {
@@ -591,6 +616,8 @@
       openTime: val('lf-open'), maxCloseTime: val('lf-max') || null, schedule,
     };
     const id = val('lf-id');
+    body.adminPass = await askAdminPass(id ? `Va a editar la lotería ${body.name}.` : `Va a crear la lotería ${body.name}.`);
+    if (!body.adminPass) return;
     const ok = await act(
       () => api(id ? `/lotteries/${encodeURIComponent(id)}` : '/lotteries', { method: id ? 'PUT' : 'POST', body }),
       id ? 'Lotería actualizada.' : 'Lotería agregada.',
@@ -1561,7 +1588,10 @@
 
   async function putResult(lotId, b1, b2, b3) {
     const date = selectedBoardDateIso || iso(window.getMasterDateObject());
-    await act(() => api('/results', { method: 'PUT', body: { date, lotteryId: lotId, b1, b2, b3 } }));
+    const lot = (db.lotteries || []).find((l) => l.id === lotId);
+    const adminPass = await askAdminPass(`Va a modificar los premios de ${lot ? lot.name : lotId}: ${b1 || '--'} - ${b2 || '--'} - ${b3 || '--'}.\nSe recalcularán los tickets de esa lotería.`);
+    if (!adminPass) return;
+    await act(() => api('/results', { method: 'PUT', body: { date, lotteryId: lotId, b1, b2, b3, adminPass } }));
   }
   window.saveBoardPrizeDigit = async function (lotId, pos, rawVal) {
     const dmy = window.formatIsoToDmy(selectedBoardDateIso || window.getSystemDateIso());
@@ -1669,9 +1699,10 @@
     if (!sg) return;
     const lot = db.lotteries.find((l) => l.id === sg.lotteryId);
     const warn = sg.method === 'ia' || sg.agree === false ? '\n\nOjo: este resultado NO está confirmado por dos fuentes. Verifíquelo antes de aprobar.' : '';
-    if (!confirm(`¿Aprobar ${lot ? lot.name : sg.lotteryId}: ${sg.b1} - ${sg.b2} - ${sg.b3}?\nSe calcularán los premios de esta lotería.${warn}`)) return;
+    const adminPass = await askAdminPass(`Va a publicar ${lot ? lot.name : sg.lotteryId}: ${sg.b1} - ${sg.b2} - ${sg.b3}.\nSe calcularán los premios de esta lotería.${warn}`);
+    if (!adminPass) return;
     try {
-      await api(`/results/suggestions/${id}/approve`, { method: 'POST' });
+      await api(`/results/suggestions/${id}/approve`, { method: 'POST', body: { adminPass } });
       toast('Resultado aprobado.', 'success');
       await refresh(true);
       loadResultsFor(window.getSystemDateIso());
@@ -1680,9 +1711,11 @@
 
   window.approveSuggestionAll = async function (id) {
     const sg = (db.resultSuggestions || []).find((x) => x.id === id);
-    if (!sg || !confirm(`¿Aprobar ${sg.b1} - ${sg.b2} - ${sg.b3} en TODOS los consorcios?\nSe calcularán los premios en cada uno.`)) return;
+    if (!sg) return;
+    const adminPass = await askAdminPass(`Va a publicar ${sg.b1} - ${sg.b2} - ${sg.b3} en TODOS los consorcios.\nSe calcularán los premios en cada uno.`);
+    if (!adminPass) return;
     try {
-      const out = await api(`/results/suggestions/${id}/approve-all`, { method: 'POST' });
+      const out = await api(`/results/suggestions/${id}/approve-all`, { method: 'POST', body: { adminPass } });
       toast(`Aprobado en: ${out.done.join(', ') || 'ninguno pendiente'}${out.failed.length ? `. No se pudo en: ${out.failed.join('; ')}` : ''}`, out.failed.length ? 'warning' : 'success');
       await refresh(true); loadResultsFor(window.getSystemDateIso());
     } catch (err) { toast(err.message, 'error'); }
@@ -1699,10 +1732,11 @@
     const list = id ? arPend.filter((x) => x.id === id) : arPend;
     if (!list.length) return;
     const nm = (x) => ((arData.lotteries.find((l) => l.id === x.lotteryId) || {}).name || x.lotteryId);
-    if (!confirm(`¿Publicar ${list.length === 1 ? `${nm(list[0])}: ${list[0].b1} - ${list[0].b2} - ${list[0].b3}` : `${list.length} resultados`} en TODOS los consorcios?\nSe calcularán los premios en cada uno.`)) return;
+    const adminPass = await askAdminPass(`Va a publicar ${list.length === 1 ? `${nm(list[0])}: ${list[0].b1} - ${list[0].b2} - ${list[0].b3}` : `${list.length} resultados`} en TODOS los consorcios.\nSe calcularán los premios en cada uno.`);
+    if (!adminPass) return;
     const bad = [];
     for (const x of list) {
-      try { const out = await api(`/results/suggestions/${x.id}/approve-all`, { method: 'POST' }); if (out.failed && out.failed.length) bad.push(`${nm(x)}: ${out.failed.join('; ')}`); } catch (err) { bad.push(`${nm(x)}: ${err.message}`); }
+      try { const out = await api(`/results/suggestions/${x.id}/approve-all`, { method: 'POST', body: { adminPass } }); if (out.failed && out.failed.length) bad.push(`${nm(x)}: ${out.failed.join('; ')}`); } catch (err) { bad.push(`${nm(x)}: ${err.message}`); }
     }
     toast(bad.length ? `Publicado, pero con avisos: ${bad.join(' | ')}` : 'Resultado publicado.', bad.length ? 'warning' : 'success');
     try { await refresh(true); } catch { /* seguir */ }
