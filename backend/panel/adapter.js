@@ -1593,11 +1593,19 @@
     if (!adminPass) return;
     await act(() => api('/results', { method: 'PUT', body: { date, lotteryId: lotId, b1, b2, b3, adminPass } }));
   }
+  // Los tres números se guardan juntos: se espera a tener 1ra, 2da y 3ra y se pide la clave una sola vez.
+  const boardPending = {};
   window.saveBoardPrizeDigit = async function (lotId, pos, rawVal) {
     const dmy = window.formatIsoToDmy(selectedBoardDateIso || window.getSystemDateIso());
-    const cur = { b1: '', b2: '', b3: '', ...((db.dailyResults[dmy] || {})[lotId] || {}) };
+    const key = `${dmy}|${lotId}`;
+    const saved = (db.dailyResults[dmy] || {})[lotId] || {};
+    const cur = { b1: '', b2: '', b3: '', ...saved, ...(boardPending[key] || {}) };
     const clean = String(rawVal).replace(/\D/g, '').slice(0, 2);
     cur[pos] = clean ? clean.padStart(2, '0') : '';
+    const full = cur.b1 && cur.b2 && cur.b3;
+    const empty = !cur.b1 && !cur.b2 && !cur.b3;
+    if (!full && !empty) { boardPending[key] = { b1: cur.b1, b2: cur.b2, b3: cur.b3 }; return; } // faltan números: todavía no se guarda
+    delete boardPending[key];
     await putResult(lotId, cur.b1, cur.b2, cur.b3);
     window.renderPremiosBoards();
   };
