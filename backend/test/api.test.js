@@ -1879,15 +1879,18 @@ test('API de EnLoteria: sugerencia por nombre, corrección, borrado y puesta al 
   assert.equal(g.body.enloteria.hasToken, false); assert.ok(Array.isArray(g.body.enloteria.unmatched));
 });
 
-test('resultado con un número repetido (74-74-04): se acepta y paga por la mejor posición', async () => {
+test('resultado con un número repetido (74-74-04): se acepta y cada aparición se paga por su posición', async () => {
   const { computePrize } = await import('../src/settle.js');
   const { handleEvent } = await import('../src/enloteria.js');
   const res = { b1: '74', b2: '74', b3: '04' };
   const pay = { q1: 60, q2: 8, q3: 4, dobles: 0, p12: 1000, p13: 1000, p23: 100, t3: 10000, t2: 100 };
-  assert.equal(computePrize('74', 1, res, pay), 60);
+  assert.equal(computePrize('74', 1, res, pay), 68);       // 1ra (60) + 2da (8)
   assert.equal(computePrize('04', 1, res, pay), 4);
-  assert.equal(computePrize('7404', 1, res, pay), 1000);
-  assert.equal(computePrize('0474', 1, res, pay), 1000);
+  assert.equal(computePrize('7404', 1, res, pay), 1100);   // 1ra-3ra (1000) + 2da-3ra (100)
+  assert.equal(computePrize('0474', 1, res, pay), 1100);
+  assert.equal(computePrize('7405', 1, res, pay), 0);
+  assert.equal(computePrize('50', 1, { b1: '50', b2: '12', b3: '30' }, pay), 60);   // sin repetidos todo igual
+  assert.equal(computePrize('1230', 1, { b1: '50', b2: '12', b3: '30' }, pay), 100);
   assert.equal(computePrize('7474', 1, res, pay), 0);
   const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
   await pool.query(`insert into lotteries (id, name, close_time, sort, auto_prize, source_name) values ('en-rep', 'Repetida Test', '10:00', 71, true, 'Repetida Test')`);
