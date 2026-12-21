@@ -6,6 +6,7 @@ import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
 import { runReader, getSettings as getAutoSettings, cleanDomain, MAX_AI_SOURCES } from '../results-reader.js';
+import { getState as getEnloteriaState } from '../enloteria.js';
 import { providerNames } from '../recharge-provider.js';
 import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
@@ -726,8 +727,11 @@ r.get('/auto-results', requireSuper, h(async (_req, res) => {
     q(`select g.*, to_char(g.at at time zone $1, 'DD-MM HH12:MI AM') as at_str, l.name as lottery
          from result_fetch_log g left join lotteries l on l.id = g.lottery_id order by g.id desc limit 80`, [TZ]),
   ]);
+  const en = await getEnloteriaState();
   res.json({
     settings, hasAiKey: !!process.env.ANTHROPIC_API_KEY,
+    enloteria: { hasToken: !!process.env.ENLOTERIA_TOKEN, lastOkAt: en.lastOkAt || null, lastError: en.lastError || null, lastEventAt: en.lastEventAt || null, hasCursor: !!en.cursor,
+      unmatched: Object.entries(en.unmatched || {}).map(([name, v]) => ({ name, slug: v.slug || '', at: v.at, ambiguous: v.ambiguous || null })) },
     lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, auto: l.auto_prize, sourceName: l.source_name || '', closeTime: l.close_today })),
     log: logs.rows.map((g) => ({ at: g.at_str, lottery: g.lottery || '', method: g.method, ok: g.ok, message: g.message })),
   });
@@ -738,6 +742,7 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
     const s = b.settings; const cur = await getAutoSettings();
     const n = (v, name, min, max, def) => (v === undefined ? def : num(v, name, { min, max }));
     const next = {
+      apiEnabled: s.apiEnabled === undefined ? cur.apiEnabled : yesNo(s.apiEnabled, true),
       aiEnabled: s.aiEnabled === undefined ? cur.aiEnabled : yesNo(s.aiEnabled, true),
       aiModel: ['claude-haiku-5-5', 'claude-sonnet-5-5'].includes(s.aiModel) ? s.aiModel : cur.aiModel,
       aiAfterMin: n(s.aiAfterMin, 'minutos tras el cierre', 1, 240, cur.aiAfterMin), retryMin: n(s.retryMin, 'reintento', 2, 120, cur.retryMin),

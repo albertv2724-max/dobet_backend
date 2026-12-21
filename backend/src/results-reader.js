@@ -5,8 +5,10 @@
 import { q, TZ } from './db.js';
 import { aiFindResult } from './results-ai.js';
 import { waNotifyPending } from './whatsapp.js';
+import { startEnloteriaWorker } from './enloteria.js';
 
 export const DEFAULT_SETTINGS = {
+  apiEnabled: true,
   aiEnabled: true, aiModel: 'claude-haiku-5-5',
   aiAfterMin: 5, retryMin: 10, giveUpMin: 180, aiMaxPerDay: 3,
   aiSources: ['enloteria.com', 'loteka.com.do', 'leidsa.com', 'laprimera.do', 'loteriasdominicanas.com'],
@@ -99,6 +101,7 @@ let timer = null;
 /** Arranca la revisión automática cada 2 minutos (cada lotería respeta sus propios tiempos). */
 export function startResultsWorker() {
   if (timer || process.env.AUTO_RESULTS === 'off') return;
+  startEnloteriaWorker();
   const tick = () => runReader().catch((e) => console.error('Pizarra automática:', e.message));
   timer = setInterval(tick, 2 * 60 * 1000);
   setTimeout(tick, 15000);

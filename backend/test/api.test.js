@@ -1883,3 +1883,47 @@ test('pizarra automática: páginas de búsqueda (máx. 6, solo dominio) y borra
   g = await api('GET', '/api/admin/auto-results', { token: S.admin });
   assert.equal(g.body.log.length, 0);
 });
+
+test('API de EnLoteria: sugerencia por nombre, corrección, borrado y puesta al día', async () => {
+  const { handleEvent, pollEnloteria, norm } = await import('../src/enloteria.js');
+  assert.equal(norm('Anguilla 9 AM'), norm('anguilla-9am'));
+  const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
+  await pool.query(`insert into lotteries (id, name, close_time, sort, auto_prize, source_name) values ('en-ang', 'Anguilla Test', '09:55', 70, true, 'Anguilla 9AM') on conflict (id) do update set auto_prize = true, source_name = 'Anguilla 9AM'`);
+  const ev = (type, nums, extra = {}) => ({ id: 'evt_' + Math.random(), type, test: false, data: { lottery: { id: 9, slug: 'anguilla-9am', name: 'Anguilla 9AM', url: 'https://enloteria.com/x' }, drawing: { id: 55, date: today, numbers: nums, closes_at: null, ...extra } } });
+  const st = { unmatched: {} };
+  assert.equal(await handleEvent({ ...ev('drawing.published', ['18', '42', '07']), test: true }, st), 'ignored');
+  assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07', '11', '22']), st), 'ignored');
+  assert.equal(await handleEvent({ ...ev('drawing.published', ['18', '42', '07']), data: { lottery: { name: 'Otra', slug: 'otra' }, drawing: { id: 1, date: today, numbers: ['01', '02', '03'] } } }, st), 'unmatched');
+  assert.ok(st.unmatched['Otra']);
+  assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07']), st), 'saved');
+  let sg = (await q("select * from result_suggestions where lottery_id = 'en-ang' and method = 'api'")).rows[0];
+  assert.deepEqual([sg.b1, sg.b2, sg.b3, sg.status], ['18', '42', '07', 'pending']);
+  assert.equal(await handleEvent(ev('drawing.published', ['18', '42', '07']), st), 'ignored');  // repetido
+  assert.equal(await handleEvent(ev('drawing.updated', ['18', '42', '09']), st), 'updated');
+  sg = (await q("select * from result_suggestions where lottery_id = 'en-ang' and method = 'api'")).rows[0];
+  assert.equal(sg.b3, '09');
+  assert.equal(await handleEvent(ev('drawing.deleted', []), st), 'deleted');
+  assert.equal((await q("select 1 from result_suggestions where lottery_id = 'en-ang' and method = 'api'")).rowCount, 0);
+  // consulta completa con respuesta simulada (304 después de la primera)
+  process.env.ENLOTERIA_TOKEN = 'x';
+  const calls = [];
+  const fake = async (url, o) => {
+    calls.push(url);
+    if (o.headers['if-none-match'] === 'W/1') return { status: 304, ok: false };
+    return { status: 200, ok: true, headers: { get: () => 'W/1' }, json: async () => ({ events: [ev('drawing.published', ['18', '42', '07'])], next_cursor: 'c1', has_more: false }) };
+  };
+  const r1 = await pollEnloteria({ fetchFn: fake, notifyFn: async () => 0 });
+  assert.equal(r1.saved, 1);
+  const r2 = await pollEnloteria({ fetchFn: fake, notifyFn: async () => 0 });
+  assert.equal(r2.ok, true); assert.equal(r2.saved, 0);
+  const { getState } = await import('../src/enloteria.js');
+  const state = await getState(); assert.equal(state.cursor, 'c1'); assert.equal(state.lastError, null);
+  // error de la API: queda anotado, no revienta
+  const bad = async () => ({ status: 401, ok: false, json: async () => ({ error: 'token inválido' }) });
+  assert.ok((await pollEnloteria({ fetchFn: bad, now: Date.now() + 60000 })).error);
+  assert.match((await getState()).lastError, /token/);
+  delete process.env.ENLOTERIA_TOKEN;
+  assert.ok((await pollEnloteria()).skipped);
+  const g = await api('GET', '/api/admin/auto-results', { token: S.admin });
+  assert.equal(g.body.enloteria.hasToken, false); assert.ok(Array.isArray(g.body.enloteria.unmatched));
+});

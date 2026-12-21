@@ -1615,7 +1615,7 @@
         const r = dayMap[l.id];
         const sg = card && !(r && (r.b1 || r.b2 || r.b3)) ? sugFor(l.id) : null;
         if (!sg) return;
-        const badge = sg.method === 'ia' ? `Sugerido por IA · ${esc(sg.sources)}`
+        const badge = sg.method === 'api' ? 'API EnLoteria' : sg.method === 'ia' ? `Sugerido por IA · ${esc(sg.sources)}`
           : sg.agree === true ? 'Programa · 2 fuentes coinciden' : sg.agree === false ? `Fuentes no coinciden${sg.note ? ` (${esc(sg.note)})` : ''}` : 'Programa · 1 fuente';
         const warn = sg.method === 'ia' || sg.agree === false;
         const box = document.createElement('div');
@@ -1728,19 +1728,30 @@
         <div class="flex items-center gap-2"><span class="w-64">Máximo de intentos por lotería al día</span>${numIn('ar-aimax', s.aiMaxPerDay)}</div>
         <div class="border-t border-slate-200 pt-2"><div class="font-bold text-[#0038A8]">Páginas donde la IA busca (máximo ${AR_MAX_SRC}) <span id="ar-srcs-count" class="font-normal text-slate-500"></span></div>
           <div id="ar-srcs-list" class="space-y-2 mt-2"></div></div>`;
+    const en = arData.enloteria || {};
+    const ago = (iso) => { if (!iso) return 'nunca'; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'hace menos de 1 min' : m < 90 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`; };
+    const apiBox = `
+        ${en.hasToken ? '' : '<p class="text-[#CE1126] font-bold">Falta la variable ENLOTERIA_TOKEN en Render: la API no funcionará hasta agregarla.</p>'}
+        <div class="flex items-center gap-2"><span class="w-64">Activo</span>${sel('ar-api', s.apiEnabled)}</div>
+        <p>Conexión: ${!en.hasToken ? '<b class="text-[#CE1126]">sin token</b>' : en.lastError ? `<b class="text-[#CE1126]">error: ${esc(en.lastError)}</b>` : en.lastOkAt ? `<b class="text-[#0038A8]">funcionando</b> (última consulta ${ago(en.lastOkAt)})` : 'todavía no ha consultado'}</p>
+        <p>Último resultado recibido: <b>${ago(en.lastEventAt)}</b>${en.hasCursor ? '' : ' · <span class="text-slate-500">recuperación tras caídas: aún sin punto de control</span>'}</p>
+        ${(en.unmatched || []).length ? `<div class="border-t border-slate-200 pt-2"><div class="font-bold text-[#0038A8]">Loterías de EnLoteria que no coinciden con ninguna suya</div>
+          <p class="text-slate-500">Si vende alguna de estas, escriba este nombre en "Nombre para buscar" de su lotería (con Auto marcado).</p>
+          <p class="font-mono text-xs">${en.unmatched.map((u) => esc(u.name) + (u.ambiguous ? ' (varias coinciden)' : '')).join(' · ')}</p></div>` : ''}`;
     const logTbl = `
       <div class="flex justify-end mb-2"><button type="button" onclick="arClearLog()" class="h-9 px-4 bg-[#CE1126] text-white font-semibold"><i class="fa-solid fa-eraser"></i> Borrar registro</button></div>
       <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
         <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-32">Hora</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-24">Quién</th><th class="py-2 px-2">Resultado</th></tr></thead>
         <tbody>${arData.log.map((g, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-1.5 px-2 font-mono text-xs">${esc(g.at)}</td>
-          <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'ia' ? 'IA' : 'Programa (antes)'}</td>
+          <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'api' ? 'API' : g.method === 'ia' ? 'IA' : 'Programa (antes)'}</td>
           <td class="py-1.5 px-2 ${g.ok ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${esc(g.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">Todavía no hay intentos.</td></tr>'}</tbody></table></div>`;
     $('ar-body').innerHTML = `
-      ${menu('ia', 'Agente de IA', ai)}
+      ${menu('api', 'API de EnLoteria (fuente principal)', apiBox)}
+      ${menu('ia', 'Agente de IA (respaldo)', ai)}
       ${menu('wa', 'WhatsApp (aviso y aprobación)', '<p class="text-slate-500">Cargando WhatsApp…</p>')}
       ${menu('log', 'Registro de intentos', logTbl)}
       <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Loterías</h4>
-      <p class="text-slate-500 mb-2">"Nombre para buscar" es el nombre con el que la IA busca el resultado en las páginas (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día). Si la IA no lo encuentra, se digita a mano.</p>
+      <p class="text-slate-500 mb-2">"Nombre para buscar" es el nombre con el que EnLoteria publica la lotería (el mismo que ve en su página). La API y la IA lo usan para encontrarla. Si no la encuentran, se digita a mano.</p>
       <div class="relative mb-3 max-w-md"><i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400"></i>
         <input type="text" id="ar-filter" oninput="arFilter()" placeholder="Buscar lotería… (ej: anguilla)" class="w-full h-10 pl-9 pr-2 border border-slate-300"></div>
       <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
@@ -1777,7 +1788,7 @@
   };
   function arBody() {
     return {
-      settings: { aiEnabled: val('ar-ai'), aiModel: val('ar-model'), aiAfterMin: Number(val('ar-aiafter')),
+      settings: { apiEnabled: val('ar-api'), aiEnabled: val('ar-ai'), aiModel: val('ar-model'), aiAfterMin: Number(val('ar-aiafter')),
         retryMin: Number(val('ar-retry')), giveUpMin: Number(val('ar-giveup')), aiMaxPerDay: Number(val('ar-aimax')),
         aiSources: (arSrcRead(), arSources.filter(Boolean)) },
       lotteries: arData.lotteries.map((l) => ({ id: l.id, auto: $(`ar-auto-${l.id}`).checked ? 'Si' : 'No', sourceName: val(`ar-src-${l.id}`).trim() })),

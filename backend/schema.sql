@@ -516,6 +516,9 @@ create table if not exists result_fetch_log (
   message       text not null
 );
 create index if not exists result_fetch_log_day on result_fetch_log (business_date, lottery_id);
+-- La API de EnLoteria es un tercer origen de sugerencias
+alter table result_suggestions drop constraint if exists result_suggestions_method_check;
+alter table result_suggestions add constraint result_suggestions_method_check check (method in ('programa','ia','api'));
 -- WhatsApp: aviso de resultados al superadministrador, que los aprueba o rechaza con botones
 alter table result_suggestions add column if not exists status     text not null default 'pending';
 alter table result_suggestions add column if not exists wa_sent_at timestamptz;
