@@ -1693,7 +1693,25 @@
   };
 
   // ------------------------------------------------------------------ configuración de la pizarra automática
-  let arData = null; const arOpen = {};
+  let arData = null; let arPend = []; const arOpen = {};
+  // publicar = aprobar el resultado en todos los consorcios (calcula los premios de cada uno)
+  window.arPublish = async function (id) {
+    const list = id ? arPend.filter((x) => x.id === id) : arPend;
+    if (!list.length) return;
+    const nm = (x) => ((arData.lotteries.find((l) => l.id === x.lotteryId) || {}).name || x.lotteryId);
+    if (!confirm(`¿Publicar ${list.length === 1 ? `${nm(list[0])}: ${list[0].b1} - ${list[0].b2} - ${list[0].b3}` : `${list.length} resultados`} en TODOS los consorcios?\nSe calcularán los premios en cada uno.`)) return;
+    const bad = [];
+    for (const x of list) {
+      try { const out = await api(`/results/suggestions/${x.id}/approve-all`, { method: 'POST' }); if (out.failed && out.failed.length) bad.push(`${nm(x)}: ${out.failed.join('; ')}`); } catch (err) { bad.push(`${nm(x)}: ${err.message}`); }
+    }
+    toast(bad.length ? `Publicado, pero con avisos: ${bad.join(' | ')}` : 'Resultado publicado.', bad.length ? 'warning' : 'success');
+    try { await refresh(true); } catch { /* seguir */ }
+    arLoad();
+  };
+  window.arReject = async function (id) {
+    if (!confirm('¿Rechazar este resultado? Desaparece de la lista y lo digita usted a mano.')) return;
+    try { await api(`/results/suggestions/${id}/reject`, { method: 'POST' }); toast('Resultado rechazado.', 'success'); arLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
   window.arToggle = (id) => {
     arOpen[id] = !arOpen[id];
     $('ar-menu-' + id).classList.toggle('hidden', !arOpen[id]);
@@ -1711,6 +1729,9 @@
     try { arData = await api('/auto-results'); } catch (err) {
       $('ar-body').innerHTML = `<p class="py-6 text-center text-[#CE1126] font-bold">${esc(err.message)}</p>`; return;
     }
+    let pend = [];
+    try { pend = ((await api(`/results/suggestions?date=${window.getSystemDateIso()}`)).suggestions || []).filter((x) => !x.status || x.status === 'pending'); } catch { /* sin pendientes */ }
+    arPend = pend;
     const s = arData.settings;
     const sel = (id, v) => `<select id="${id}" class="h-9 px-2 border border-slate-300 bg-white"><option value="Si" ${v ? 'selected' : ''}>Si</option><option value="No" ${v ? '' : 'selected'}>No</option></select>`;
         const menu = (id, title, inner, extra = '') => `<div class="border border-slate-200 mb-3">
@@ -1734,7 +1755,18 @@
         <tbody>${arData.log.map((g, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-1.5 px-2 font-mono text-xs">${esc(g.at)}</td>
           <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'api' ? 'API EnLoteria' : g.method === 'ia' ? 'IA (antes)' : 'Programa (antes)'}</td>
           <td class="py-1.5 px-2 ${g.ok ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${esc(g.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">Todavía no hay intentos.</td></tr>'}</tbody></table></div>`;
+    const lotName = (id) => (arData.lotteries.find((l) => l.id === id) || {}).name || id;
+    const pendBox = pend.length ? `<div class="border-2 border-[#0038A8] bg-[#e6ecf8] p-3 mb-3">
+        <div class="flex items-center justify-between gap-2 mb-2"><h4 class="font-extrabold text-[#0038A8]">Resultados pendientes de publicar</h4>
+          <button type="button" onclick="arPublish()" class="h-9 px-4 bg-[#0038A8] text-white font-semibold">Publicar todos</button></div>
+        <div class="space-y-2">${pend.map((x) => `<div class="bg-white border border-slate-200 p-2 flex flex-wrap items-center gap-3">
+          <b class="min-w-[9rem]">${esc(lotName(x.lotteryId))}</b>
+          <span class="font-mono font-extrabold text-[#0038A8] text-base">${esc(x.b1)} - ${esc(x.b2)} - ${esc(x.b3)}</span>
+          <span class="text-slate-500 text-xs">${x.method === 'api' ? 'API EnLoteria' : x.method === 'ia' ? 'IA (antes)' : 'Programa (antes)'}</span>
+          <span class="ml-auto flex gap-2"><button type="button" onclick="arPublish(${x.id})" class="h-9 px-4 bg-[#0038A8] text-white font-semibold">Publicar</button>
+            <button type="button" onclick="arReject(${x.id})" class="h-9 px-4 bg-[#CE1126] text-white font-semibold">Rechazar</button></span></div>`).join('')}</div></div>` : '';
     $('ar-body').innerHTML = `
+      ${pendBox}
       ${menu('api', 'API de EnLoteria', apiBox)}
       ${menu('wa', 'WhatsApp (aviso y aprobación)', '<p class="text-slate-500">Cargando WhatsApp…</p>')}
       ${menu('log', 'Registro de intentos', logTbl)}
