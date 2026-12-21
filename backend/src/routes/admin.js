@@ -5,7 +5,8 @@ import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
-import { runReader, getSettings as getAutoSettings, cleanDomain, MAX_AI_SOURCES } from '../results-reader.js';
+import { getSettings as getAutoSettings } from '../results-reader.js';
+import { getState as getEnloteriaState, pollEnloteria, testEnloteria } from '../enloteria.js';
 import { providerNames } from '../recharge-provider.js';
 import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
@@ -726,8 +727,11 @@ r.get('/auto-results', requireSuper, h(async (_req, res) => {
     q(`select g.*, to_char(g.at at time zone $1, 'DD-MM HH12:MI AM') as at_str, l.name as lottery
          from result_fetch_log g left join lotteries l on l.id = g.lottery_id order by g.id desc limit 80`, [TZ]),
   ]);
+  const en = await getEnloteriaState();
   res.json({
-    settings, hasAiKey: !!process.env.ANTHROPIC_API_KEY,
+    settings,
+    enloteria: { hasToken: !!process.env.ENLOTERIA_TOKEN, lastOkAt: en.lastOkAt || null, lastError: en.lastError || null, lastEventAt: en.lastEventAt || null, hasCursor: !!en.cursor,
+      unmatched: Object.entries(en.unmatched || {}).map(([name, v]) => ({ name, slug: v.slug || '', at: v.at, ambiguous: v.ambiguous || null })) },
     lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, auto: l.auto_prize, sourceName: l.source_name || '', closeTime: l.close_today })),
     log: logs.rows.map((g) => ({ at: g.at_str, lottery: g.lottery || '', method: g.method, ok: g.ok, message: g.message })),
   });
@@ -736,21 +740,7 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
   const b = req.body || {};
   if (b.settings) {
     const s = b.settings; const cur = await getAutoSettings();
-    const n = (v, name, min, max, def) => (v === undefined ? def : num(v, name, { min, max }));
-    const next = {
-      aiEnabled: s.aiEnabled === undefined ? cur.aiEnabled : yesNo(s.aiEnabled, true),
-      aiModel: ['claude-haiku-5-5', 'claude-sonnet-5-5'].includes(s.aiModel) ? s.aiModel : cur.aiModel,
-      aiAfterMin: n(s.aiAfterMin, 'minutos tras el cierre', 1, 240, cur.aiAfterMin), retryMin: n(s.retryMin, 'reintento', 2, 120, cur.retryMin),
-      giveUpMin: n(s.giveUpMin, 'tiempo máximo', 30, 600, cur.giveUpMin), aiMaxPerDay: n(s.aiMaxPerDay, 'intentos de IA', 1, 10, cur.aiMaxPerDay),
-      aiSources: cur.aiSources,
-    };
-    if (s.aiSources !== undefined) {
-      if (!Array.isArray(s.aiSources)) throw bad('Páginas de búsqueda inválidas');
-      const list = [...new Set(s.aiSources.map(cleanDomain).filter(Boolean))];
-      if (!list.length) throw bad('Deje al menos una página para que la IA busque');
-      if (list.length > MAX_AI_SOURCES) throw bad(`Máximo ${MAX_AI_SOURCES} páginas`);
-      next.aiSources = list;
-    }
+    const next = { ...cur, apiEnabled: s.apiEnabled === undefined ? cur.apiEnabled : yesNo(s.apiEnabled, true) };
     await q(`insert into app_settings (key, value) values ('auto_results', $1)
              on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
   }
@@ -838,14 +828,13 @@ r.delete('/auto-results/log', requireSuper, h(async (req, res) => {
   res.json({ ok: true, deleted: d.rowCount });
 }));
 
-/** "Probar ahora": le pide a la IA que busque y dice qué encontraría, sin guardar nada. */
-r.post('/auto-results/test', requireSuper, h(async (req, res) => {
-  const only = Array.isArray(req.body?.only) && req.body.only.length ? req.body.only.map(String) : null;
-  res.json(await runReader({ dryRun: true, only }));
+/** "Probar ahora": revisa que la conexión con la API de EnLoteria funcione (no guarda nada). */
+r.post('/auto-results/test', requireSuper, h(async (_req, res) => {
+  res.json(await testEnloteria());
 }));
-/** "Buscar ahora": hace una vuelta real (guarda sugerencias de las loterías que ya cerraron). */
+/** "Buscar ahora": consulta la API ya mismo (guarda las sugerencias nuevas). */
 r.post('/auto-results/run', requireSuper, h(async (_req, res) => {
-  res.json(await runReader());
+  res.json(await pollEnloteria());
 }));
 
 // ---------------------------------------------------------------- monitor
