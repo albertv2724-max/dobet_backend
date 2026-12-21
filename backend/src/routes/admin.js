@@ -83,6 +83,22 @@ r.use(h(async (req, _res, next) => {
 }));
 const who = (req) => `admin:${req.admin.username}`;
 
+/** Acciones delicadas (publicar/digitar premios, crear o editar loterías): piden la clave del
+ *  administrador en cada uso. Usa el mismo bloqueo por intentos que el inicio de sesión. */
+const confirmPass = h(async (req, _res, next) => {
+  const pass = req.body && req.body.adminPass;
+  if (req.body) delete req.body.adminPass;
+  if (typeof pass !== 'string' || !pass) throw forbidden('Escriba la clave del administrador para continuar');
+  const row = (await q('select id, password_hash, locked_until from admin_users where id = $1', [req.admin.id])).rows[0];
+  try {
+    await guardedLogin('admin_users', row, () => verify(pass, row.password_hash), `confirm:${req.ip}`);
+  } catch (e) {
+    if (e.status === 401) { await audit(who(req), 'admin.confirm.fail', { path: req.path }, undefined, req.cid); throw forbidden('La clave del administrador no es correcta'); }
+    throw e;
+  }
+  next();
+});
+
 // ---------------------------------------------------------------- aislamiento por consorcio
 // Toda referencia por id se comprueba contra el consorcio del administrador: un consorcio
 // nunca puede leer ni tocar datos de otro, aunque adivine un id.
@@ -623,7 +639,7 @@ async function lotteryRow(id) {
   return (await q(`select ${LOTTERY_COLS} from lotteries l where l.id = $1`, [id])).rows[0];
 }
 
-r.post('/lotteries', requireSuper, h(async (req, res) => {
+r.post('/lotteries', requireSuper, confirmPass, h(async (req, res) => {
   const d = lotteryPayload(req.body);
   if (!d.close_time) throw bad('Indique la hora de cierre');
   await assertUniqueName(d.name);
@@ -638,7 +654,7 @@ r.post('/lotteries', requireSuper, h(async (req, res) => {
   res.status(201).json({ lottery: await lotteryRow(id) });
 }));
 
-r.put('/lotteries/:id', requireSuper, h(async (req, res) => {
+r.put('/lotteries/:id', requireSuper, confirmPass, h(async (req, res) => {
   const id = String(req.params.id);
   const cur = (await q(
     `select to_char(open_time,'HH24:MI') as open_time, to_char(max_close_time,'HH24:MI') as max_close_time,
@@ -686,7 +702,7 @@ r.get('/results', h(async (req, res) => {
 const saveResult = (req, date, lotteryId, b1, b2, b3, extra = {}) => saveResultFor(req.cid, who(req), date, lotteryId, b1, b2, b3, extra);
 
 /** Digita/corrige la pizarra de una lotería y liquida todos los tickets de esa fecha. */
-r.put('/results', h(async (req, res) => {
+r.put('/results', confirmPass, h(async (req, res) => {
   const date = isoDate(req.body.date);
   const lotteryId = str(req.body.lotteryId, 'lotería', { max: 40 });
   const b1 = twoDigits(req.body.b1, '1er premio');
@@ -711,7 +727,7 @@ r.get('/results/suggestions', h(async (req, res) => {
   )).rows;
   res.json({ date, suggestions: rows.map(sugRow) });
 }));
-r.post('/results/suggestions/:id/approve', h(async (req, res) => {
+r.post('/results/suggestions/:id/approve', confirmPass, h(async (req, res) => {
   const sg = (await q('select * from result_suggestions where id = $1', [Number(req.params.id)])).rows[0];
   if (!sg || sg.status === 'rejected') throw notFound('Sugerencia no encontrada');
   const date = sg.business_date.toISOString ? sg.business_date.toISOString().slice(0, 10) : String(sg.business_date);
@@ -812,7 +828,7 @@ r.post('/whatsapp/test', requireSuper, h(async (_req, res) => {
   res.json({ ok: true });
 }));
 /** El superadministrador aprueba para todos los consorcios, o rechaza (igual que desde WhatsApp). */
-r.post('/results/suggestions/:id/approve-all', requireSuper, h(async (req, res) => {
+r.post('/results/suggestions/:id/approve-all', requireSuper, confirmPass, h(async (req, res) => {
   const out = await approveSuggestionAll(Number(req.params.id), who(req));
   res.json({ ok: true, done: out.done, failed: out.failed });
 }));
