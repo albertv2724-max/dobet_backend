@@ -822,6 +822,18 @@
   }
   const origGoHome = window.goHomeMenu;
   window.goHomeMenu = function () { document.body.classList.remove('mv-sub'); return origGoHome.apply(this, arguments); };
+  // botón "Ver todas las opciones": en el teléfono muestra el menú completo (y se acuerda de la elección)
+  function mvApplyAll(on) {
+    document.body.classList.toggle('mv-all', on);
+    if ($('mv-all-txt')) $('mv-all-txt').textContent = on ? 'Ver menos opciones' : 'Ver todas las opciones';
+    if ($('mv-all-ico')) $('mv-all-ico').className = 'fa-solid fa-chevron-' + (on ? 'up' : 'down');
+  }
+  window.mvToggleAll = function () {
+    const on = !document.body.classList.contains('mv-all');
+    mvApplyAll(on);
+    try { localStorage.setItem('dobet-mv-all', on ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  };
+  try { mvApplyAll(localStorage.getItem('dobet-mv-all') === '1'); } catch { /* sin almacenamiento */ }
   mvSetup(); mvCards();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/panel/sw.js', { scope: '/panel/' }).catch(() => {});
 
