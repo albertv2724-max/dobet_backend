@@ -5,7 +5,7 @@ import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
-import { runReader, getSettings as getAutoSettings, SOURCE_URLS } from '../results-reader.js';
+import { runReader, getSettings as getAutoSettings } from '../results-reader.js';
 import { providerNames } from '../recharge-provider.js';
 import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
@@ -721,14 +721,14 @@ r.post('/results/suggestions/:id/approve', h(async (req, res) => {
 r.get('/auto-results', requireSuper, h(async (_req, res) => {
   const [settings, lots, logs] = await Promise.all([
     getAutoSettings(),
-    q(`select id, name, auto_prize, source_name, source2, to_char(lottery_close_today(l, $1),'HH24:MI') as close_today
+    q(`select id, name, auto_prize, source_name, to_char(lottery_close_today(l, $1),'HH24:MI') as close_today
          from lotteries l where l.active order by l.sort, l.close_time`, [TZ]),
     q(`select g.*, to_char(g.at at time zone $1, 'DD-MM HH12:MI AM') as at_str, l.name as lottery
          from result_fetch_log g left join lotteries l on l.id = g.lottery_id order by g.id desc limit 80`, [TZ]),
   ]);
   res.json({
-    settings, hasAiKey: !!process.env.ANTHROPIC_API_KEY, sources: Object.keys(SOURCE_URLS),
-    lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, auto: l.auto_prize, sourceName: l.source_name || '', source2: l.source2 || '', closeTime: l.close_today })),
+    settings, hasAiKey: !!process.env.ANTHROPIC_API_KEY,
+    lotteries: lots.rows.map((l) => ({ id: l.id, name: l.name, auto: l.auto_prize, sourceName: l.source_name || '', closeTime: l.close_today })),
     log: logs.rows.map((g) => ({ at: g.at_str, lottery: g.lottery || '', method: g.method, ok: g.ok, message: g.message })),
   });
 }));
@@ -738,22 +738,18 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
     const s = b.settings; const cur = await getAutoSettings();
     const n = (v, name, min, max, def) => (v === undefined ? def : num(v, name, { min, max }));
     const next = {
-      programEnabled: s.programEnabled === undefined ? cur.programEnabled : yesNo(s.programEnabled, true),
-      aiEnabled: s.aiEnabled === undefined ? cur.aiEnabled : yesNo(s.aiEnabled, false),
+      aiEnabled: s.aiEnabled === undefined ? cur.aiEnabled : yesNo(s.aiEnabled, true),
       aiModel: ['claude-haiku-5-5', 'claude-sonnet-5-5'].includes(s.aiModel) ? s.aiModel : cur.aiModel,
-      waitMin: n(s.waitMin, 'espera', 1, 120, cur.waitMin), retryMin: n(s.retryMin, 'reintento', 2, 60, cur.retryMin),
-      aiAfterMin: n(s.aiAfterMin, 'minutos para la IA', 10, 240, cur.aiAfterMin), giveUpMin: n(s.giveUpMin, 'tiempo máximo', 30, 600, cur.giveUpMin),
-      aiMaxPerDay: n(s.aiMaxPerDay, 'intentos de IA', 1, 10, cur.aiMaxPerDay),
+      aiAfterMin: n(s.aiAfterMin, 'minutos tras el cierre', 1, 240, cur.aiAfterMin), retryMin: n(s.retryMin, 'reintento', 2, 120, cur.retryMin),
+      giveUpMin: n(s.giveUpMin, 'tiempo máximo', 30, 600, cur.giveUpMin), aiMaxPerDay: n(s.aiMaxPerDay, 'intentos de IA', 1, 10, cur.aiMaxPerDay),
     };
     await q(`insert into app_settings (key, value) values ('auto_results', $1)
              on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
   }
   if (Array.isArray(b.lotteries)) {
     for (const l of b.lotteries) {
-      const src2 = l.source2 ? String(l.source2).slice(0, 80) : null;
-      if (src2 && !SOURCE_URLS[src2.split(':')[0]]) throw bad(`Segunda fuente inválida: ${src2}`);
-      const u = await q('update lotteries set auto_prize = $2, source_name = $3, source2 = $4 where id = $1',
-        [String(l.id), yesNo(l.auto, false), l.sourceName ? String(l.sourceName).slice(0, 80) : null, src2]);
+      const u = await q('update lotteries set auto_prize = $2, source_name = $3 where id = $1',
+        [String(l.id), yesNo(l.auto, false), l.sourceName ? String(l.sourceName).slice(0, 80) : null]);
       if (!u.rowCount) throw notFound(`Lotería ${l.id} no encontrada`);
     }
   }
@@ -827,7 +823,7 @@ r.post('/results/suggestions/:id/reject', requireSuper, h(async (req, res) => {
   res.json({ ok: true });
 }));
 
-/** "Probar ahora": lee las páginas y dice qué encontraría, sin guardar nada. */
+/** "Probar ahora": le pide a la IA que busque y dice qué encontraría, sin guardar nada. */
 r.post('/auto-results/test', requireSuper, h(async (req, res) => {
   const only = Array.isArray(req.body?.only) && req.body.only.length ? req.body.only.map(String) : null;
   res.json(await runReader({ dryRun: true, only }));

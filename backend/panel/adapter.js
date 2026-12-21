@@ -1690,43 +1690,34 @@
     const sel = (id, v) => `<select id="${id}" class="h-9 px-2 border border-slate-300 bg-white"><option value="Si" ${v ? 'selected' : ''}>Si</option><option value="No" ${v ? '' : 'selected'}>No</option></select>`;
     const numIn = (id, v) => `<input type="number" id="${id}" value="${v}" class="w-20 h-9 px-2 border border-slate-300 font-mono">`;
     $('ar-body').innerHTML = `
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div class="border border-slate-200 p-3 space-y-2">
-          <h4 class="font-extrabold text-[#0038A8]">Programa (lee enloteria.com)</h4>
-          <div class="flex items-center gap-2"><span class="w-48">Activo</span>${sel('ar-prog', s.programEnabled)}</div>
-          <div class="flex items-center gap-2"><span class="w-48">Esperar después del cierre (min)</span>${numIn('ar-wait', s.waitMin)}</div>
-          <div class="flex items-center gap-2"><span class="w-48">Reintentar cada (min)</span>${numIn('ar-retry', s.retryMin)}</div>
-          <div class="flex items-center gap-2"><span class="w-48">Dejar de buscar a los (min)</span>${numIn('ar-giveup', s.giveUpMin)}</div>
-        </div>
-        <div class="border border-slate-200 p-3 space-y-2">
-          <h4 class="font-extrabold text-[#0038A8]">Agente de IA (solo rescate)</h4>
-          ${arData.hasAiKey ? '' : '<p class="text-[#CE1126] font-bold">Falta la clave ANTHROPIC_API_KEY en Render: la IA no funcionará hasta agregarla.</p>'}
-          <div class="flex items-center gap-2"><span class="w-48">Activo</span>${sel('ar-ai', s.aiEnabled)}</div>
-          <div class="flex items-center gap-2"><span class="w-48">Modelo</span><select id="ar-model" class="h-9 px-2 border border-slate-300 bg-white">
-            <option value="claude-haiku-5-5" ${s.aiModel === 'claude-haiku-5-5' ? 'selected' : ''}>Haiku (más barato)</option>
-            <option value="claude-sonnet-5-5" ${s.aiModel === 'claude-sonnet-5-5' ? 'selected' : ''}>Sonnet (más preciso)</option></select></div>
-          <div class="flex items-center gap-2"><span class="w-48">Entra si no hay resultado a los (min)</span>${numIn('ar-aiafter', s.aiAfterMin)}</div>
-          <div class="flex items-center gap-2"><span class="w-48">Máximo de intentos por lotería al día</span>${numIn('ar-aimax', s.aiMaxPerDay)}</div>
-        </div>
+      <div class="border border-slate-200 p-3 space-y-2">
+        <h4 class="font-extrabold text-[#0038A8]">Agente de IA</h4>
+        ${arData.hasAiKey ? '' : '<p class="text-[#CE1126] font-bold">Falta la clave ANTHROPIC_API_KEY en Render: la IA no funcionará hasta agregarla.</p>'}
+        <div class="flex items-center gap-2"><span class="w-64">Activo</span>${sel('ar-ai', s.aiEnabled)}</div>
+        <div class="flex items-center gap-2"><span class="w-64">Modelo</span><select id="ar-model" class="h-9 px-2 border border-slate-300 bg-white">
+          <option value="claude-haiku-5-5" ${s.aiModel === 'claude-haiku-5-5' ? 'selected' : ''}>Haiku (más barato)</option>
+          <option value="claude-sonnet-5-5" ${s.aiModel === 'claude-sonnet-5-5' ? 'selected' : ''}>Sonnet (más preciso)</option></select></div>
+        <div class="flex items-center gap-2"><span class="w-64">Empieza a buscar después del cierre (min)</span>${numIn('ar-aiafter', s.aiAfterMin)}</div>
+        <div class="flex items-center gap-2"><span class="w-64">Reintentar cada (min)</span>${numIn('ar-retry', s.retryMin)}</div>
+        <div class="flex items-center gap-2"><span class="w-64">Dejar de buscar a los (min)</span>${numIn('ar-giveup', s.giveUpMin)}</div>
+        <div class="flex items-center gap-2"><span class="w-64">Máximo de intentos por lotería al día</span>${numIn('ar-aimax', s.aiMaxPerDay)}</div>
       </div>
       <div class="border border-slate-200 p-3 space-y-2 mt-4" id="ar-wa"><p class="text-slate-500">Cargando WhatsApp…</p></div>
       <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Loterías</h4>
-      <p class="text-slate-500 mb-2">"Nombre en enloteria.com" debe ser igual al título que sale en esa página (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día).</p>
+      <p class="text-slate-500 mb-2">"Nombre para buscar" es el nombre con el que la IA busca el resultado en las páginas (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día). Si la IA no lo encuentra, se digita a mano.</p>
       <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
         <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-14 text-center">Auto</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-20">Cierre</th>
-          <th class="py-2 px-2">Nombre en enloteria.com</th><th class="py-2 px-2">Segunda fuente</th><th class="py-2 px-2">Probar ahora</th></tr></thead>
+          <th class="py-2 px-2">Nombre para buscar</th><th class="py-2 px-2">Probar ahora</th></tr></thead>
         <tbody>${arData.lotteries.map((l, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}">
           <td class="py-1.5 px-2 text-center"><input type="checkbox" id="ar-auto-${esc(l.id)}" ${l.auto ? 'checked' : ''} class="accent-[#0038A8] w-4 h-4"></td>
           <td class="py-1.5 px-2 font-semibold">${esc(l.name)}</td><td class="py-1.5 px-2 font-mono">${esc(l.closeTime || '')}</td>
           <td class="py-1.5 px-2"><input type="text" id="ar-src-${esc(l.id)}" value="${esc(l.sourceName)}" placeholder="${esc(l.name)}" class="w-full h-8 px-2 border border-slate-300"></td>
-          <td class="py-1.5 px-2"><select id="ar-src2-${esc(l.id)}" class="h-8 px-2 border border-slate-300 bg-white">
-            <option value="">Ninguna</option><option value="loteka:Quiniela" ${l.source2 === 'loteka:Quiniela' ? 'selected' : ''}>Loteka (Quiniela)</option></select></td>
           <td class="py-1.5 px-2 text-xs" id="ar-test-${esc(l.id)}"></td></tr>`).join('')}</tbody></table></div>
       <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Registro (últimos intentos)</h4>
       <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
         <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-32">Hora</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-24">Quién</th><th class="py-2 px-2">Resultado</th></tr></thead>
         <tbody>${arData.log.map((g, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-1.5 px-2 font-mono text-xs">${esc(g.at)}</td>
-          <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'ia' ? 'IA' : 'Programa'}</td>
+          <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'ia' ? 'IA' : 'Programa (antes)'}</td>
           <td class="py-1.5 px-2 ${g.ok ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${esc(g.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">Todavía no hay intentos.</td></tr>'}</tbody></table></div>`;
     arLoadWa();
   }
@@ -1754,9 +1745,9 @@
   };
   function arBody() {
     return {
-      settings: { programEnabled: val('ar-prog'), aiEnabled: val('ar-ai'), aiModel: val('ar-model'), waitMin: Number(val('ar-wait')),
-        retryMin: Number(val('ar-retry')), giveUpMin: Number(val('ar-giveup')), aiAfterMin: Number(val('ar-aiafter')), aiMaxPerDay: Number(val('ar-aimax')) },
-      lotteries: arData.lotteries.map((l) => ({ id: l.id, auto: $(`ar-auto-${l.id}`).checked ? 'Si' : 'No', sourceName: val(`ar-src-${l.id}`).trim(), source2: val(`ar-src2-${l.id}`) })),
+      settings: { aiEnabled: val('ar-ai'), aiModel: val('ar-model'), aiAfterMin: Number(val('ar-aiafter')),
+        retryMin: Number(val('ar-retry')), giveUpMin: Number(val('ar-giveup')), aiMaxPerDay: Number(val('ar-aimax')) },
+      lotteries: arData.lotteries.map((l) => ({ id: l.id, auto: $(`ar-auto-${l.id}`).checked ? 'Si' : 'No', sourceName: val(`ar-src-${l.id}`).trim() })),
     };
   }
   window.arSave = async function () {
@@ -1767,7 +1758,7 @@
     if (!arData) return;
     try {
       await api('/auto-results', { method: 'PUT', body: arBody() });
-      toast('Leyendo las páginas…', 'info');
+      toast('La IA está buscando…', 'info');
       const out = await api('/auto-results/test', { method: 'POST', body: {} });
       arData.lotteries.forEach((l) => { const c = $(`ar-test-${l.id}`); if (c) c.innerHTML = '<span class="text-slate-400">Sin Auto</span>'; });
       out.lotteries.forEach((x) => {
