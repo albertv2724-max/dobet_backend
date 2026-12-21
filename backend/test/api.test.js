@@ -1878,3 +1878,22 @@ test('API de EnLoteria: sugerencia por nombre, corrección, borrado y puesta al 
   const g = await api('GET', '/api/admin/auto-results', { token: S.admin });
   assert.equal(g.body.enloteria.hasToken, false); assert.ok(Array.isArray(g.body.enloteria.unmatched));
 });
+
+test('resultado con un número repetido (74-74-04): se acepta y paga por la mejor posición', async () => {
+  const { computePrize } = await import('../src/settle.js');
+  const { handleEvent } = await import('../src/enloteria.js');
+  const res = { b1: '74', b2: '74', b3: '04' };
+  const pay = { q1: 60, q2: 8, q3: 4, dobles: 0, p12: 1000, p13: 1000, p23: 100, t3: 10000, t2: 100 };
+  assert.equal(computePrize('74', 1, res, pay), 60);
+  assert.equal(computePrize('04', 1, res, pay), 4);
+  assert.equal(computePrize('7404', 1, res, pay), 1000);
+  assert.equal(computePrize('0474', 1, res, pay), 1000);
+  assert.equal(computePrize('7474', 1, res, pay), 0);
+  const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
+  await pool.query(`insert into lotteries (id, name, close_time, sort, auto_prize, source_name) values ('en-rep', 'Repetida Test', '10:00', 71, true, 'Repetida Test')`);
+  const ev = { id: 'evt_rep', type: 'drawing.published', data: { lottery: { name: 'Repetida Test', slug: 'repetida-test' }, drawing: { id: 9, date: today, numbers: ['74', '74', '04'] } } };
+  assert.equal(await handleEvent(ev, { unmatched: {} }), 'saved');
+  const sg = (await q("select * from result_suggestions where lottery_id = 'en-rep'")).rows[0];
+  assert.deepEqual([sg.b1, sg.b2, sg.b3], ['74', '74', '04']);
+  assert.equal((await api('POST', `/api/admin/results/suggestions/${sg.id}/approve`, { token: S.admin })).status, 200);
+});

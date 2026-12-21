@@ -11,7 +11,7 @@ const STATE_KEY = 'enloteria_state';
 const GAP_MS = 4 * 60 * 1000;
 
 export const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const validNums = (n) => Array.isArray(n) && n.length === 3 && n.every((x) => /^\d{2}$/.test(String(x))) && new Set(n.map(String)).size === 3;
+const validNums = (n) => Array.isArray(n) && n.length === 3 && n.every((x) => /^\d{2}$/.test(String(x)));   // se permite repetir un número
 
 export async function getState() {
   const r = (await q('select value from app_settings where key = $1', [STATE_KEY])).rows[0];
