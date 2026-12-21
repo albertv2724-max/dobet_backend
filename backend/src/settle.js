@@ -6,28 +6,26 @@
  */
 export function computePrize(number, amount, res, pay) {
   const wins = [res.b1, res.b2, res.b3];
-  // si un número sale dos veces (74-74-04) cada aparición se paga según su posición
-  const at = (n) => wins.map((w, i) => (w === n ? i : -1)).filter((i) => i >= 0);
   if (number.length === 2) {
-    let total = 0;
-    for (const i of at(number)) {
-      if (i === 0) total += pay.dobles > 0 && number[0] === number[1] ? amount * pay.dobles : amount * pay.q1;
-      else total += amount * (i === 1 ? pay.q2 : pay.q3);
+    if (number === res.b1) {
+      if (pay.dobles > 0 && number[0] === number[1]) return amount * pay.dobles;
+      return amount * pay.q1;
     }
-    return total;
+    if (number === res.b2) return amount * pay.q2;
+    if (number === res.b3) return amount * pay.q3;
+    return 0;
   }
   if (number.length === 4) {
     const a = number.slice(0, 2);
     const b = number.slice(2, 4);
     if (a === b) return 0;
-    let total = 0;
-    for (const i of at(a)) {
-      for (const j of at(b)) {
-        const pair = [i, j].sort().join('');
-        total += amount * (pair === '01' ? pay.p12 : pair === '02' ? pay.p13 : pay.p23);
-      }
-    }
-    return total;
+    const posA = wins.indexOf(a);
+    const posB = wins.indexOf(b);
+    if (posA < 0 || posB < 0) return 0;
+    const pair = [posA, posB].sort().join('');
+    if (pair === '01') return amount * pay.p12;
+    if (pair === '02') return amount * pay.p13;
+    return amount * pay.p23;
   }
   if (number.length === 6) {
     const nums = [number.slice(0, 2), number.slice(2, 4), number.slice(4, 6)];
