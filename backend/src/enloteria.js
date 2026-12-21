@@ -33,8 +33,8 @@ async function findLottery(lot, closesAt) {
   const rows = (await q(
     `select l.id, l.name, l.source_name,
             abs(extract(epoch from lottery_close_today(l, $1) - ((nullif($2,'')::timestamptz) at time zone $1)::time)) / 60 as diff_min
-       from lotteries l where l.active and l.auto_prize and coalesce(l.source_name, '') <> ''`, [TZ, closesAt || '']).catch(() => ({ rows: [] }))).rows
-    .filter((l) => keys.includes(norm(l.source_name)));
+       from lotteries l where l.active and l.auto_prize`, [TZ, closesAt || '']).catch(() => ({ rows: [] }))).rows
+    .filter((l) => keys.includes(norm(l.source_name || l.name)));   // sin "Nombre para buscar" se usa el nombre de la lotería
   if (rows.length === 1) return { lottery: rows[0] };
   if (!rows.length) return { none: true };
   const near = rows.filter((l) => l.diff_min != null && Number(l.diff_min) <= 5);
@@ -107,9 +107,9 @@ export async function pollEnloteria(opts = {}) {
   const run = async (events) => { for (const e of events || []) { try { counts[await handleEvent(e, state)]++; } catch (err) { console.error('EnLoteria evento:', err.message); } } };
   try {
     const gap = state.lastOkAt ? now - new Date(state.lastOkAt).getTime() : Infinity;
-    if (gap > GAP_MS) {
+    if (gap > GAP_MS || opts.force) {
       // al conectar por primera vez o tras una caída: ponerse al día con el cursor (si hay)
-      let cursor = state.cursor || null;
+      let cursor = opts.force ? null : (state.cursor || null);   // "Consultar ahora" revisa también lo ya publicado hoy
       for (let i = 0; i < 20; i++) {
         let r;
         try { r = await call(`/api/v1/events?limit=500${cursor ? `&since=${encodeURIComponent(cursor)}` : ''}`, token, null, fetchFn); } catch (e) { if (i === 0) break; throw e; }
