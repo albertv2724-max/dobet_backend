@@ -51,8 +51,7 @@ export async function handleEvent(evt, state = { unmatched: {} }) {
   if (evt.type !== 'drawing.deleted' && nums.length !== 3) return 'ignored';   // solo quinielas de 3 números
   const date = String(dr.date || '').slice(0, 10);
   const today = await todayStr();
-  const ydays = (await q("select ($1::date - 1)::text as d", [today])).rows[0].d;
-  if (date !== today && date !== ydays) return 'ignored';
+  if (date !== today) return 'ignored';   // solo los sorteos de hoy
   const m = await findLottery(lot, dr.closes_at);
   if (!m.lottery) {
     if (lot?.name) { state.unmatched = state.unmatched || {}; state.unmatched[lot.name] = { at: new Date().toISOString(), slug: lot.slug || '', ambiguous: m.ambiguous || null }; }
@@ -65,7 +64,11 @@ export async function handleEvent(evt, state = { unmatched: {} }) {
     if (existing) await log(date, L.id, false, 'EnLoteria eliminó un resultado que ya se aprobó: revise la pizarra');
     return 'deleted';
   }
-  if (!validNums(nums)) { await log(date, L.id, false, `EnLoteria mandó números no válidos: ${nums.join('-')}`); return 'ignored'; }
+  if (!validNums(nums)) {
+    const msg = `EnLoteria mandó números no válidos: ${nums.join('-')}`;   // se anota una sola vez
+    if (!(await q("select 1 from result_fetch_log where business_date = $1 and lottery_id = $2 and method = 'api' and message = $3 limit 1", [date, L.id, msg])).rowCount) await log(date, L.id, false, msg);
+    return 'ignored';
+  }
   const [b1, b2, b3] = nums;
   const url = lot?.url || null;
   if (existing) {
