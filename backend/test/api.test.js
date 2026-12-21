@@ -1029,25 +1029,9 @@ test('recargas: activar, vender en el POS, balance y cierre en la oficina', asyn
   assert.ok(!(await api('GET', `/api/admin/recharges?from=${S.today}&to=${S.today}`, { token: S.adminB })).recharges.some((x) => x.id === rc.recharge.id));
 });
 
-test('pizarra automática: lector, IA de rescate, sugerencias y aprobación', async () => {
-  const { htmlToLines, findResult, runReader } = await import('../src/results-reader.js');
+test('pizarra automática: solo IA + manual, sugerencias y aprobación', async () => {
+  const { runReader } = await import('../src/results-reader.js');
   const today = (await q("select (now() at time zone 'America/Santo_Domingo')::date::text as d")).rows[0].d;
-  const yesterday = (await q("select ((now() at time zone 'America/Santo_Domingo')::date - 1)::text as d")).rows[0].d;
-  const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  const es = (d) => { const [y, m, dd] = d.split('-'); return `${Number(dd)} ${MES[Number(m) - 1]}, ${y}`; };
-  const fill = (s) => s.replaceAll('{{HOY}}', es(today)).replaceAll('{{AYER}}', es(yesterday))
-    .replaceAll('{{HOY_DMY}}', today.split('-').reverse().join('/'));
-  const enl = fill(readFileSync(join(dir, 'fixtures', 'enloteria.html'), 'utf8'));
-  const lot = fill(readFileSync(join(dir, 'fixtures', 'loteka.html'), 'utf8'));
-
-  // lector de texto
-  const lines = htmlToLines(enl);
-  assert.ok(!lines.some((l) => l.includes('var a')));                 // ignora scripts
-  assert.deepEqual(findResult(lines, 'Nacional Noche', today).nums, ['53', '79', '75']);
-  assert.deepEqual(findResult(lines, 'anguilla 9pm', today).nums, ['04', '23', '74']); // sin importar mayúsculas
-  assert.equal(findResult(lines, 'Leidsa', today), null);              // solo 2 números → no sirve
-  assert.equal(findResult(lines, 'Real Día', today), null);            // es de ayer
-  assert.deepEqual(findResult(htmlToLines(lot), 'Quiniela', today).nums, ['53', '79', '70']);
 
   // configuración (solo superadministrador)
   // cerraron hace 20 minutos
@@ -1056,43 +1040,45 @@ test('pizarra automática: lector, IA de rescate, sugerencias y aprobación', as
       from (values ('auto-nac', 'Nacional', 50), ('auto-ang', 'Angui 9 PM', 51), ('auto-x', 'Sin Fuente', 52)) as v(id, name, sort)`);
   assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.adminB, body: { settings: { aiEnabled: 'Si' } } })).status, 403);
   const cfg = await api('PUT', '/api/admin/auto-results', { token: S.admin, body: {
-    settings: { programEnabled: 'Si', aiEnabled: 'Si', waitMin: 1, aiAfterMin: 30 },
+    settings: { aiEnabled: 'Si', aiAfterMin: 5, retryMin: 2 },
     lotteries: [
-      { id: 'auto-nac', auto: 'Si', sourceName: 'Nacional Noche', source2: 'loteka:Quiniela' },
+      { id: 'auto-nac', auto: 'Si', sourceName: 'Nacional Noche' },
       { id: 'auto-ang', auto: 'Si', sourceName: 'Anguilla 9PM' },
       { id: 'auto-x', auto: 'Si', sourceName: 'No Existe' },
     ],
   } });
   assert.equal(cfg.status, 200);
-  assert.equal((await api('PUT', '/api/admin/auto-results', { token: S.admin, body: { lotteries: [{ id: 'auto-x', source2: 'otra:Q' }] } })).status, 400);
 
-  // páginas de mentira (sin internet en las pruebas)
-  const fetchFn = async (u) => ({ ok: true, status: 200, text: async () => (u.includes('loteka') ? lot : enl) });
+  // la IA de mentira (sin internet en las pruebas): encuentra 2 de las 3
   let aiCalls = 0;
-  const aiFn = async ({ lotteryName }) => { aiCalls++; return lotteryName === 'Sin Fuente' ? { found: true, b1: '10', b2: '20', b3: '30', sourceUrl: 'https://leidsa.com/x', source: 'leidsa.com' } : { found: false }; };
+  const found = { Nacional: ['53', '79', '75'], 'Angui 9 PM': ['04', '23', '74'] };
+  const aiFn = async ({ lotteryName }) => { aiCalls++; const n = found[lotteryName]; return n ? { found: true, b1: n[0], b2: n[1], b3: n[2], sourceUrl: 'https://leidsa.com/x', source: 'leidsa.com' } : { found: false, reason: 'no aparece' }; };
+  const only = ['auto-nac', 'auto-ang', 'auto-x'];
+  // sin la clave de la IA no hace nada
+  const sinClave = await runReader({ aiFn, only, notifyFn: async () => {} });
+  assert.equal(aiCalls, 0);
+  assert.ok(sinClave.lotteries.every((x) => /clave/i.test(x.status)));
   process.env.ANTHROPIC_API_KEY = 'prueba';
   try {
     // "Probar ahora" no guarda nada
-    const dry = await runReader({ dryRun: true, fetchFn, aiFn, only: ['auto-nac', 'auto-ang', 'auto-x'] });
-    assert.equal(dry.lotteries.find((x) => x.id === 'auto-nac').found.agree, false);   // loteka dice otro 3ro
+    const dry = await runReader({ dryRun: true, aiFn, only });
+    assert.deepEqual(dry.lotteries.find((x) => x.id === 'auto-nac').found.nums, ['53', '79', '75']);
     assert.equal((await q("select count(*)::int as n from result_suggestions")).rows[0].n, 0);
-    assert.equal(aiCalls, 0);
+    assert.equal(aiCalls, 3);
 
-    // vuelta real: las 3 ya cerraron. El programa encuentra 2; la IA todavía no entra (espera 30 min desde el cierre)
-    await runReader({ fetchFn, aiFn, only: ['auto-nac', 'auto-ang', 'auto-x'] });
+    // vuelta real: las 3 ya cerraron hace 20 min; la IA encuentra 2 y guarda sugerencias
+    await runReader({ aiFn, only, notifyFn: async () => {} });
+    assert.equal(aiCalls, 6);
     const sg = (await q("select * from result_suggestions order by lottery_id")).rows;
     assert.equal(sg.length, 2);
     assert.equal(sg.find((x) => x.lottery_id === 'auto-ang').b1, '04');
-    assert.equal(sg.find((x) => x.lottery_id === 'auto-nac').agree, false);
-    // la IA solo entra si el programa no pudo y ya pasaron los minutos; luego no repite antes de tiempo
-    assert.equal(aiCalls, 0);
-    await api('PUT', '/api/admin/auto-results', { token: S.admin, body: { settings: { aiAfterMin: 10 } } });
+    assert.ok(sg.every((x) => x.method === 'ia'));
+    // la que no encontró no se repite antes de tiempo, y luego sí reintenta
+    await runReader({ aiFn, only, notifyFn: async () => {} });
+    assert.equal(aiCalls, 6);
     await q("update result_fetch_log set at = at - interval '1 hour'");
-    await runReader({ fetchFn, aiFn, only: ['auto-x'] });
-    assert.equal(aiCalls, 1);
-    assert.equal((await q("select method, b1 from result_suggestions where lottery_id = 'auto-x'")).rows[0].method, 'ia');
-    await runReader({ fetchFn, aiFn, only: ['auto-x'] });
-    assert.equal(aiCalls, 1);
+    await runReader({ aiFn, only, notifyFn: async () => {} });
+    assert.equal(aiCalls, 7);
   } finally { delete process.env.ANTHROPIC_API_KEY; }
 
   // cada consorcio ve las sugerencias y las aprueba por su cuenta; aprobar = digitar la pizarra
