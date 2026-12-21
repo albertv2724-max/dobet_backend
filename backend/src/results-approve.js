@@ -4,7 +4,7 @@ import { settleLottery } from './settle.js';
 import { bad, notFound } from './util.js';
 
 export async function saveResultFor(cid, actor, date, lotteryId, b1, b2, b3, extra = {}) {
-  if (b1 && b2 && b3 && new Set([b1, b2, b3]).size < 3) throw bad('Los tres números no pueden repetirse');
+  // un número puede salir dos veces (ej. 74-74-04): es un resultado válido
   return tx(async (c) => {
     const lot = (await c.query('select 1 from lotteries where id = $1', [lotteryId])).rows[0];
     if (!lot) throw notFound('Lotería no encontrada');
