@@ -20,10 +20,13 @@
 /* =====================================================================
    PANEL EN EL TELÉFONO
    ===================================================================== */
+/* botón "Ver todas las opciones": solo en el teléfono */
+#mv-all-btn { display: none; }
 @media (max-width: 768px) {
   /* Inicio: solo las opciones del panel móvil */
-  #spa-home-view button[onclick^="openSubmenuPage"]:not([data-movil]) { display: none !important; }
-  #spa-home-view .mv-hide { display: none !important; }
+  body:not(.mv-all) #spa-home-view button[onclick^="openSubmenuPage"]:not([data-movil]) { display: none !important; }
+  body:not(.mv-all) #spa-home-view .mv-hide { display: none !important; }
+  #mv-all-btn { display: flex !important; }
   #spa-home-view .mv-solo-titulo > div.grid { grid-template-columns: 1fr 1fr !important; }
 
   /* los 3 totales del día solo en Inicio */
