@@ -1856,3 +1856,30 @@ test('WhatsApp: la plantilla se encuentra aunque en Meta se creara como "Spanish
   assert.equal(n.length, 1);
   delete process.env.WHATSAPP_TOKEN; delete process.env.WHATSAPP_PHONE_ID;
 });
+
+test('pizarra automática: páginas de búsqueda (máx. 6, solo dominio) y borrar registro', async () => {
+  const { cleanDomain } = await import('../src/results-reader.js');
+  assert.equal(cleanDomain(' https://www.Loteka.com.do/resultados?x=1 '), 'loteka.com.do');
+  assert.equal(cleanDomain('no es dominio'), '');
+  const put = (aiSources, token = S.admin) => api('PUT', '/api/admin/auto-results', { token, body: { settings: { aiSources } } });
+  assert.equal((await put(['https://www.enloteria.com/x', 'leidsa.com', 'leidsa.com'])).status, 200);
+  let g = await api('GET', '/api/admin/auto-results', { token: S.admin });
+  assert.deepEqual(g.body.settings.aiSources, ['enloteria.com', 'leidsa.com']);
+  assert.equal((await put(['a.com', 'b.com', 'c.com', 'd.com', 'e.com', 'f.com', 'g.com'])).status, 400);
+  assert.equal((await put([])).status, 400);
+  assert.equal((await put(['***'])).status, 400);
+  assert.equal((await put(['a.com'], S.adminB)).status, 403);
+  // la IA recibe solo esas páginas
+  const { runReader } = await import('../src/results-reader.js');
+  let got = null; const prevKey = process.env.ANTHROPIC_API_KEY; process.env.ANTHROPIC_API_KEY = 'test';
+  await q("insert into result_fetch_log (business_date, lottery_id, method, ok, message) values (current_date, null, 'ia', false, 'prueba')");
+  await runReader({ dryRun: true, only: ['auto-nac'], aiFn: async (a) => { got = a.domains; return { found: false, reason: 'x' }; } });
+  if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = prevKey;
+  assert.deepEqual(got, ['enloteria.com', 'leidsa.com']);
+  // borrar registro: solo superadministrador
+  assert.equal((await api('DELETE', '/api/admin/auto-results/log', { token: S.adminB })).status, 403);
+  const del = await api('DELETE', '/api/admin/auto-results/log', { token: S.admin });
+  assert.equal(del.status, 200);
+  g = await api('GET', '/api/admin/auto-results', { token: S.admin });
+  assert.equal(g.body.log.length, 0);
+});

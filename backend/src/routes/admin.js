@@ -5,7 +5,7 @@ import { q, tx, businessDate, audit, TZ } from '../db.js';
 import { sign, requireAdmin, requireSuper, guardedLogin } from '../auth.js';
 import { settleLottery } from '../settle.js';
 import { REPORTS } from '../reports.js';
-import { runReader, getSettings as getAutoSettings } from '../results-reader.js';
+import { runReader, getSettings as getAutoSettings, cleanDomain, MAX_AI_SOURCES } from '../results-reader.js';
 import { providerNames } from '../recharge-provider.js';
 import { saveResultFor, approveSuggestionAll, rejectSuggestion } from '../results-approve.js';
 import { waSettings, waConfigured, waText, WA_DEFAULTS } from '../whatsapp.js';
@@ -742,7 +742,15 @@ r.put('/auto-results', requireSuper, h(async (req, res) => {
       aiModel: ['claude-haiku-5-5', 'claude-sonnet-5-5'].includes(s.aiModel) ? s.aiModel : cur.aiModel,
       aiAfterMin: n(s.aiAfterMin, 'minutos tras el cierre', 1, 240, cur.aiAfterMin), retryMin: n(s.retryMin, 'reintento', 2, 120, cur.retryMin),
       giveUpMin: n(s.giveUpMin, 'tiempo máximo', 30, 600, cur.giveUpMin), aiMaxPerDay: n(s.aiMaxPerDay, 'intentos de IA', 1, 10, cur.aiMaxPerDay),
+      aiSources: cur.aiSources,
     };
+    if (s.aiSources !== undefined) {
+      if (!Array.isArray(s.aiSources)) throw bad('Páginas de búsqueda inválidas');
+      const list = [...new Set(s.aiSources.map(cleanDomain).filter(Boolean))];
+      if (!list.length) throw bad('Deje al menos una página para que la IA busque');
+      if (list.length > MAX_AI_SOURCES) throw bad(`Máximo ${MAX_AI_SOURCES} páginas`);
+      next.aiSources = list;
+    }
     await q(`insert into app_settings (key, value) values ('auto_results', $1)
              on conflict (key) do update set value = excluded.value`, [JSON.stringify(next)]);
   }
@@ -821,6 +829,13 @@ r.post('/results/suggestions/:id/approve-all', requireSuper, h(async (req, res) 
 r.post('/results/suggestions/:id/reject', requireSuper, h(async (req, res) => {
   await rejectSuggestion(Number(req.params.id), who(req));
   res.json({ ok: true });
+}));
+
+/** Borra el registro de intentos de la pizarra automática. */
+r.delete('/auto-results/log', requireSuper, h(async (req, res) => {
+  const d = await q('delete from result_fetch_log');
+  await audit(who(req), 'auto_results.log_clear', { rows: d.rowCount }, undefined, req.cid);
+  res.json({ ok: true, deleted: d.rowCount });
 }));
 
 /** "Probar ahora": le pide a la IA que busque y dice qué encontraría, sin guardar nada. */
