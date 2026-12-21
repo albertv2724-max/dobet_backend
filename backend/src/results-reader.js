@@ -9,7 +9,14 @@ import { waNotifyPending } from './whatsapp.js';
 export const DEFAULT_SETTINGS = {
   aiEnabled: true, aiModel: 'claude-haiku-5-5',
   aiAfterMin: 5, retryMin: 10, giveUpMin: 180, aiMaxPerDay: 3,
+  aiSources: ['enloteria.com', 'loteka.com.do', 'leidsa.com', 'laprimera.do', 'loteriasdominicanas.com'],
 };
+export const MAX_AI_SOURCES = 6;
+/** Deja solo el dominio (sin https://, www ni ruta); devuelve '' si no parece un dominio. */
+export function cleanDomain(v) {
+  const d = String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[/?#\s]/)[0];
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(d) && d.length <= 80 ? d : '';
+}
 export const AI_DOMAINS = ['enloteria.com', 'loteka.com.do', 'leidsa.com', 'laprimera.do', 'loteriasdominicanas.com', 'conectate.com.do'];
 
 export async function getSettings() {
@@ -62,7 +69,7 @@ export async function runReader(opts = {}) {
       if (minsAgo(l.last_ia) < st.retryMin - 0.5) { r.status = 'Esperando el próximo intento'; continue; }
     }
     try {
-      const ai = await aiFn({ lotteryName: l.name, sourceName: r.sourceName, date: today, model: st.aiModel });
+      const ai = await aiFn({ lotteryName: l.name, sourceName: r.sourceName, date: today, model: st.aiModel, domains: st.aiSources });
       if (ai.found && valid([ai.b1, ai.b2, ai.b3])) {
         r.found = { nums: [ai.b1, ai.b2, ai.b3], agree: null, sources: ai.source || 'IA', note: ai.evidence || null };
         r.status = 'Encontrado por la IA';

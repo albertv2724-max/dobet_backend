@@ -8,7 +8,8 @@ Busca SOLO en las páginas permitidas. Responde ÚNICAMENTE con un objeto JSON, 
 Reglas: el resultado debe ser de la fecha pedida exactamente; los números son de 2 dígitos (00 a 99);
 si no estás seguro o no ves la fecha, responde found=false. Nunca inventes números.`;
 
-export async function aiFindResult({ lotteryName, sourceName, date, model }, fetchFn = globalThis.fetch) {
+export async function aiFindResult({ lotteryName, sourceName, date, model, domains }, fetchFn = globalThis.fetch) {
+  const DOMAINS = Array.isArray(domains) && domains.length ? domains : AI_DOMAINS;
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error('Falta ANTHROPIC_API_KEY');
   const res = await fetchFn('https://api.anthropic.com/v1/messages', {
@@ -19,10 +20,10 @@ export async function aiFindResult({ lotteryName, sourceName, date, model }, fet
       max_tokens: 1500,
       system: SYSTEM,
       tools: [
-        { type: 'web_search_20250305', name: 'web_search', max_uses: 2, allowed_domains: AI_DOMAINS },
-        { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 4, allowed_domains: AI_DOMAINS },
+        { type: 'web_search_20250305', name: 'web_search', max_uses: 2, allowed_domains: DOMAINS },
+        { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 4, allowed_domains: DOMAINS },
       ],
-      messages: [{ role: 'user', content: `Busca el resultado (1ro, 2do y 3ro) de la lotería "${lotteryName}" (en enloteria.com aparece como "${sourceName}") del día ${date}. Páginas permitidas: ${AI_DOMAINS.join(', ')}.` }],
+      messages: [{ role: 'user', content: `Busca el resultado (1ro, 2do y 3ro) de la lotería "${lotteryName}" (en enloteria.com aparece como "${sourceName}") del día ${date}. Páginas permitidas: ${DOMAINS.join(', ')}.` }],
     }),
   });
   const data = await res.json().catch(() => ({}));
@@ -36,7 +37,7 @@ export async function aiFindResult({ lotteryName, sourceName, date, model }, fet
   let host = '';
   try { host = new URL(j.source_url).hostname.replace(/^www\./, ''); } catch { /* inválida */ }
   // Solo se acepta si dice de qué página permitida lo sacó
-  if (!AI_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return { found: false, reason: `Fuente no permitida: ${j.source_url || 'ninguna'}` };
+  if (!DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return { found: false, reason: `Fuente no permitida: ${j.source_url || 'ninguna'}` };
   const two = (v) => String(v ?? '').padStart(2, '0');
   return { found: true, b1: two(j.b1), b2: two(j.b2), b3: two(j.b3), sourceUrl: j.source_url, source: host, evidence: String(j.evidence || '').slice(0, 300) };
 }

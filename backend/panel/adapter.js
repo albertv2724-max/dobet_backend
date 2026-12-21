@@ -1681,17 +1681,42 @@
   };
 
   // ------------------------------------------------------------------ configuración de la pizarra automática
-  let arData = null;
+  let arData = null; let arSources = []; const arOpen = {}; const AR_MAX_SRC = 6;
+  window.arToggle = (id) => {
+    arOpen[id] = !arOpen[id];
+    $('ar-menu-' + id).classList.toggle('hidden', !arOpen[id]);
+    $('ar-chev-' + id).className = 'fa-solid fa-chevron-' + (arOpen[id] ? 'up' : 'down');
+  };
+  window.arFilter = () => {
+    const t = $('ar-filter').value.trim().toLowerCase();
+    document.querySelectorAll('#ar-body .ar-row').forEach((tr) => { tr.style.display = !t || tr.dataset.n.includes(t) ? '' : 'none'; });
+  };
+  function arSrcRead() { arSources = [...document.querySelectorAll('#ar-srcs-list input')].map((i) => i.value.trim()); }
+  function arSrcDraw() {
+    $('ar-srcs-count').textContent = `(${arSources.length} de ${AR_MAX_SRC})`;
+    $('ar-srcs-list').innerHTML = arSources.map((d, i) => `<div class="flex items-center gap-2"><input type="text" value="${esc(d)}" placeholder="ejemplo.com" class="flex-1 max-w-md h-9 px-2 border border-slate-300">
+      <button type="button" onclick="arSrcDel(${i})" class="w-9 h-9 border-2 border-[#CE1126] text-[#CE1126] font-bold" aria-label="Quitar">✕</button></div>`).join('')
+      + (arSources.length < AR_MAX_SRC ? '<button type="button" onclick="arSrcAdd()" class="h-9 px-4 border-2 border-[#0038A8] text-[#0038A8] font-bold">+ Agregar página</button>' : '');
+  }
+  window.arSrcAdd = () => { arSrcRead(); if (arSources.length < AR_MAX_SRC) arSources.push(''); arSrcDraw(); };
+  window.arSrcDel = (i) => { arSrcRead(); arSources.splice(i, 1); arSrcDraw(); };
+  window.arClearLog = async () => {
+    if (!confirm('¿Borrar todo el registro de intentos? Los resultados ya aprobados no se tocan.')) return;
+    try { await api('/auto-results/log', { method: 'DELETE' }); toast('Registro borrado.', 'success'); arLoad(); } catch (err) { toast(err.message, 'error'); }
+  };
   async function arLoad() {
     try { arData = await api('/auto-results'); } catch (err) {
       $('ar-body').innerHTML = `<p class="py-6 text-center text-[#CE1126] font-bold">${esc(err.message)}</p>`; return;
     }
     const s = arData.settings;
+    arSources = [...s.aiSources];
     const sel = (id, v) => `<select id="${id}" class="h-9 px-2 border border-slate-300 bg-white"><option value="Si" ${v ? 'selected' : ''}>Si</option><option value="No" ${v ? '' : 'selected'}>No</option></select>`;
     const numIn = (id, v) => `<input type="number" id="${id}" value="${v}" class="w-20 h-9 px-2 border border-slate-300 font-mono">`;
-    $('ar-body').innerHTML = `
-      <div class="border border-slate-200 p-3 space-y-2">
-        <h4 class="font-extrabold text-[#0038A8]">Agente de IA</h4>
+    const menu = (id, title, inner, extra = '') => `<div class="border border-slate-200 mb-3">
+      <button type="button" onclick="arToggle('${id}')" class="w-full flex items-center justify-between px-3 py-3 bg-slate-50 font-extrabold text-[#0038A8] text-left">
+        <span>${title}</span><i id="ar-chev-${id}" class="fa-solid fa-chevron-${arOpen[id] ? 'up' : 'down'}"></i></button>
+      <div id="ar-menu-${id}" class="p-3 space-y-2 ${arOpen[id] ? '' : 'hidden'}">${extra}${inner}</div></div>`;
+    const ai = `
         ${arData.hasAiKey ? '' : '<p class="text-[#CE1126] font-bold">Falta la clave ANTHROPIC_API_KEY en Render: la IA no funcionará hasta agregarla.</p>'}
         <div class="flex items-center gap-2"><span class="w-64">Activo</span>${sel('ar-ai', s.aiEnabled)}</div>
         <div class="flex items-center gap-2"><span class="w-64">Modelo</span><select id="ar-model" class="h-9 px-2 border border-slate-300 bg-white">
@@ -1701,33 +1726,40 @@
         <div class="flex items-center gap-2"><span class="w-64">Reintentar cada (min)</span>${numIn('ar-retry', s.retryMin)}</div>
         <div class="flex items-center gap-2"><span class="w-64">Dejar de buscar a los (min)</span>${numIn('ar-giveup', s.giveUpMin)}</div>
         <div class="flex items-center gap-2"><span class="w-64">Máximo de intentos por lotería al día</span>${numIn('ar-aimax', s.aiMaxPerDay)}</div>
-      </div>
-      <div class="border border-slate-200 p-3 space-y-2 mt-4" id="ar-wa"><p class="text-slate-500">Cargando WhatsApp…</p></div>
-      <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Loterías</h4>
-      <p class="text-slate-500 mb-2">"Nombre para buscar" es el nombre con el que la IA busca el resultado en las páginas (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día). Si la IA no lo encuentra, se digita a mano.</p>
-      <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
-        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-14 text-center">Auto</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-20">Cierre</th>
-          <th class="py-2 px-2">Nombre para buscar</th><th class="py-2 px-2">Probar ahora</th></tr></thead>
-        <tbody>${arData.lotteries.map((l, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}">
-          <td class="py-1.5 px-2 text-center"><input type="checkbox" id="ar-auto-${esc(l.id)}" ${l.auto ? 'checked' : ''} class="accent-[#0038A8] w-4 h-4"></td>
-          <td class="py-1.5 px-2 font-semibold">${esc(l.name)}</td><td class="py-1.5 px-2 font-mono">${esc(l.closeTime || '')}</td>
-          <td class="py-1.5 px-2"><input type="text" id="ar-src-${esc(l.id)}" value="${esc(l.sourceName)}" placeholder="${esc(l.name)}" class="w-full h-8 px-2 border border-slate-300"></td>
-          <td class="py-1.5 px-2 text-xs" id="ar-test-${esc(l.id)}"></td></tr>`).join('')}</tbody></table></div>
-      <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Registro (últimos intentos)</h4>
+        <div class="border-t border-slate-200 pt-2"><div class="font-bold text-[#0038A8]">Páginas donde la IA busca (máximo ${AR_MAX_SRC}) <span id="ar-srcs-count" class="font-normal text-slate-500"></span></div>
+          <div id="ar-srcs-list" class="space-y-2 mt-2"></div></div>`;
+    const logTbl = `
+      <div class="flex justify-end mb-2"><button type="button" onclick="arClearLog()" class="h-9 px-4 bg-[#CE1126] text-white font-semibold"><i class="fa-solid fa-eraser"></i> Borrar registro</button></div>
       <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
         <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-32">Hora</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-24">Quién</th><th class="py-2 px-2">Resultado</th></tr></thead>
         <tbody>${arData.log.map((g, i) => `<tr class="border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}"><td class="py-1.5 px-2 font-mono text-xs">${esc(g.at)}</td>
           <td class="py-1.5 px-2">${esc(g.lottery)}</td><td class="py-1.5 px-2">${g.method === 'ia' ? 'IA' : 'Programa (antes)'}</td>
           <td class="py-1.5 px-2 ${g.ok ? 'text-[#0038A8]' : 'text-[#CE1126]'}">${esc(g.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">Todavía no hay intentos.</td></tr>'}</tbody></table></div>`;
+    $('ar-body').innerHTML = `
+      ${menu('ia', 'Agente de IA', ai)}
+      ${menu('wa', 'WhatsApp (aviso y aprobación)', '<p class="text-slate-500">Cargando WhatsApp…</p>')}
+      ${menu('log', 'Registro de intentos', logTbl)}
+      <h4 class="font-extrabold text-[#0038A8] mt-4 mb-1">Loterías</h4>
+      <p class="text-slate-500 mb-2">"Nombre para buscar" es el nombre con el que la IA busca el resultado en las páginas (por ejemplo: Anguilla 9PM, Nacional Noche, Real Día). Si la IA no lo encuentra, se digita a mano.</p>
+      <div class="relative mb-3 max-w-md"><i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400"></i>
+        <input type="text" id="ar-filter" oninput="arFilter()" placeholder="Buscar lotería… (ej: anguilla)" class="w-full h-10 pl-9 pr-2 border border-slate-300"></div>
+      <div class="overflow-x-auto"><table class="w-full text-sm border border-slate-200">
+        <thead><tr class="bg-[#0038A8] text-white text-left"><th class="py-2 px-2 w-14 text-center">Auto</th><th class="py-2 px-2">Lotería</th><th class="py-2 px-2 w-20">Cierre</th>
+          <th class="py-2 px-2">Nombre para buscar</th><th class="py-2 px-2">Probar ahora</th></tr></thead>
+        <tbody>${arData.lotteries.map((l, i) => `<tr class="ar-row border-t border-slate-200 ${i % 2 ? 'bg-slate-50' : ''}" data-n="${esc((l.name + ' ' + (l.sourceName || '')).toLowerCase())}">
+          <td class="py-1.5 px-2 text-center"><input type="checkbox" id="ar-auto-${esc(l.id)}" ${l.auto ? 'checked' : ''} class="accent-[#0038A8] w-4 h-4"></td>
+          <td class="py-1.5 px-2 font-semibold">${esc(l.name)}</td><td class="py-1.5 px-2 font-mono">${esc(l.closeTime || '')}</td>
+          <td class="py-1.5 px-2"><input type="text" id="ar-src-${esc(l.id)}" value="${esc(l.sourceName)}" placeholder="${esc(l.name)}" class="w-full h-8 px-2 border border-slate-300"></td>
+          <td class="py-1.5 px-2 text-xs" id="ar-test-${esc(l.id)}"></td></tr>`).join('')}</tbody></table></div>`;
+    arSrcDraw();
     arLoadWa();
   }
   async function arLoadWa() {
     let w;
-    try { w = await api('/whatsapp'); } catch (err) { $('ar-wa').innerHTML = `<p class="text-[#CE1126]">${esc(err.message)}</p>`; return; }
+    try { w = await api('/whatsapp'); } catch (err) { $('ar-menu-wa').innerHTML = `<p class="text-[#CE1126]">${esc(err.message)}</p>`; return; }
     const st = w.settings;
     const miss = [!w.configured && 'WHATSAPP_TOKEN y WHATSAPP_PHONE_ID', !w.hasVerifyToken && 'WHATSAPP_VERIFY_TOKEN', !w.hasAppSecret && 'WHATSAPP_APP_SECRET'].filter(Boolean);
-    $('ar-wa').innerHTML = `<h4 class="font-extrabold text-[#0038A8]">WhatsApp (aviso y aprobación con botones)</h4>
-      <p class="text-slate-500">Cada resultado encontrado le llega a este número con los botones <b>Aprobar</b> y <b>Rechazar</b>. Al aprobar, se guarda en todos los consorcios.</p>
+    $('ar-menu-wa').innerHTML = `<p class="text-slate-500">Cada resultado encontrado le llega a este número con los botones <b>Aprobar</b> y <b>Rechazar</b>. Al aprobar, se guarda en todos los consorcios.</p>
       ${miss.length ? `<p class="text-[#CE1126] font-bold">Falta en Render: ${miss.join(', ')}.</p>` : '<p class="text-[#0038A8] font-bold">Conexión con WhatsApp configurada.</p>'}
       <div class="flex flex-wrap items-end gap-3">
         <div><label class="block font-bold mb-1">Activo</label><select id="wa-enabled" class="h-9 px-2 border border-slate-300 bg-white"><option value="No">No</option><option value="Si" ${st.enabled ? 'selected' : ''}>Si</option></select></div>
@@ -1746,7 +1778,8 @@
   function arBody() {
     return {
       settings: { aiEnabled: val('ar-ai'), aiModel: val('ar-model'), aiAfterMin: Number(val('ar-aiafter')),
-        retryMin: Number(val('ar-retry')), giveUpMin: Number(val('ar-giveup')), aiMaxPerDay: Number(val('ar-aimax')) },
+        retryMin: Number(val('ar-retry')), giveUpMin: Number(val('ar-giveup')), aiMaxPerDay: Number(val('ar-aimax')),
+        aiSources: (arSrcRead(), arSources.filter(Boolean)) },
       lotteries: arData.lotteries.map((l) => ({ id: l.id, auto: $(`ar-auto-${l.id}`).checked ? 'Si' : 'No', sourceName: val(`ar-src-${l.id}`).trim() })),
     };
   }
